@@ -12,6 +12,8 @@ BIN := $(CURDIR)/bin
 export PATH := $(BIN):$(PATH)
 
 COMPOSE := docker compose -f deploy/compose/compose.yml
+# test-e2e has its own project so its `down -v` can never delete the volume of a `make up` stack.
+COMPOSE_E2E := $(COMPOSE) -p shop3-e2e
 
 RACE ?=
 
@@ -31,7 +33,6 @@ tools:
 gen:
 	@ran=0; \
 	if [ -e sqlc.yaml ]; then sqlc generate; ran=1; fi; \
-	if [ -e oapi-codegen.yaml ]; then oapi-codegen -config oapi-codegen.yaml openapi.yaml; ran=1; fi; \
 	if [ $$ran = 0 ]; then echo "gen: no generator configs yet, nothing to do"; fi
 
 # Fails when generating changes any file.
@@ -63,6 +64,6 @@ down:
 # On failure the Compose logs are printed. The stack is always brought down; the test status is kept.
 test-e2e:
 	status=0; \
-	{ $(COMPOSE) up -d --build --wait && go test -tags e2e -count=1 ./test/e2e/...; } || { status=$$?; $(COMPOSE) logs --no-color --tail=200; }; \
-	$(COMPOSE) down -v; \
+	{ $(COMPOSE_E2E) up -d --build --wait && go test -tags e2e -count=1 ./test/e2e/...; } || { status=$$?; $(COMPOSE_E2E) logs --no-color --tail=200; }; \
+	$(COMPOSE_E2E) down -v; \
 	exit $$status

@@ -25,7 +25,7 @@ Each repo runs alone. Connecting them is configuration.
 
 ## Run it locally
 
-Prerequisites: Go 1.25.4, Docker, GNU Make and bash.
+Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1.26 to build `sqlc`, `goose` and `oapi-codegen`, so it fails under `GOTOOLCHAIN=local`.
 
 | Command | What it does |
 | --- | --- |
@@ -36,9 +36,9 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash.
 | `make lint` | Lints the code |
 | `make test` | Unit tests (`RACE=1` adds the race detector) |
 | `make test-int` | Integration tests, each with its own Postgres container |
-| `make test-e2e` | Starts the stack, runs the end-to-end tests, stops it again |
+| `make test-e2e` | Starts its own stack (project `shop3-e2e`), runs the end-to-end tests, stops it again. Stop the `make up` stack first: the ports are the same |
 
-The shop answers on `127.0.0.1:8082`: `GET /healthz` says the process is up, and `GET /readyz` also checks Postgres. Postgres is published on `127.0.0.1:5434`. Both bind to localhost only.
+The shop answers on `127.0.0.1:8082`: `GET /healthz` says the process is up, and `GET /readyz` also checks Postgres. Postgres is published on `127.0.0.1:5434`. Compose publishes both on localhost only (the binary itself listens on all interfaces).
 
 Configuration is by environment variable; [env.example](env.example) lists them:
 
@@ -46,6 +46,9 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | --- | --- | --- |
 | `SHOP3_DATABASE_URL` | `postgres://shop3:shop3@localhost:5434/shop3?sslmode=disable` | Postgres connection URL |
 | `SHOP3_HTTP_PORT` | `8082` | Port the shop listens on, and the host port Compose publishes |
+| `SHOP3_PG_PORT` | `5434` | Host port Compose publishes Postgres on (Compose only) |
+
+The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only when it is set.
 
 CI runs only on release pull requests into `main`, so each task is checked locally.
 

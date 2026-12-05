@@ -49,7 +49,8 @@ func Middleware(next http.Handler) http.Handler {
 	)
 }
 
-// logHandler adds trace_id and span_id to records whose context holds a valid span.
+// logHandler adds trace_id and span_id to records whose context holds a valid span. They sit at the top
+// level only when no group is open; inside a group slog nests them under it.
 type logHandler struct{ slog.Handler }
 
 func newLogHandler(w io.Writer) slog.Handler { return logHandler{slog.NewJSONHandler(w, nil)} }

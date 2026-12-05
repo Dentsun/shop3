@@ -21,7 +21,10 @@ import (
 	"github.com/Dentsun/shop3/internal/telemetry"
 )
 
-const shutdownTimeout = 10 * time.Second
+const (
+	shutdownTimeout          = 10 * time.Second
+	telemetryShutdownTimeout = 5 * time.Second
+)
 
 func main() {
 	if err := run(); err != nil {
@@ -42,7 +45,12 @@ func run() error {
 	if err != nil {
 		return fmt.Errorf("telemetry: %w", err)
 	}
-	defer func() { _ = shutdownTelemetry(context.Background()) }()
+	// Bounded: with an unreachable collector the final flush can outlast Docker's stop grace.
+	defer func() {
+		c, cancel := context.WithTimeout(context.Background(), telemetryShutdownTimeout)
+		defer cancel()
+		_ = shutdownTelemetry(c)
+	}()
 
 	// pgxpool.New does not dial, so a down database shows in /readyz instead of failing the start.
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
@@ -65,6 +73,7 @@ func run() error {
 		return err
 	case <-ctx.Done():
 	}
+	stop() // a second Ctrl-C during shutdown then kills the process
 	slog.Info("shop3 shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()

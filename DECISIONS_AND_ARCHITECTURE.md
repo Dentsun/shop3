@@ -64,7 +64,7 @@ The bar for the whole ecosystem: not a production app (testnet, no clients), so 
 
 **Test hazards** (`PUT /v1/faults`): `injection_item` (a product with prompt-injection text), `wrong_payee`, `price_bump`, `acquirer_timeout`. They let Allowance's defences be tested against a misbehaving shop.
 
-**Layout.** Built so far: `cmd/shop3`, `internal/config`, `internal/api` (the router), `internal/telemetry`, `deploy/compose`, `test/e2e`. Planned: `internal/` with `catalog`, `checkout`, `orders`, `acquirer` (a `mock` and a `networksim` adapter), `x402`, `nft`, `mcp`, `api`, `faults`, `web`; `contracts/` (Foundry: the NFT and a mock USDC); `examples/buyer`; `deploy/compose`; `test/e2e`.
+**Layout.** Built so far: `cmd/shop3`, `internal/config`, `internal/api` (the router), `internal/telemetry`, `deploy/compose`, `test/e2e`. Planned: `internal/` with `catalog`, `checkout`, `orders`, `acquirer` (a `mock` and a `networksim` adapter), `x402`, `nft`, `mcp`, `faults`, `web`; `contracts/` (Foundry: the NFT and a mock USDC); `examples/buyer`.
 
 **Stack.** Go 1.25.4, one module; PostgreSQL (`pgx` v5, `sqlc`, `goose`); the official MCP Go SDK; Chi with `oapi-codegen`; `go-ethereum`; Foundry and Anvil; OpenZeppelin ERC-721; `templ` with htmx; OpenTelemetry, Prometheus, `slog`. Money is `int64`; `_minor` (cents) and `_base` (token units) are never converted into each other.
 

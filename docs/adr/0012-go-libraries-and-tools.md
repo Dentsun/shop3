@@ -4,11 +4,13 @@ status: accepted
 
 # Go libraries, tools and container images
 
-Picked by Claude on Denton's delegation, 2026-12-04.
+Picked by Claude on 2026-12-05, on Denton's delegation of 2026-12-04.
 
 Shop3 is Go everywhere: one module on Go 1.25.4, the same version as Drizzle and Pour and Allowance. The first build task needs a library set, the tools that generate code and run migrations, and the container images. Each entry below was checked against its current documentation on 2026-12-05 (pkg.go.dev for pgx, chi, otelhttp and oapi-codegen; the sqlc, goose, testcontainers, golangci-lint and OpenTelemetry docs sites): the version exists and the API used matches.
 
 ## Decision
+
+The shop is written in Go, as one module on Go 1.25.4.
 
 Libraries (in `go.mod` only once a task imports them):
 
@@ -42,6 +44,7 @@ CI installs the tools the same way as a developer (`make tools`, with `GOTOOLCHA
 
 ## Considered Options
 
+- **Another language for the shop.** Would add a second toolchain and lose the libraries, tools and review habits shared with Drizzle and Pour and Allowance. Rejected for Go.
 - **An ORM (GORM or ent).** Hides the SQL that the idempotency and row-lock rules depend on. Rejected for `pgx` and `sqlc`.
 - **`golang-migrate` or Atlas for migrations.** Another tool with no gain over `goose`, which the other two repos already use. Rejected.
 - **The standard library `ServeMux`, or a heavier framework.** `ServeMux` has no middleware chaining or route groups; a framework adds weight the shop does not need. Rejected for Chi.
