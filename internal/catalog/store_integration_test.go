@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"reflect"
+	"slices"
 	"sync"
 	"testing"
 
@@ -98,16 +99,23 @@ func TestSeed_Integration_ConcurrentSeedsMakeOneCatalog(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	// Half the shops seed the rows in reverse order: that is what deadlocks without the lock.
+	reversed := slices.Clone(products)
+	slices.Reverse(reversed)
 	const shops = 8
 	start := make(chan struct{})
 	errs := make(chan error, shops)
 	var wg sync.WaitGroup
-	for range shops {
+	for i := range shops {
+		list := products
+		if i%2 == 1 {
+			list = reversed
+		}
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			<-start
-			errs <- store.Seed(ctx, products)
+			errs <- store.Seed(ctx, list)
 		}()
 	}
 	close(start)

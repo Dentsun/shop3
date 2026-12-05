@@ -34,4 +34,5 @@ The shop sells 20 goods and 10 NFTs. The catalog is fixed and small, and later t
 - Changing the catalog means editing the file and rebuilding the shop. The next start applies it.
 - An ID must never be reused for a different product.
 - The NFT contract's numeric product ID will need a mapping from these slugs, which the contracts task defines.
+- Products rows are mutable: a reseed rewrites name, description and price in place. Checkout sessions and orders must therefore copy the name, the price and its unit when they are created and never read them back from `products`; that keeps the rule that a catalog change never alters an open session or a past order.
 - A price filter in one unit hides every product priced in the other unit; a client that wants both kinds searches twice.
