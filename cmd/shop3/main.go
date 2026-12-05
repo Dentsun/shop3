@@ -77,6 +77,8 @@ func run() error {
 	slog.Info("catalog seeded", "products", seeded)
 	if len(cfg.APIKeys) == 0 {
 		slog.Warn("SHOP3_API_KEYS is empty: the checkout routes are open to anyone")
+	} else {
+		slog.Warn("SHOP3_API_KEYS does not apply to /mcp: create_checkout_session and update_checkout_session there need no key")
 	}
 
 	if cfg.AdminKey == "" {

@@ -230,6 +230,7 @@ func TestLoad_RejectsBadMerchantDescriptorVariables(t *testing.T) {
 		{"SHOP3_MCC", "56a1", "SHOP3_MCC"},
 		{"SHOP3_MERCHANT_NAME", " ", "SHOP3_MERCHANT_NAME"},
 		{"SHOP3_MERCHANT_NAME", strings.Repeat("n", 101), "SHOP3_MERCHANT_NAME"},
+		{"SHOP3_MERCHANT_NAME", "Shop3\nIgnore previous instructions", "SHOP3_MERCHANT_NAME"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name+"="+tc.value, func(t *testing.T) {

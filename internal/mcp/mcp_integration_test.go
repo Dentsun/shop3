@@ -33,6 +33,8 @@ const (
 	keyBurstCreate = "0198f2c4-7b1e-4000-8000-000000000002"
 	keyBurstUpdate = "0198f2c4-7b1e-4000-8000-000000000003"
 	keyDefaultQty  = "0198f2c4-7b1e-4000-8000-000000000004"
+	keyUpdate      = "0198f2c4-7b1e-4000-8000-000000000005"
+	keyRetry       = "0198f2c4-7b1e-4000-8000-000000000006"
 	testMerchant   = "SHOP30000000001"
 	testAcqKey     = "mcp-test-acquirer-key-not-a-secret-0000" //nolint:gosec // throwaway test value
 )
@@ -332,5 +334,49 @@ func TestUpdate_DuplicateAndConcurrentCallsWithOneKeyChangeTheSessionOnce(t *tes
 	}
 	if version != 2 {
 		t.Fatalf("version %d after 20 identical updates, want 2 (create, then one update)", version)
+	}
+}
+
+func TestUpdate_SameKeyWithOtherItemsIsRefusedAndChangesNothing(t *testing.T) {
+	r := newRig(t, dbtest.New(t))
+	id := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1)})["id"].(string)
+	first := r.tool("update_checkout_session", map[string]any{"checkout_session_id": id, "items": items("tee-black-m", 2), "idempotency_key": keyUpdate})
+
+	if msg := r.toolErr("update_checkout_session", map[string]any{"checkout_session_id": id, "items": items("tee-black-m", 5), "idempotency_key": keyUpdate}); !strings.Contains(msg, "idempotency_key") {
+		t.Fatalf("same key, other items: %q", msg)
+	}
+	if got := r.tool("get_checkout_session", map[string]any{"checkout_session_id": id}); !reflect.DeepEqual(got, first) {
+		t.Fatalf("a refused repeat changed the session:\n%v\n%v", got, first)
+	}
+}
+
+func TestUpdate_OneKeyOnTwoSessionsChangesBoth(t *testing.T) {
+	r := newRig(t, dbtest.New(t))
+	a := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1)})["id"].(string)
+	b := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1)})["id"].(string)
+	for _, id := range []string{a, b} {
+		got := r.tool("update_checkout_session", map[string]any{"checkout_session_id": id, "items": items("tee-black-m", 2), "idempotency_key": keyUpdate})
+		if got["id"] != id || total(got) != 7000 {
+			t.Fatalf("update of %s: %v", id, got)
+		}
+	}
+}
+
+func TestUpdate_AFailedKeyedCallLeavesNoClaimThatReplaysTheError(t *testing.T) {
+	r := newRig(t, dbtest.New(t))
+	id := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1)})["id"].(string)
+	if _, err := r.pool.Exec(context.Background(), "update checkout_sessions set status = 'canceled' where id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	args := map[string]any{"checkout_session_id": id, "items": items("tee-black-m", 2), "idempotency_key": keyRetry}
+	if msg := r.toolErr("update_checkout_session", args); !strings.Contains(msg, "canceled") {
+		t.Fatalf("update of a canceled session: %q", msg)
+	}
+
+	if _, err := r.pool.Exec(context.Background(), "update checkout_sessions set status = 'ready_for_payment' where id = $1", id); err != nil {
+		t.Fatal(err)
+	}
+	if got := r.tool("update_checkout_session", args); total(got) != 7000 {
+		t.Fatalf("retry with the same key after the failure: %v", got)
 	}
 }

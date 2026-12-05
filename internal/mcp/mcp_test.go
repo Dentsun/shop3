@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"net/http/httptest"
+	"regexp"
 	"slices"
 	"strings"
 	"testing"
@@ -15,6 +16,8 @@ import (
 )
 
 const publicURL = "https://shop.test"
+
+var anyUUID = regexp.MustCompile(`(?i)[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}`)
 
 type fakeCatalog struct {
 	products []catalog.Product
@@ -201,6 +204,10 @@ func TestTools_RejectAnIdempotencyKeyThatIsNotAUUID(t *testing.T) {
 			res := call(t, cs, tool, args)
 			if msg := text(res); !res.IsError || !strings.Contains(msg, "idempotency_key must be") || !strings.Contains(msg, "UUID") || strings.Contains(msg, "Idempotency-Key") {
 				t.Errorf("%s with key %q: error=%v %q", tool, key, res.IsError, msg)
+			}
+			// A model copies a literal example, and clients sharing one would then share a key.
+			if msg := text(res); anyUUID.MatchString(msg) {
+				t.Errorf("%s refusal carries a UUID a model could copy: %q", tool, msg)
 			}
 		}
 	}

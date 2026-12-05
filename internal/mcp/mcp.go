@@ -26,7 +26,7 @@ import (
 
 const (
 	// caller scopes the tools' idempotency keys: the server needs no login, so every client shares one scope.
-	// Keys must therefore be random UUIDs, or one client could guess another's and be replayed its session ID.
+	// Keys must therefore be UUIDs the client generates at random, or one client could repeat another's and be replayed its session ID.
 	caller = "mcp"
 
 	instructionsFormat = `Shop3 sells clothing, priced in USD cents, and NFTs, priced in USDC base units (six decimals). Search the catalog, put goods in a checkout session and read it back.
@@ -187,7 +187,7 @@ func (t *tools) change(ctx context.Context, tool, route, key string, fingerprint
 	if key != "" {
 		id, err := uuid.Parse(key)
 		if err != nil || len(key) != 36 || id == uuid.Nil {
-			return nil, refusal("idempotency_key must be a random UUID such as 0198f2c4-7b1e-4000-8000-000000000001")
+			return nil, refusal("idempotency_key must be a random UUID (version 4) that you generate fresh for each call")
 		}
 		key = id.String()
 		raw, err := json.Marshal(fingerprint)

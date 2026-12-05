@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -76,8 +77,8 @@ func Load() (Config, error) {
 		return Config{}, fmt.Errorf("SHOP3_MERCHANT_ID must be 1 to %d characters with no leading or trailing space", maxMerchantIDLen)
 	}
 	cfg.MerchantName = strings.TrimSpace(cfg.MerchantName)
-	if name := cfg.MerchantName; name == "" || utf8.RuneCountInString(name) > maxMerchantNameLen {
-		return Config{}, fmt.Errorf("SHOP3_MERCHANT_NAME must be 1 to %d characters", maxMerchantNameLen)
+	if name := cfg.MerchantName; name == "" || utf8.RuneCountInString(name) > maxMerchantNameLen || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return Config{}, fmt.Errorf("SHOP3_MERCHANT_NAME must be 1 to %d characters with no control characters", maxMerchantNameLen)
 	}
 	if !mccPattern.MatchString(cfg.MCC) {
 		return Config{}, errors.New("SHOP3_MCC must be four digits")
