@@ -165,7 +165,40 @@ func TestSessionLifecycle(t *testing.T) {
 		}
 	})
 
-	t.Run("twenty concurrent updates take the row lock one at a time", func(t *testing.T) {
+	t.Run("an update waits for a cancel that holds the row lock, then finds the session closed", func(t *testing.T) {
+		s, _ := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 1}})
+		txA, err := pool.Begin(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer func() { _ = txA.Rollback(ctx) }()
+		if _, err := svc.Cancel(ctx, txA, s.ID); err != nil {
+			t.Fatal(err)
+		}
+		done := make(chan error, 1)
+		go func() { done <- updateInTx(ctx, pool, svc, s.ID, 2) }()
+		select {
+		case err := <-done:
+			t.Fatalf("the update did not wait for the lock: %v", err)
+		case <-time.After(300 * time.Millisecond):
+		}
+		if err := txA.Commit(ctx); err != nil {
+			t.Fatal(err)
+		}
+		select {
+		case err := <-done:
+			if !errors.Is(err, checkout.ErrNotOpen) {
+				t.Fatalf("update after the cancel: %v", err)
+			}
+		case <-time.After(10 * time.Second):
+			t.Fatal("the update never finished after the cancel committed")
+		}
+		if st, v := rowStatus(t, pool, s.ID); st != "canceled" || v != 2 {
+			t.Fatalf("a canceled session came back: %s v%d", st, v)
+		}
+	})
+
+	t.Run("twenty concurrent updates all succeed and each takes the next version", func(t *testing.T) {
 		s, _ := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 1}})
 		var wg sync.WaitGroup
 		errs := make([]error, 20)

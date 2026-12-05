@@ -10,7 +10,6 @@ import (
 	"net/http/httptest"
 	"strings"
 	"sync"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -77,7 +76,9 @@ func (sh *shop) seed(teePrice int64) {
 }
 
 func (sh *shop) call(h http.Handler, method, path, key, body string, extra ...string) *httptest.ResponseRecorder {
-	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+	defer cancel()
+	req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
 	req.Header.Set("API-Version", "2026-04-17")
 	if key != "" {
 		req.Header.Set("Idempotency-Key", key)
@@ -87,6 +88,9 @@ func (sh *shop) call(h http.Handler, method, path, key, body string, extra ...st
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
+	if rec.Code >= 500 || ctx.Err() != nil {
+		sh.t.Errorf("%s %s: status %d, context %v (a timeout here means the request deadlocked on the pool)", method, path, rec.Code, ctx.Err())
+	}
 	return rec
 }
 
@@ -256,6 +260,13 @@ func TestCheckoutIdempotency(t *testing.T) {
 		}
 	})
 
+	t.Run("the key length is counted in characters, not bytes", func(t *testing.T) {
+		sh.decode(sh.do("POST", "/checkout_sessions", strings.Repeat("é", 255), oneTee), 201)
+		if rec := sh.do("POST", "/checkout_sessions", strings.Repeat("é", 256), oneTee); rec.Code != 400 {
+			t.Fatalf("256 characters: %d", rec.Code)
+		}
+	})
+
 	t.Run("the same key with another body is 422", func(t *testing.T) {
 		sh.decode(sh.do("POST", "/checkout_sessions", "conf-1", oneTee), 201)
 		rec := sh.do("POST", "/checkout_sessions", "conf-1", `{"line_items":[{"id":"cap-red"}]}`)
@@ -315,21 +326,29 @@ func TestCheckoutIdempotency(t *testing.T) {
 
 	t.Run("twenty concurrent cancels with one key cancel once", func(t *testing.T) {
 		s := sh.decode(sh.do("POST", "/checkout_sessions", "can-c0", oneTee), 201)
+		const n = 20
+		recs := make([]*httptest.ResponseRecorder, n)
 		var wg sync.WaitGroup
-		var bad atomic.Int32
-		for range 20 {
+		for i := range n {
 			wg.Add(1)
 			go func() {
 				defer wg.Done()
-				if sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "can-c1", "").Code != 200 {
-					bad.Add(1)
-				}
+				recs[i] = sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "can-c1", "")
 			}()
 		}
 		wg.Wait()
+		replays := 0
+		for i, rec := range recs {
+			if rec.Code != 200 || rec.Body.String() != recs[0].Body.String() {
+				t.Fatalf("request %d: %d %s", i, rec.Code, rec.Body)
+			}
+			if rec.Header().Get("Idempotent-Replayed") == "true" {
+				replays++
+			}
+		}
 		var version int
-		if err := sh.pool.QueryRow(context.Background(), `select version from checkout_sessions where id = $1`, s.ID).Scan(&version); err != nil || bad.Load() != 0 || version != 2 {
-			t.Fatalf("version %d, %d failed, err %v", version, bad.Load(), err)
+		if err := sh.pool.QueryRow(context.Background(), `select version from checkout_sessions where id = $1`, s.ID).Scan(&version); err != nil || version != 2 || replays != n-1 {
+			t.Fatalf("version %d, %d replays, want 2 and %d, err %v", version, replays, n-1, err)
 		}
 	})
 }

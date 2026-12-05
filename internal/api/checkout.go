@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
@@ -123,7 +124,7 @@ func (c *Checkout) GetCheckoutSession(w http.ResponseWriter, r *http.Request, id
 // mutate runs fn once per (caller, path, key), however often and however concurrently the request arrives.
 // Two requests are the same when their bodies are byte for byte equal.
 func (c *Checkout) mutate(w http.ResponseWriter, r *http.Request, key string, body []byte, fn func(pgx.Tx) (idempotency.Reply, error)) {
-	switch l := len(key); {
+	switch l := utf8.RuneCountInString(key); {
 	case l == 0:
 		writeACPError(w, http.StatusBadRequest, invalidRequest("idempotency_key_required", "Idempotency-Key header is required", ""))
 		return
@@ -250,7 +251,8 @@ func (c *Checkout) authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		caller := openCaller
 		if len(c.apiKeys) > 0 {
-			token, ok := strings.CutPrefix(r.Header.Get("Authorization"), "Bearer ")
+			scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
+			ok = ok && strings.EqualFold(scheme, "Bearer")
 			sum := sha256.Sum256([]byte(token))
 			matched := false
 			for _, k := range c.apiKeys { // no early exit: time does not reveal which key matched

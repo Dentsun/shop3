@@ -63,6 +63,9 @@ func price(ctx context.Context, lookup lookupFunc, in []ItemInput) (items []Item
 		if it.ProductID == "" {
 			return nil, nil, 0, &InputError{param + ".id", "item id is required"}
 		}
+		if !catalog.ValidID(it.ProductID) {
+			return nil, nil, 0, &InputError{param + ".id", "item id is not a valid product ID"}
+		}
 		if it.Quantity < 1 || it.Quantity > MaxQuantity {
 			return nil, nil, 0, &InputError{param + ".quantity", fmt.Sprintf("quantity must be from 1 to %d", MaxQuantity)}
 		}

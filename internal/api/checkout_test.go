@@ -115,10 +115,12 @@ func TestCheckout_AuthIsNotRequiredWhenNoKeysAreSet(t *testing.T) {
 	if rec.Code != 404 {
 		t.Fatalf("got %d", rec.Code)
 	}
-	rec, _ = do(checkoutRouter("k"), http.MethodGet, "/checkout_sessions/not-an-id", "",
-		map[string]string{"API-Version": "2026-04-17", "Authorization": "Bearer k"})
-	if rec.Code != 404 {
-		t.Fatalf("with the right key: got %d", rec.Code)
+	for _, auth := range []string{"Bearer k", "bearer k", "BEARER k"} {
+		rec, _ = do(checkoutRouter("k"), http.MethodGet, "/checkout_sessions/not-an-id", "",
+			map[string]string{"API-Version": "2026-04-17", "Authorization": auth})
+		if rec.Code != 404 {
+			t.Fatalf("with the right key as %q: got %d", auth, rec.Code)
+		}
 	}
 }
 

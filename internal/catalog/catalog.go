@@ -153,8 +153,11 @@ func priceNodes(raw []byte) ([]priceNode, error) {
 	return file.Products, nil
 }
 
+// ValidID reports whether id has the shape of a product ID: lowercase letters, digits and single dashes, at most 64 characters.
+func ValidID(id string) bool { return len(id) <= maxIDLength && idPattern.MatchString(id) }
+
 func validate(p Product) error {
-	if !idPattern.MatchString(p.ID) || len(p.ID) > maxIDLength {
+	if !ValidID(p.ID) {
 		return fmt.Errorf("id must be lowercase letters, digits and single dashes, at most %d characters", maxIDLength)
 	}
 	if p.Name == "" {

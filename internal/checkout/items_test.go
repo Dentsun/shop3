@@ -3,6 +3,7 @@ package checkout
 import (
 	"context"
 	"errors"
+	"strings"
 	"testing"
 
 	"github.com/Dentsun/shop3/internal/catalog"
@@ -72,6 +73,9 @@ func TestPrice_RejectsMalformedInput(t *testing.T) {
 		"negative quantity": {{"cap-navy", -1}},
 		"huge quantity":     {{"cap-navy", MaxQuantity + 1}},
 		"empty id":          {{"", 1}},
+		"id with a space":   {{"cap navy", 1}},
+		"uppercase id":      {{"Cap-Navy", 1}},
+		"overlong id":       {{strings.Repeat("a", 65), 1}},
 	}
 	for name, in := range tests {
 		_, _, _, err := price(context.Background(), fakeLookup, in)

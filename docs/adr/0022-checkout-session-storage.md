@@ -6,6 +6,8 @@ status: accepted
 
 Picked by Claude on 2026-12-05 during the sprint run Denton delegated.
 
+A checkout session needs durable storage, a 15-minute life, prices copied from the catalog so a later catalog change cannot alter it (P5), and the fields the payment task will need (an attempt counter and a version). This ADR records how the table, the IDs, the state machine and the expiry are built.
+
 ## Decision
 
 **Table.** `checkout_sessions` holds `id`, `status`, `currency`, `line_items` (jsonb), `messages` (jsonb), `total_minor`, `merchant_id`, `payment_provider`, `payment_attempt`, `expires_at`, `order_id`, `version`, `created_at` and `updated_at`. `payment_attempt` and `version` start at 1; the payment task needs both. `version` rises on every change. A check constraint limits `status` to the four states and `currency` to `usd`.
