@@ -15,14 +15,15 @@ const (
 	defaultDatabaseURL = "postgres://shop3:shop3@localhost:5434/shop3?sslmode=disable" //nolint:gosec // local development default, matches Compose
 	defaultHTTPPort    = 8082
 	defaultMerchantID  = "SHOP30000000001"
-	maxMerchantIDLen   = 15 // ISO 8583 field 42
+	defaultAcquirerKey = "dev-acquirer-key-not-a-secret-0000" //nolint:gosec // local development default, matches Compose
+	maxMerchantIDLen   = 15                                   // ISO 8583 field 42
 )
 
 // merchantIDPattern is the acquirer contract's MerchantId: no leading or trailing space.
 var merchantIDPattern = regexp.MustCompile(`^\S(.*\S)?$`)
 
 // Config holds the validated settings. Its print forms leave out DatabaseURL, which carries a password,
-// and APIKeys.
+// APIKeys and AcquirerAPIKey.
 type Config struct {
 	DatabaseURL string
 	HTTPPort    int
@@ -32,6 +33,9 @@ type Config struct {
 	MerchantID string
 	// Acquirer is "mock" or "network-sim"; checkout sessions publish it as the payment provider.
 	Acquirer string
+	// AcquirerAPIKey is the shop's merchant API key at the acquirer: the built-in mock accepts it, and the network-sim
+	// adapter sends it.
+	AcquirerAPIKey string
 }
 
 // Load reads and validates the environment. Errors name the variable and never echo the database URL or a key.
@@ -39,6 +43,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		DatabaseURL: envOr("SHOP3_DATABASE_URL", defaultDatabaseURL), HTTPPort: defaultHTTPPort,
 		MerchantID: envOr("SHOP3_MERCHANT_ID", defaultMerchantID), Acquirer: envOr("SHOP3_ACQUIRER", "mock"),
+		AcquirerAPIKey: envOr("SHOP3_ACQUIRER_API_KEY", defaultAcquirerKey),
 	}
 	for _, key := range strings.Split(os.Getenv("SHOP3_API_KEYS"), ",") {
 		if key = strings.TrimSpace(key); key != "" {

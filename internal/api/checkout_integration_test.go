@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync"
 	"testing"
 	"time"
 
@@ -59,7 +58,7 @@ func newShop(t *testing.T, apiKeys ...string) *shop {
 
 func (sh *shop) routerOn(pool *pgxpool.Pool, apiKeys ...string) http.Handler {
 	svc := checkout.NewService(sh.clock, "SHOP30000000001", "mock")
-	return NewRouter(pool, nil, NewCheckout(svc, pool, apiKeys))
+	return NewRouter(pool, nil, NewCheckout(svc, pool, apiKeys), nil)
 }
 
 func (sh *shop) seed(teePrice int64) {
@@ -330,7 +329,7 @@ func TestCheckoutIdempotency(t *testing.T) {
 	t.Run("twenty concurrent updates with one key apply once", func(t *testing.T) {
 		s := sh.decode(sh.do("POST", "/checkout_sessions", "upd-c0", oneTee), 201)
 		codes := make([]int, 20)
-		concurrently(20, func(i int) {
+		dbtest.Concurrently(20, func(i int) {
 			codes[i] = sh.do("POST", "/checkout_sessions/"+s.ID, "upd-c1", `{"line_items":[{"id":"cap-red","quantity":4}]}`).Code
 		})
 		for _, c := range codes {
@@ -348,7 +347,7 @@ func TestCheckoutIdempotency(t *testing.T) {
 		s := sh.decode(sh.do("POST", "/checkout_sessions", "can-c0", oneTee), 201)
 		const n = 20
 		recs := make([]*httptest.ResponseRecorder, n)
-		concurrently(n, func(i int) {
+		dbtest.Concurrently(n, func(i int) {
 			recs[i] = sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "can-c1", "")
 		})
 		replays := 0
@@ -367,28 +366,12 @@ func TestCheckoutIdempotency(t *testing.T) {
 	})
 }
 
-// concurrently runs fn n times and releases every call at once, so none finishes before the last has started.
-func concurrently(n int, fn func(i int)) {
-	start := make(chan struct{})
-	var wg sync.WaitGroup
-	for i := range n {
-		wg.Add(1)
-		go func() {
-			defer wg.Done()
-			<-start
-			fn(i)
-		}()
-	}
-	close(start)
-	wg.Wait()
-}
-
 func assertOneSession(t *testing.T, sh *shop, h http.Handler, key string) {
 	t.Helper()
 	before := sh.count("checkout_sessions")
 	const n = 20
 	recs := make([]*httptest.ResponseRecorder, n)
-	concurrently(n, func(i int) {
+	dbtest.Concurrently(n, func(i int) {
 		recs[i] = sh.call(h, "POST", "/checkout_sessions", key, oneTee)
 	})
 	replays := 0

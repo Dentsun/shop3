@@ -35,6 +35,31 @@ type Idempotency struct {
 	CreatedAt   time.Time
 }
 
+type MockAuthorization struct {
+	LifecycleID   string
+	MerchantID    string
+	AmountMinor   int64
+	ResponseCode  string
+	Status        string
+	ApprovalCode  *string
+	CapturedMinor int64
+	CapturedFinal bool
+	RefundedMinor int64
+	CreatedAt     time.Time
+}
+
+type MockToken struct {
+	TokenHash         []byte
+	MerchantID        string
+	CheckoutSessionID string
+	MaxAmountMinor    int64
+	Currency          string
+	ResponseCode      string
+	ExpiresAt         time.Time
+	IdempotencyKey    string
+	UsedAt            *time.Time
+}
+
 type Product struct {
 	ID          string
 	Kind        string
