@@ -11,7 +11,7 @@ import (
 )
 
 const getPayment = `-- name: GetPayment :one
-select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at from payments where id = $1
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to from payments where id = $1
 `
 
 func (q *Queries) GetPayment(ctx context.Context, id string) (Payment, error) {
@@ -29,12 +29,17 @@ func (q *Queries) GetPayment(ctx context.Context, id string) (Payment, error) {
 		&i.PaymentToken,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AmountBase,
+		&i.Payer,
+		&i.Nonce,
+		&i.ProductID,
+		&i.DeliverTo,
 	)
 	return i, err
 }
 
 const getPaymentByKey = `-- name: GetPaymentByKey :one
-select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at from payments where idempotency_key = $1
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to from payments where idempotency_key = $1
 `
 
 func (q *Queries) GetPaymentByKey(ctx context.Context, idempotencyKey string) (Payment, error) {
@@ -52,13 +57,18 @@ func (q *Queries) GetPaymentByKey(ctx context.Context, idempotencyKey string) (P
 		&i.PaymentToken,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.AmountBase,
+		&i.Payer,
+		&i.Nonce,
+		&i.ProductID,
+		&i.DeliverTo,
 	)
 	return i, err
 }
 
 const insertPendingPayment = `-- name: InsertPendingPayment :execrows
 insert into payments (id, session_id, rail, idempotency_key, status, amount_minor, payment_token, created_at, updated_at)
-values ($1, $2, 'card', $3, 'pending', $4, $5, $6, $6)
+values ($1, $2::text, 'card', $3, 'pending', $4::bigint, $5, $6, $6)
 on conflict (idempotency_key) do nothing
 `
 
@@ -87,8 +97,43 @@ func (q *Queries) InsertPendingPayment(ctx context.Context, arg InsertPendingPay
 	return result.RowsAffected(), nil
 }
 
+const insertX402Payment = `-- name: InsertX402Payment :execrows
+insert into payments (id, rail, idempotency_key, status, payer, nonce, product_id, deliver_to, amount_base, created_at, updated_at)
+values ($1, 'x402', $2, 'pending', $3, $4, $5, $6, $7, $8, $8)
+on conflict do nothing
+`
+
+type InsertX402PaymentParams struct {
+	ID             string
+	IdempotencyKey string
+	Payer          *string
+	Nonce          *string
+	ProductID      *string
+	DeliverTo      *string
+	AmountBase     *int64
+	Now            time.Time
+}
+
+// The unique (payer, nonce) and the unique key make a repeat of one signed payment insert nothing.
+func (q *Queries) InsertX402Payment(ctx context.Context, arg InsertX402PaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertX402Payment,
+		arg.ID,
+		arg.IdempotencyKey,
+		arg.Payer,
+		arg.Nonce,
+		arg.ProductID,
+		arg.DeliverTo,
+		arg.AmountBase,
+		arg.Now,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const listPendingCardPayments = `-- name: ListPendingCardPayments :many
-select id, session_id from payments where rail = 'card' and status = 'pending' order by created_at, id
+select id, session_id::text as session_id from payments where rail = 'card' and status = 'pending' order by created_at, id
 `
 
 type ListPendingCardPaymentsRow struct {

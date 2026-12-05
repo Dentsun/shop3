@@ -9,7 +9,7 @@ import (
 func merchantRouter() http.Handler {
 	return NewRouter(&fakePinger{}, nil, nil, nil, nil, NewMerchant(MerchantInfo{
 		Name: "Shop3", MerchantID: "SHOP30000000001", MCC: "5651", PaymentProvider: "mock", PublicURL: "https://shop.test",
-	}), nil)
+	}), nil, nil)
 }
 
 func TestMerchant_DescribesTheShop(t *testing.T) {
@@ -34,14 +34,14 @@ func TestMerchant_DescribesTheShop(t *testing.T) {
 }
 
 func TestMerchant_NeedsNoLogin(t *testing.T) {
-	router := NewRouter(&fakePinger{}, nil, NewCheckout(nil, nil, nil, []string{"secret-key"}), nil, nil, NewMerchant(MerchantInfo{PublicURL: "https://shop.test"}), nil)
+	router := NewRouter(&fakePinger{}, nil, NewCheckout(nil, nil, nil, []string{"secret-key"}), nil, nil, NewMerchant(MerchantInfo{PublicURL: "https://shop.test"}), nil, nil)
 	if rec := get(router, "/v1/merchant"); rec.Code != http.StatusOK {
 		t.Fatalf("got %d without a key", rec.Code)
 	}
 }
 
 func TestRouter_LeavesOutMerchantAndMCPWhenNil(t *testing.T) {
-	router := NewRouter(&fakePinger{}, nil, nil, nil, nil, nil, nil)
+	router := NewRouter(&fakePinger{}, nil, nil, nil, nil, nil, nil, nil)
 	for _, path := range []string{"/v1/merchant", "/mcp"} {
 		if rec := get(router, path); rec.Code != http.StatusNotFound {
 			t.Fatalf("GET %s: got %d", path, rec.Code)
@@ -55,7 +55,7 @@ func TestRouter_MountsTheMCPHandlerOnAnyMethod(t *testing.T) {
 		methods = append(methods, r.Method)
 		w.WriteHeader(http.StatusTeapot)
 	})
-	router := NewRouter(&fakePinger{}, nil, nil, nil, nil, nil, mcp)
+	router := NewRouter(&fakePinger{}, nil, nil, nil, nil, nil, mcp, nil)
 	for _, m := range []string{http.MethodPost, http.MethodGet, http.MethodDelete} {
 		rec := httptestDo(router, m, "/mcp")
 		if rec.Code != http.StatusTeapot {
@@ -65,4 +65,26 @@ func TestRouter_MountsTheMCPHandlerOnAnyMethod(t *testing.T) {
 	if len(methods) != 3 {
 		t.Fatalf("handler saw %v", methods)
 	}
+}
+
+func TestMerchant_PublishesTheX402BlockWhenTheChainIsConfigured(t *testing.T) {
+	router := NewRouter(&fakePinger{}, nil, nil, nil, nil, NewMerchant(MerchantInfo{
+		Name: "Shop3", PublicURL: "https://shop.test",
+		X402: &X402Info{Network: "eip155:31337", Asset: "0xasset", PayTo: "0xpayto"},
+	}), nil, nil)
+	var got struct {
+		X402 map[string]any `json:"x402"`
+	}
+	if err := json.Unmarshal(get(router, "/v1/merchant").Body.Bytes(), &got); err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]any{"network": "eip155:31337", "asset": "0xasset", "pay_to": "0xpayto", "deliver_to": true}
+	if wantJSON, _ := json.Marshal(want); string(wantJSON) != mustJSON(got.X402) {
+		t.Fatalf("got %v", got.X402)
+	}
+}
+
+func mustJSON(v any) string {
+	b, _ := json.Marshal(v)
+	return string(b)
 }

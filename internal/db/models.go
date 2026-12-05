@@ -78,15 +78,20 @@ type Order struct {
 type Payment struct {
 	ID             string
 	OrderID        *string
-	SessionID      string
+	SessionID      *string
 	Rail           string
 	IdempotencyKey string
 	Status         string
 	ResponseCode   *string
-	AmountMinor    int64
+	AmountMinor    *int64
 	PaymentToken   *string
 	CreatedAt      time.Time
 	UpdatedAt      time.Time
+	AmountBase     *int64
+	Payer          *string
+	Nonce          *string
+	ProductID      *string
+	DeliverTo      *string
 }
 
 type Product struct {

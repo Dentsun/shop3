@@ -15,7 +15,7 @@ import (
 // These tests cover what the checkout routes decide before they touch the database, so the pool is nil.
 func checkoutRouter(apiKeys ...string) http.Handler {
 	svc := checkout.NewService(clock.System{}, "SHOP30000000001", "mock")
-	return NewRouter(&fakePinger{}, nil, NewCheckout(svc, nil, nil, apiKeys), nil, nil, nil, nil)
+	return NewRouter(&fakePinger{}, nil, NewCheckout(svc, nil, nil, apiKeys), nil, nil, nil, nil, nil)
 }
 
 type acpError struct {

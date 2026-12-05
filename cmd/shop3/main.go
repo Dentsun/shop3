@@ -14,6 +14,7 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/ethereum/go-ethereum/common"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dentsun/shop3/db/migrations"
@@ -27,6 +28,7 @@ import (
 	"github.com/Dentsun/shop3/internal/mcp"
 	"github.com/Dentsun/shop3/internal/orders"
 	"github.com/Dentsun/shop3/internal/telemetry"
+	"github.com/Dentsun/shop3/internal/x402"
 )
 
 const (
@@ -108,13 +110,29 @@ func run() error {
 		<-reconciled
 	}()
 
+	merchant := api.MerchantInfo{
+		Name: cfg.MerchantName, MerchantID: cfg.MerchantID, MCC: cfg.MCC, PaymentProvider: cfg.Acquirer, PublicURL: cfg.PublicURL,
+	}
+	var nfts *api.NFTs
+	if cfg.ChainRPCURL == "" {
+		slog.Warn("SHOP3_CHAIN_RPC_URL is empty: the NFT purchase route is off")
+	} else {
+		tctx, cancel := context.WithTimeout(ctx, startupTimeout)
+		terms, err := x402.LoadTerms(tctx, cfg.ChainRPCURL, common.HexToAddress(cfg.TokenAddress), common.HexToAddress(cfg.WalletAddress))
+		cancel()
+		if err != nil {
+			return err
+		}
+		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, x402.NewStore(pool, clock.System{}), cfg.PublicURL)
+		merchant.X402 = &api.X402Info{Network: terms.Network(), Asset: terms.Asset.Hex(), PayTo: terms.PayTo.Hex()}
+		slog.Info("x402 terms loaded", "network", terms.Network(), "token", terms.Name, "version", terms.Version)
+	}
+
 	srv := &http.Server{
 		Addr: net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
 		Handler: api.NewRouter(pool, store, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey),
-			mockHandler, api.NewMerchant(api.MerchantInfo{
-				Name: cfg.MerchantName, MerchantID: cfg.MerchantID, MCC: cfg.MCC, PaymentProvider: cfg.Acquirer, PublicURL: cfg.PublicURL,
-			}), mcp.NewHandler(mcp.Shop{Catalog: store, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
-			telemetry.Middleware),
+			mockHandler, api.NewMerchant(merchant), mcp.NewHandler(mcp.Shop{Catalog: store, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
+			nfts, telemetry.Middleware),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)
