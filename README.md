@@ -2,7 +2,7 @@
 
 A storefront built for AI agents. Any MCP client can browse it and start a checkout, any card can pay for goods through its acquirer, and any x402 wallet can buy its NFTs. It knows nothing about any agent gateway or card issuer: its only outside connections are an acquirer and a chain.
 
-> Status: foundations, the catalog, checkout sessions, the built-in mock acquirer, and paying and orders for goods. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel, complete), orders (read, ship) and the mock acquirer under `/mock-acquirer`. NFTs over x402, the MCP server and the `network-sim` adapter are not built yet. Testnet only, no real cards or money.
+> Status: foundations, the catalog, checkout sessions, the built-in mock acquirer, paying and orders for goods, and the MCP server. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel, complete), orders (read, ship), the MCP tools at `/mcp`, the merchant descriptor and the mock acquirer under `/mock-acquirer`. NFTs over x402 and the `network-sim` adapter are not built yet. Testnet only, no real cards or money.
 
 ## What it will sell
 
@@ -111,6 +111,30 @@ A 503 can leave a payment pending at the acquirer. The reconciler (every 5 secon
 
 A paid goods order ships by itself after `SHOP3_SHIP_DELAY` seconds (10 by default). Order links are `SHOP3_PUBLIC_URL` plus `/v1/orders/<id>`.
 
+## MCP tools and the merchant descriptor
+
+Any MCP client can use the shop at `/mcp` (Streamable HTTP, no login; ADR 0015). Six tools:
+
+| Tool | Input | Returns |
+| --- | --- | --- |
+| `search_products` | optional `query`, `kind` (`goods` or `nft`), `max_price_minor` (cents, goods only) or `max_price_base` (USDC base units, NFTs only; never both) | `{"products":[...]}` as `GET /v1/products` returns them. An NFT carries `purchase_url` |
+| `get_product` | `product_id` | One product |
+| `create_checkout_session` | `items` (`product_id` and optional `quantity`), optional `idempotency_key` | The session, in the same ACP body as REST |
+| `update_checkout_session` | `checkout_session_id`, `items`, optional `idempotency_key` | The updated session |
+| `get_checkout_session` | `checkout_session_id` | The session |
+| `get_order` | `order_id` | The order, as `GET /v1/orders/{id}` returns it |
+
+Paying is not a tool: a card number, a payment token or a signed payment never passes through a model. The server's instructions tell a client to hand the checkout session ID to its payment tool, which completes the session over REST, and to buy an NFT by calling its `purchase_url` with an x402 client (that route is not built yet). A session made over MCP reads and completes over REST and the other way round. A call with the same `idempotency_key` and items runs once, even when copies arrive together; without a key, every call runs. Errors a caller can fix come back as tool errors in plain words.
+
+`GET /v1/merchant` is public and says who the shop is, so a payer can check it before paying:
+
+```sh
+curl http://127.0.0.1:8082/v1/merchant
+# {"name":"Shop3","merchant_id":"SHOP30000000001","category":"5651","payment_provider":"mock","checkout":{"base_url":"http://localhost:8082","api_version":"2026-04-17"},"mcp_url":"http://localhost:8082/mcp"}
+```
+
+It has no `x402` block until the NFT purchase route exists.
+
 ## The mock acquirer
 
 With `SHOP3_ACQUIRER=mock` (the default) the shop serves an acquirer under `/mock-acquirer`, so it runs with nothing else installed. The contract is [`internal/api/acquirer.openapi.yaml`](internal/api/acquirer.openapi.yaml), a copy of the one in `drizzle-and-pour` (ADR 0014). Five POST operations: `/mock-acquirer/v1/acquirer/payment_tokens` (the payer swaps a card for a one-time token; no key), then `authorizations`, `reversals`, `captures` and `refunds` (the shop, with `Authorization: Bearer <SHOP3_ACQUIRER_API_KEY>`). Every call needs an `Idempotency-Key`. Amounts are cents (`amount_minor`) and the currency is uppercase.
@@ -139,13 +163,15 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_DATABASE_URL` | `postgres://shop3:shop3@localhost:5434/shop3?sslmode=disable` | Postgres connection URL |
 | `SHOP3_HTTP_PORT` | `8082` | Port the shop listens on, and the host port Compose publishes |
 | `SHOP3_PG_PORT` | `5434` | Host port Compose publishes Postgres on (Compose only) |
-| `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes. Empty leaves them open to any agent |
+| `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login). Empty leaves them open to any agent |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
+| `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |
+| `SHOP3_MCC` | `5651` | The merchant category code, four digits, published by `GET /v1/merchant` |
 | `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider. `network-sim` is not built yet: the shop exits at start with it |
 | `SHOP3_ACQUIRER_API_KEY` | a development value | The shop's merchant API key at the acquirer. The mock accepts it. Never logged |
 | `SHOP3_ADMIN_KEY` | none | Bearer key for the ship route. Empty: the route answers 401 to everyone. Never logged |
 | `SHOP3_SHIP_DELAY` | `10` | Whole seconds a paid goods order waits before the shop ships it |
-| `SHOP3_PUBLIC_URL` | `http://localhost:8082` | The shop's own address as a payer sees it (http or https, no trailing slash); order permalinks start with it |
+| `SHOP3_PUBLIC_URL` | `http://localhost:8082` | The shop's own address as a payer sees it (http or https, no trailing slash); order permalinks, NFT purchase URLs and the descriptor start with it |
 
 The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only when it is set.
 

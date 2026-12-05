@@ -24,6 +24,7 @@ import (
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/config"
+	"github.com/Dentsun/shop3/internal/mcp"
 	"github.com/Dentsun/shop3/internal/orders"
 	"github.com/Dentsun/shop3/internal/telemetry"
 )
@@ -108,7 +109,10 @@ func run() error {
 	srv := &http.Server{
 		Addr: net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
 		Handler: api.NewRouter(pool, store, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey),
-			mockHandler, telemetry.Middleware),
+			mockHandler, api.NewMerchant(api.MerchantInfo{
+				Name: cfg.MerchantName, MerchantID: cfg.MerchantID, MCC: cfg.MCC, PaymentProvider: cfg.Acquirer, PublicURL: cfg.PublicURL,
+			}), mcp.NewHandler(mcp.Shop{Catalog: store, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
+			telemetry.Middleware),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)

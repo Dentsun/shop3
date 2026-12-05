@@ -162,19 +162,27 @@ var acpRefusals = refusals{
 	fail: serverError,
 }
 
-// validKey answers 400 for an Idempotency-Key that is missing, too long or not text a Postgres column takes.
-func validKey(w http.ResponseWriter, key string, rf refusals) bool {
+// KeyProblem returns the error code and message for an idempotency key that is missing, too long or not text a
+// Postgres column takes, and empty strings for a good key.
+func KeyProblem(key string) (code, message string) {
 	switch l := utf8.RuneCountInString(key); {
 	case !utf8.ValidString(key) || strings.ContainsRune(key, 0): // Postgres text columns reject both
-		rf.refuse(w, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key must be valid text without NUL")
+		return "invalid_idempotency_key", "Idempotency-Key must be valid text without NUL"
 	case l == 0:
-		rf.refuse(w, http.StatusBadRequest, "idempotency_key_required", "Idempotency-Key header is required")
+		return "idempotency_key_required", "Idempotency-Key header is required"
 	case l > maxKeyLength:
-		rf.refuse(w, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key must be at most 255 characters")
-	default:
-		return true
+		return "invalid_idempotency_key", "Idempotency-Key must be at most 255 characters"
 	}
-	return false
+	return "", ""
+}
+
+// validKey answers 400 for a key KeyProblem refuses.
+func validKey(w http.ResponseWriter, key string, rf refusals) bool {
+	code, message := KeyProblem(key)
+	if code != "" {
+		rf.refuse(w, http.StatusBadRequest, code, message)
+	}
+	return code == ""
 }
 
 func caller(r *http.Request) string {
@@ -203,7 +211,7 @@ func sessionReply(status int, s checkout.Session, err error) (idempotency.Reply,
 	var input *checkout.InputError
 	switch {
 	case err == nil:
-		return jsonReply(status, toWire(s))
+		return jsonReply(status, SessionBody(s))
 	case errors.Is(err, checkout.ErrNotFound):
 		return jsonReply(http.StatusNotFound, invalidRequest("not_found", "no such checkout session", ""))
 	case errors.As(err, &input):

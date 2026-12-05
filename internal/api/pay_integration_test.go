@@ -95,7 +95,7 @@ func (sh *shop) build(pool *pgxpool.Pool, o shopOptions) stack {
 	sessions := checkout.NewService(sh.clock, testMerchant, "mock")
 	svc := orders.NewService(pool, sh.clock, sessions, acq, orders.Config{PublicURL: testPublicURL, ShipDelay: testShipDelay, FingerprintSecret: testAcqKey})
 	return stack{
-		router: NewRouter(pool, nil, NewCheckout(sessions, svc, pool, o.apiKeys), NewOrders(svc, pool, o.adminKey), nil),
+		router: NewRouter(pool, nil, NewCheckout(sessions, svc, pool, o.apiKeys), NewOrders(svc, pool, o.adminKey), nil, nil, nil),
 		orders: svc, mock: handler, acq: sp,
 	}
 }

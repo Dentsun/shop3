@@ -48,7 +48,8 @@ type orderItemJSON struct {
 	UnitAmountMinor int64  `json:"unit_amount_minor"`
 }
 
-type orderJSON struct {
+// OrderJSON is the order body REST and MCP both return.
+type OrderJSON struct {
 	ID                string          `json:"id"`
 	Kind              string          `json:"kind"`
 	CheckoutSessionID string          `json:"checkout_session_id"`
@@ -60,12 +61,13 @@ type orderJSON struct {
 	ShippedAt         *time.Time      `json:"shipped_at,omitempty"`
 }
 
-func toOrderJSON(o orders.Order) orderJSON {
+// OrderBody maps an order to its body.
+func OrderBody(o orders.Order) OrderJSON {
 	items := make([]orderItemJSON, 0, len(o.Items))
 	for _, it := range o.Items {
 		items = append(items, orderItemJSON{ProductID: it.ProductID, Name: it.Name, Quantity: it.Quantity, UnitAmountMinor: it.UnitAmount})
 	}
-	return orderJSON{
+	return OrderJSON{
 		ID: o.ID, Kind: o.Kind, CheckoutSessionID: o.CheckoutSessionID, Status: o.Status, Currency: "usd",
 		Items: items, TotalMinor: o.TotalMinor, CreatedAt: o.CreatedAt, ShippedAt: o.ShippedAt,
 	}
@@ -84,7 +86,7 @@ func (o *Orders) get(w http.ResponseWriter, r *http.Request) {
 	case err != nil:
 		shopRefusals.fail(w, r, err)
 	default:
-		writeJSON(w, http.StatusOK, toOrderJSON(order))
+		writeJSON(w, http.StatusOK, OrderBody(order))
 	}
 }
 
@@ -128,7 +130,7 @@ func (o *Orders) ship(w http.ResponseWriter, r *http.Request) {
 		case err != nil:
 			return idempotency.Reply{}, err
 		}
-		return jsonReply(http.StatusOK, toOrderJSON(order))
+		return jsonReply(http.StatusOK, OrderBody(order))
 	}, shopRefusals)
 }
 

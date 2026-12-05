@@ -18,8 +18,10 @@ type Pinger interface {
 const readyTimeout = 2 * time.Second
 
 // NewRouter returns the shop's handler. A nil checkout leaves the /checkout_sessions routes out, a nil orders the
-// /v1/orders routes and a nil acquirer /mock-acquirer. Extra middleware wraps every route.
-func NewRouter(db Pinger, products Catalog, checkout *Checkout, orders *Orders, acquirer http.Handler, middleware ...func(http.Handler) http.Handler) http.Handler {
+// /v1/orders routes, a nil acquirer /mock-acquirer, a nil merchant /v1/merchant and a nil mcp /mcp. Extra middleware
+// wraps every route.
+func NewRouter(db Pinger, products Catalog, checkout *Checkout, orders *Orders, acquirer http.Handler, merchant *Merchant, mcp http.Handler,
+	middleware ...func(http.Handler) http.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware...)
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -44,6 +46,12 @@ func NewRouter(db Pinger, products Catalog, checkout *Checkout, orders *Orders, 
 	}
 	if acquirer != nil {
 		r.Mount("/mock-acquirer", acquirer)
+	}
+	if merchant != nil {
+		merchant.mount(r)
+	}
+	if mcp != nil {
+		r.Handle("/mcp", mcp)
 	}
 	return r
 }
