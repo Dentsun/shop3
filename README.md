@@ -2,7 +2,7 @@
 
 A storefront built for AI agents. Any MCP client can browse it and start a checkout, any card can pay for goods through its acquirer, and any x402 wallet can buy its NFTs. It knows nothing about any agent gateway or card issuer: its only outside connections are an acquirer and a chain.
 
-> Status: foundations, the catalog, checkout sessions and the built-in mock acquirer. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel) and the mock acquirer under `/mock-acquirer`; paying and orders are not built yet. Testnet only, no real cards or money.
+> Status: foundations, the catalog, checkout sessions, the built-in mock acquirer, and paying and orders for goods. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel, complete), orders (read, ship) and the mock acquirer under `/mock-acquirer`. NFTs over x402, the MCP server and the `network-sim` adapter are not built yet. Testnet only, no real cards or money.
 
 ## What it will sell
 
@@ -69,7 +69,7 @@ curl 'http://127.0.0.1:8082/v1/products?q=tee&max_price_minor=3500'
 
 ## Checkout sessions
 
-Goods are bought through checkout sessions that follow the [Agentic Commerce Protocol](https://github.com/agentic-commerce-protocol/agentic-commerce-protocol) version 2026-04-17 (ADR 0013). The contract is [`internal/api/openapi.yaml`](internal/api/openapi.yaml), a subset of the published schema, and `make gen` generates the server code from it. Paying (`complete`) and orders are not built yet.
+Goods are bought through checkout sessions that follow the [Agentic Commerce Protocol](https://github.com/agentic-commerce-protocol/agentic-commerce-protocol) version 2026-04-17 (ADR 0013). The contract is [`internal/api/openapi.yaml`](internal/api/openapi.yaml), a subset of the published schema, and `make gen` generates the server code from it. Paying is described under [Paying and orders](#paying-and-orders).
 
 | Endpoint | Does |
 | --- | --- |
@@ -77,6 +77,7 @@ Goods are bought through checkout sessions that follow the [Agentic Commerce Pro
 | `GET /checkout_sessions/{id}` | Reads it. A session 15 minutes past its last change reads `canceled` |
 | `POST /checkout_sessions/{id}` | Replaces its items and restarts the 15 minutes. 409 once the session is completed, canceled or expired |
 | `POST /checkout_sessions/{id}/cancel` | Cancels it. Canceling a canceled session is 200; a completed one is 405 |
+| `POST /checkout_sessions/{id}/complete` | Pays it with a one-time payment token and makes the order. See below |
 
 Every request needs `API-Version: 2026-04-17`. Every `POST` needs an `Idempotency-Key` of 1 to 255 characters (ADR 0021): the same key with the same body replays the first reply (with `Idempotent-Replayed: true`), even when requests arrive together, and the same key with another body is 422. `Authorization: Bearer <key>` is required only when `SHOP3_API_KEYS` is set. A request item's price and name come from the catalog and are copied into the session, so a later catalog change never alters an open session. An unknown product, an NFT or an empty list makes a `not_ready_for_payment` session with a message that says why. Errors on these routes are ACP's `{type, code, message, param?}`.
 
@@ -88,9 +89,33 @@ curl -X POST http://127.0.0.1:8082/checkout_sessions \
 
 ACP parts the shop leaves out: buyer details, fulfillment details, options and groups, discounts and coupons, affiliate attribution, interventions and authentication, marketing consent, quotes, `presentment_currency`, `links` and `continue_url` (the lists that ACP requires are always empty), webhooks and the product feed. The shop adds one thing: an optional `quantity` on a request item. It answers 201 with a message for an unknown product where ACP's example answers 400, and 200 for a second cancel where ACP says 405.
 
+## Paying and orders
+
+`POST /checkout_sessions/{id}/complete` pays a session with a one-time payment token the payer got from the payment provider the session names (ADR 0023). The body is ACP's: `{"payment_data": {"handler_id": "card_tokenized", "instrument": {"type": "card", "credential": {"type": "spt", "token": "<token>"}}}}`. The shop never accepts a card number. It charges the token through the acquirer under a row lock on the session, with the authorization key `<session id>:<payment attempt>` (ADR 0007), so paying a session twice makes one order, even when requests arrive together.
+
+| Outcome | Reply |
+| --- | --- |
+| Approved | 200: the session as `completed`, `order` (`id`, `checkout_session_id`, `permalink_url`) and `payment_result` (`approved: true`, `response_code: "00"`, `approval_code`, `lifecycle_id`) |
+| Declined, any code (51, 61, 57, 62, and 91 when the issuer never answered) | 200: the session, still `ready_for_payment`, a `payment_declined` message and `payment_result` (`approved: false`, `response_code`). The next try needs a new token and gets a new attempt |
+| The acquirer refused the token (spent, expired, wrong session or merchant, total over its maximum) | 200: the session, still open, `payment_result` (`approved: false`, `error: "token_rejected"`) |
+| The acquirer did not answer | 503 `acquirer_unavailable` with `Retry-After: 1`. Nothing is stored; repeat the request with the same `Idempotency-Key` |
+| Not `ready_for_payment` (completed, canceled, expired, not ready) | 409 with the session |
+| `handler_id` is not `card_tokenized`, or the token is empty or over 512 characters | 400 |
+
+A 503 can leave a payment pending at the acquirer. The reconciler (every 5 seconds) asks again with the same key and finishes it, so a retry with the old key after that gets 409 with the completed session: the 503 was never stored. A retry of a finished payment with a new key is also 409.
+
+| Endpoint | Does |
+| --- | --- |
+| `GET /v1/orders/{id}` | The order: `id`, `kind`, `checkout_session_id`, `status` (`paid`, then `shipped`), `currency`, `items` (copied from the session when it was paid: `product_id`, `name`, `quantity`, `unit_amount_minor`), `total_minor`, `created_at`, `shipped_at`. 404 for an unknown or malformed ID. Errors are `{"error","message"}` |
+| `POST /v1/orders/{id}/ship` | Ships a paid goods order now: sends the capture to the acquirer, keyed by the order ID. Needs `Authorization: Bearer <SHOP3_ADMIN_KEY>` (401 for everyone when the key is not set) and an `Idempotency-Key`. A shipped order comes back unchanged; an unreachable acquirer is 503 and the order stays paid |
+
+A paid goods order ships by itself after `SHOP3_SHIP_DELAY` seconds (10 by default). Order links are `SHOP3_PUBLIC_URL` plus `/v1/orders/<id>`.
+
 ## The mock acquirer
 
 With `SHOP3_ACQUIRER=mock` (the default) the shop serves an acquirer under `/mock-acquirer`, so it runs with nothing else installed. The contract is [`internal/api/acquirer.openapi.yaml`](internal/api/acquirer.openapi.yaml), a copy of the one in `drizzle-and-pour` (ADR 0014). Five POST operations: `/mock-acquirer/v1/acquirer/payment_tokens` (the payer swaps a card for a one-time token; no key), then `authorizations`, `reversals`, `captures` and `refunds` (the shop, with `Authorization: Bearer <SHOP3_ACQUIRER_API_KEY>`). Every call needs an `Idempotency-Key`. Amounts are cents (`amount_minor`) and the currency is uppercase.
+
+The shop calls its own mock through its handler in process, not over a socket (ADR 0023); the same handler stays mounted at `/mock-acquirer` for payers, who get their token there.
 
 Test cards, one per rule. A decline is `200` with `approved: false`; a refused token is `422 token_rejected`.
 
@@ -116,8 +141,11 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_PG_PORT` | `5434` | Host port Compose publishes Postgres on (Compose only) |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes. Empty leaves them open to any agent |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
-| `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider |
+| `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider. `network-sim` is not built yet: the shop exits at start with it |
 | `SHOP3_ACQUIRER_API_KEY` | a development value | The shop's merchant API key at the acquirer. The mock accepts it. Never logged |
+| `SHOP3_ADMIN_KEY` | none | Bearer key for the ship route. Empty: the route answers 401 to everyone. Never logged |
+| `SHOP3_SHIP_DELAY` | `10` | Whole seconds a paid goods order waits before the shop ships it |
+| `SHOP3_PUBLIC_URL` | `http://localhost:8082` | The shop's own address as a payer sees it (http or https, no trailing slash); order permalinks start with it |
 
 The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only when it is set.
 
