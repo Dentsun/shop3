@@ -68,7 +68,7 @@ The bar for the whole ecosystem: not a production app (testnet, no clients), so 
 
 **Stack.** Go 1.25.4, one module; PostgreSQL (`pgx` v5, `sqlc`, `goose`); the official MCP Go SDK; Chi with `oapi-codegen`; `go-ethereum`; Foundry and Anvil; OpenZeppelin ERC-721; `templ` with htmx; OpenTelemetry, Prometheus, `slog`. Money is `int64`; `_minor` (cents) and `_base` (token units) are never converted into each other.
 
-**State.** Built: governance (README, rules, licence, ADRs 0001 to 0011, `docs/acceptance.md`) and the foundations (task S1.1): a `shop3` binary with `/healthz` and `/readyz`, config from `SHOP3_` variables, OpenTelemetry tracing and JSON logs, a Compose stack (shop and Postgres), the `make` targets, lint config, and a CI workflow that runs only on release pull requests (ADR 0006). No catalog, checkout or payment code yet. Designed: the full v1 spec (private), in three stages: the catalog and card path with the MCP server; NFTs over x402 with the sample buyer; then the network-sim adapter (waits on Drizzle), refunds, hazards, the web page and a published OpenAPI file. Git: the governance commit on `dev`, plus a pull request adding ADRs 0005 to 0008, the acceptance criteria and this file.
+**State.** Built: governance (README, rules, licence, ADRs 0001 to 0011, `docs/acceptance.md`) and the foundations (task S1.1): a `shop3` binary with `/healthz` and `/readyz`, config from `SHOP3_` variables, OpenTelemetry tracing and JSON logs, a Compose stack (shop and Postgres), the `make` targets, lint config, and a CI workflow that runs only on release pull requests (ADR 0006). No catalog, checkout or payment code yet. Designed: the full v1 spec (private), in three stages: the catalog and card path with the MCP server; NFTs over x402 with the sample buyer; then the network-sim adapter (waits on Drizzle), refunds, hazards, the web page and a published OpenAPI file.
 
 **Integration with the other two.**
 - Allowance calls shop3: reads a checkout session, completes it with a one-time token; hits the NFT purchase endpoint with an x402 payment; reads `GET /v1/merchant` to pin the shop's identity; looks up orders.
@@ -104,7 +104,8 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 | Name | The project is called Shop3 | Decided | (not recorded) | | Low |
 | Acquirer interface | An acquirer interface with a `network-sim` adapter and a mock | Proposed | Only the `network-sim` adapter | Standalone runs and fast contract tests | Medium |
 | Verify and settle | The shop runs its own x402 verify-and-settle | Proposed (its open question is marked done) | An external facilitator | Self-contained | Medium |
-| Language and SDK | Go everywhere, with the official MCP Go SDK | Proposed | Another language for the shop | One toolchain; matches the other two | Medium |
+| Language | Go everywhere, one module on Go 1.25.4 | Accepted (ADR 0012) | Another language for the shop | One toolchain; matches the other two | Medium |
+| MCP SDK | The official MCP Go SDK | Proposed | Another SDK or a hand-written server | Official and maintained | Medium |
 | NFT contract | A plain ERC-721 with shop-only mint, on Anvil and Base Sepolia | Proposed | A custom token | Simple and well understood | Medium |
 | Money | `int64` only; cents and token base units are never converted | Decided | Floats; one shared unit | Exact arithmetic | High |
 | Intent first | Write the intent row before any outside effect; every POST takes an idempotency key | Decided | Effect first, record after | A crash cannot lose or duplicate a charge | High |

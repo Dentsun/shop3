@@ -19,7 +19,7 @@ Libraries (in `go.mod` only once a task imports them):
 | `go.opentelemetry.io/otel`, `.../otel/sdk`, `.../otel/trace`, `.../otlptrace/otlptracehttp` | v1.46.0 | Traces, with an OTLP HTTP exporter attached only when an endpoint variable is set. Imported now |
 | `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | v0.70.0 | HTTP middleware that continues an incoming `traceparent`. Imported now |
 | `github.com/testcontainers/testcontainers-go` and `.../modules/postgres` | v0.44.0 | Integration tests start their own Postgres on a random port. Tests only. Imported now |
-| `github.com/oapi-codegen/runtime` | v1.9.1 | Runtime for generated handlers. Not imported yet: it arrives with the first generated code |
+| `github.com/oapi-codegen/runtime` | v1.9.1 (see Consequences) | Runtime for generated handlers. Not imported yet: it arrives with the first generated code. Its go.mod requires Go 1.26.0, so the task that imports it must settle the version first |
 
 Tools, installed by `make tools` into `./bin` (never globally):
 
@@ -27,7 +27,7 @@ Tools, installed by `make tools` into `./bin` (never globally):
 | --- | --- | --- |
 | `sqlc` | v1.31.1 | Typed Go from SQL |
 | `goose` | v3.30.2 | Migrations. A command-line tool only: it needs Go 1.26 to build, and importing it as a library would force the module off Go 1.25.4 |
-| `oapi-codegen` | v2.9.0 | Server stubs from the OpenAPI file, so handlers match the published contract |
+| `oapi-codegen` | v2.9.0 | Server stubs from the OpenAPI file, so handlers match the published contract. A command-line tool only: it needs Go 1.26 to build |
 | `golangci-lint` | 2.15.0 | Lint. The official release binary, checked against sha256 sums pinned in `scripts/install-golangci-lint.sh`. Linters on: `govet`, `staticcheck`, `errcheck`, `ineffassign`, `unused`, `gosec`, `bodyclose`, `sqlclosecheck`; formatters `gofmt` and `goimports` |
 
 Container images, tags pinned and each pulled before use:
@@ -50,6 +50,7 @@ CI installs the tools the same way as a developer (`make tools`, with `GOTOOLCHA
 
 ## Consequences
 
-- Several pins are held below their newest release because newer ones need Go 1.26. Do not bump them together without checking that the module still builds on Go 1.25.4.
+- `sqlc`, `goose` and `oapi-codegen` need Go 1.26 to build, so they stay command-line tools. Several library pins are held below their newest release for the same reason; do not bump them without checking that the module still builds on Go 1.25.4.
+- `oapi-codegen/runtime` v1.9.1 requires Go 1.26.0 (v1.8.0 requires Go 1.24.0). Importing v1.9.1 would raise the module's `go` directive, so the task that adds generated code must choose between a runtime release that builds on Go 1.25.4 and moving the module to Go 1.26, and record it in its own ADR.
 - A library enters `go.mod` in the task that first imports it, and each later dependency gets its own ADR.
 - Tool versions live at the top of the Makefile; changing one is a one-line change that CI picks up through its cache key.

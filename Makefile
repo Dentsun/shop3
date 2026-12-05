@@ -20,7 +20,7 @@ RACE ?=
 help:
 	@echo "targets: tools gen check-gen lint test test-int test-e2e up down"
 
-# sqlc and goose need Go 1.26 or newer; go install downloads it unless GOTOOLCHAIN=local.
+# sqlc, goose and oapi-codegen need Go 1.26 or newer; go install downloads it unless GOTOOLCHAIN=local.
 tools:
 	GOBIN="$(BIN)" go install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
 	GOBIN="$(BIN)" go install github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION)
