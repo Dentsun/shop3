@@ -4,6 +4,8 @@ status: accepted
 
 # Foundry runs from a pinned image; templ is pinned in ./bin
 
+Amended by ADR 0016: forge runs in an image built from `deploy/compose/contracts.Dockerfile` (no bind mount), and the Solidity libraries are git submodules at pinned commits, not `forge install`.
+
 Picked by Claude on Denton's delegation ("pickforme"), confirmed by Denton, 2026-12-04.
 
 Shop3 needs Foundry, the Solidity toolkit: `forge` builds and tests the contracts, `anvil` runs the local chain, and `cast` reads and calls contracts by hand. It also needs `templ`, which turns `.templ` page templates into Go code. Neither is installed on the development machine.

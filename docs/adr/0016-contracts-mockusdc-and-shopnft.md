@@ -30,6 +30,7 @@ The shop sells NFTs for USDC over x402. The local chain has no USDC and no NFT c
 
 ## Considered Options
 
+- **`productId` from the catalog order, or from a hash of the slug.** The catalog order moves when the YAML is reordered, and a hash makes the number unreadable. Rejected for the `NN` in the slug.
 - **Hand-written `ShopNFT` with a bare ERC-721.** Rejected: more code to get wrong than OpenZeppelin's audited base, and a second hand-written token.
 - **`_safeMint`.** Rejected, see above.
 - **Token ID derived from the payment ID.** No counter, but the metadata URL becomes a 78-digit number. Rejected for sequential IDs.
@@ -42,5 +43,6 @@ The shop sells NFTs for USDC over x402. The local chain has no USDC and no NFT c
 - **Amends ADR 0009:** forge runs in an image built from `deploy/compose/contracts.Dockerfile` (no bind mount), and the Solidity libraries are submodules added with git, not `forge install`. The pinned Foundry image and the "nothing installed locally" rule stand.
 - The deploy image copies only OpenZeppelin's `contracts/` directory, not its tests, docs or history.
 - `make up`, `make test-e2e` and `make test-contracts` check the submodules out on a fresh clone (shallow). The first run needs the network, and so does `forge` for `solc`.
+- `SHOP3_TOKEN_ADDRESS` takes effect only when the stack's own Anvil already holds that token: the deploy step's `ETH_RPC_URL` is fixed to the stack's `anvil`, and there is no chain-URL override yet. Today the only value that works is MockUSDC's own address on a re-run.
 - Anvil's state is not persisted, so `make down` then `make up` redeploys both contracts at the same addresses.
 - Changing `MockUSDC.sol` here means changing Allowance's copy in the same sprint.

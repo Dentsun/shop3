@@ -29,7 +29,7 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1
 
 | Command | What it does |
 | --- | --- |
-| `make up` | Builds the shop and starts it with Postgres and Anvil in Docker, deploys the contracts (the deploy log is printed), and waits until all are healthy |
+| `make up` | Builds the shop and starts it with Postgres and Anvil in Docker, deploys the contracts (the deploy log's summary line is printed), and waits until all are healthy |
 | `make down` | Stops the stack and removes its data |
 | `make tools` | Installs `sqlc`, `goose`, `oapi-codegen` and `golangci-lint` into `./bin` |
 | `make gen`, `make check-gen` | Run the code generators (`sqlc` and `oapi-codegen`), or fail if they would change a file |
@@ -157,7 +157,7 @@ Any other card number is `422 invalid_card`. The mock keeps no card number. The 
 
 ## The contracts
 
-`make up` starts Anvil (chain 31337, `127.0.0.1:8547`) and deploys two contracts from [`contracts/`](contracts/README.md): `MockUSDC`, an EIP-3009 token with the same interface as Allowance's, and `ShopNFT`, the ERC-721 the shop mints from. The shop's wallet is Anvil's account 3, prefunded with test ETH. The addresses are fixed and printed at the end of `make up`. Nothing in the shop reads the chain yet. Details and the reasoning are in ADR 0016.
+`make up` starts Anvil (chain 31337, `127.0.0.1:8547`) and deploys two contracts from [`contracts/`](contracts/README.md): `MockUSDC`, an EIP-3009 token with the same interface as Allowance's, and `ShopNFT`, the ERC-721 the shop mints from. The shop's wallet is Anvil's account 3, prefunded with test ETH. The addresses are fixed and printed as the last line of `make up`. Nothing in the shop reads the chain yet. Details and the reasoning are in ADR 0016.
 
 ## Configuration
 
@@ -169,7 +169,7 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_HTTP_PORT` | `8082` | Port the shop listens on, and the host port Compose publishes |
 | `SHOP3_PG_PORT` | `5434` | Host port Compose publishes Postgres on (Compose only) |
 | `SHOP3_ANVIL_PORT` | `8547` | Host port Compose publishes Anvil on (Compose only) |
-| `SHOP3_TOKEN_ADDRESS` | empty | Compose only: the USDC token already on the chain. Set, the deploy step skips MockUSDC and checks the address has code |
+| `SHOP3_TOKEN_ADDRESS` | empty | Compose only: a USDC token the stack's own Anvil already holds (there is no chain-URL override yet). Set, the deploy step skips MockUSDC and checks the address has code |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login). Empty leaves them open to any agent |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |

@@ -70,9 +70,9 @@ test-contracts: $(CONTRACT_LIBS)
 test-int: test-contracts
 	go test -tags integration -count=1 ./...
 
-# The last line of the deploy log is printed even when `up --wait` fails, and the exit status is kept.
+# The deploy log's summary line (token and ShopNFT addresses) is printed even when `up --wait` fails, and the exit status is kept.
 up: $(CONTRACT_LIBS)
-	@status=0; $(COMPOSE) up -d --build --wait || status=$$?; $(COMPOSE) logs --no-log-prefix --tail 2 contracts-deploy; exit $$status
+	@status=0; $(COMPOSE) up -d --build --wait || status=$$?; $(COMPOSE) logs --no-log-prefix --tail 1 contracts-deploy; exit $$status
 
 down:
 	$(COMPOSE) down -v

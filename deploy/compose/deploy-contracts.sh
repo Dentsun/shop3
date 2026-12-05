@@ -11,18 +11,20 @@ MOCK_USDC=0x5FbDB2315678afecb367f032d93F642f64180aa3
 SHOP_WALLET=0x90F79bf6EB2c4f870365E785982E1f101E93b906
 # The wallet's first transaction creates ShopNFT here, whatever other accounts have sent.
 SHOP_NFT=0x057ef64E23666F000b34aE31332854aCBd1c8544
-NFT_BASE_URI="${SHOP3_PUBLIC_URL:-http://localhost:8082}/v1/nfts/metadata/"
+base=${SHOP3_PUBLIC_URL:-http://localhost:8082}
+NFT_BASE_URI="${base%/}/v1/nfts/metadata/"
 
 # Neither contract has immutables, so the code at its address matches the built one byte for byte.
 deploy_once() { # name source:Contract deployer address constructor-args...
   name=$1 target=$2 from=$3 address=$4
   shift 4
-  if [ "$(cast code "$address")" != "0x" ]; then
-    if [ "$(cast code "$address")" != "$(forge inspect "$target" deployedBytecode)" ]; then
+  code=$(cast code "$address")
+  if [ "$code" != "0x" ]; then
+    if [ "$code" != "$(forge inspect "$target" deployedBytecode)" ]; then
       echo "code at $address differs from the built $name: run make down, then make up" >&2
       exit 1
     fi
-    echo "$name already deployed at $address"
+    echo "$name already deployed at $address (constructor arguments, such as the base URI, were fixed at first deploy: run make down after changing SHOP3_PUBLIC_URL)"
     return
   fi
   forge create "$target" --unlocked --from "$from" --broadcast "$@"
@@ -38,10 +40,14 @@ if [ -n "${SHOP3_TOKEN_ADDRESS:-}" ]; then
     echo "SHOP3_TOKEN_ADDRESS has no contract on this chain" >&2
     exit 1
   fi
+  TOKEN=$SHOP3_TOKEN_ADDRESS
   echo "using the token at SHOP3_TOKEN_ADDRESS, MockUSDC not deployed"
 else
+  TOKEN=$MOCK_USDC
   deploy_once MockUSDC src/MockUSDC.sol:MockUSDC "$DEPLOYER" "$MOCK_USDC"
 fi
 
 # --constructor-args takes everything after it, so it goes last.
 deploy_once ShopNFT src/ShopNFT.sol:ShopNFT "$SHOP_WALLET" "$SHOP_NFT" --constructor-args "$SHOP_WALLET" "$NFT_BASE_URI"
+
+echo "token $TOKEN, ShopNFT $SHOP_NFT"

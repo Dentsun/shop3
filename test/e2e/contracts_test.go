@@ -161,6 +161,9 @@ func abiString(t *testing.T, word string) string {
 		t.Fatalf("string result too short: %q", word)
 	}
 	length := int(wordInt(t, word[64:128]).Int64())
+	if len(word) < 128+length*2 {
+		t.Fatalf("string result truncated: %q", word)
+	}
 	raw, err := hex.DecodeString(word[128 : 128+length*2])
 	if err != nil {
 		t.Fatal(err)
