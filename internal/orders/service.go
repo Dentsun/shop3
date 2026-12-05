@@ -140,6 +140,8 @@ type PaymentResult struct {
 	ApprovalCode  string
 	LifecycleID   string
 	TokenRejected bool
+	// Reversed: the card was charged and the charge released because the session no longer fit it.
+	Reversed bool
 }
 
 // Result is what Complete returns. Session is the state the decision was made on, with the change applied.
@@ -183,18 +185,25 @@ func (s *Service) Complete(ctx context.Context, tx pgx.Tx, in CompleteInput) (Re
 
 // recordIntent writes the pending payment on its own connection, so it commits before the acquirer is called even
 // if the claim transaction later rolls back (P6). No query on the claim's transaction can see it, which is why
-// the row is returned from the values written.
+// the row is returned from the values written. The session row is locked here, and updates that wait for it may
+// hold every other connection (they are not behind the gate), so the wait for a connection is bounded: a timeout
+// rolls back and frees the row.
 func (s *Service) recordIntent(ctx context.Context, sess checkout.Session, key, token string) (db.Payment, error) {
 	id, err := newID("pay_")
 	if err != nil {
 		return db.Payment{}, err
 	}
+	ictx, cancel := context.WithTimeout(ctx, acquirerTimeout)
+	defer cancel()
 	now := s.clock.Now()
-	err = db.New(s.pool).InsertPendingPayment(ctx, db.InsertPendingPaymentParams{
+	inserted, err := db.New(s.pool).InsertPendingPayment(ictx, db.InsertPendingPaymentParams{
 		ID: id, SessionID: sess.ID, IdempotencyKey: key, AmountMinor: sess.TotalMinor, PaymentToken: &token, Now: now,
 	})
 	if err != nil {
 		return db.Payment{}, fmt.Errorf("record payment intent: %w", err)
+	}
+	if inserted != 1 { // the session lock makes a conflicting row impossible; fail rather than invent one
+		return db.Payment{}, fmt.Errorf("record payment intent: key %s already has a payment", key)
 	}
 	return db.Payment{
 		ID: id, SessionID: sess.ID, Rail: "card", IdempotencyKey: key, Status: paymentPending,
@@ -243,7 +252,7 @@ func (s *Service) approve(ctx context.Context, tx pgx.Tx, sess checkout.Session,
 			}
 			return Result{}, fmt.Errorf("reverse an approval that no longer fits: %w", err)
 		}
-		return s.settle(ctx, tx, sess, pay, paymentReversed, res.ResponseCode, Refused, PaymentResult{TokenRejected: true})
+		return s.settle(ctx, tx, sess, pay, paymentReversed, res.ResponseCode, Refused, PaymentResult{TokenRejected: true, Reversed: true})
 	}
 
 	orderID, err := newID("ord_")
@@ -262,10 +271,10 @@ func (s *Service) approve(ctx context.Context, tx pgx.Tx, sess checkout.Session,
 	}); err != nil {
 		return Result{}, fmt.Errorf("insert order: %w", err)
 	}
-	if err := q.ResolvePayment(ctx, db.ResolvePaymentParams{
+	if err := resolvePayment(ctx, q, db.ResolvePaymentParams{
 		ID: pay.ID, Status: paymentApproved, ResponseCode: &res.ResponseCode, OrderID: &orderID, Now: now,
 	}); err != nil {
-		return Result{}, fmt.Errorf("resolve payment: %w", err)
+		return Result{}, err
 	}
 	done, err := s.sessions.Complete(ctx, tx, sess, orderID)
 	if err != nil {
@@ -288,14 +297,27 @@ func (s *Service) settle(ctx context.Context, tx pgx.Tx, sess checkout.Session, 
 	if code != "" {
 		responseCode = &code
 	}
-	if err := db.New(tx).ResolvePayment(ctx, db.ResolvePaymentParams{ID: pay.ID, Status: status, ResponseCode: responseCode, Now: s.clock.Now()}); err != nil {
-		return Result{}, fmt.Errorf("resolve payment: %w", err)
+	if err := resolvePayment(ctx, db.New(tx), db.ResolvePaymentParams{ID: pay.ID, Status: status, ResponseCode: responseCode, Now: s.clock.Now()}); err != nil {
+		return Result{}, err
 	}
 	next, err := s.sessions.NextAttempt(ctx, tx, sess)
 	if err != nil {
 		return Result{}, err
 	}
 	return Result{Outcome: outcome, Session: next, Payment: result}, nil
+}
+
+// resolvePayment closes a pending payment. Zero rows means something else closed it, which the session lock should
+// make impossible, so the transaction rolls back instead of going on with a payment in an unknown state.
+func resolvePayment(ctx context.Context, q *db.Queries, arg db.ResolvePaymentParams) error {
+	n, err := q.ResolvePayment(ctx, arg)
+	if err != nil {
+		return fmt.Errorf("resolve payment: %w", err)
+	}
+	if n != 1 {
+		return fmt.Errorf("resolve payment %s: it is not pending", arg.ID)
+	}
+	return nil
 }
 
 // Get reads an order.

@@ -93,6 +93,12 @@ func (c *Checkout) completeReply(res orders.Result, err error) (idempotency.Repl
 	if res.Order != nil {
 		out.Order = &OrderRef{Id: res.Order.ID, CheckoutSessionId: res.Order.CheckoutSessionID, PermalinkUrl: c.payments.Permalink(res.Order.ID)}
 	}
+	if pr.Reversed {
+		out.Messages = append(out.Messages, MessageError{
+			Type: MessageErrorTypeError, Code: MessageErrorCodePaymentDeclined, ContentType: Plain,
+			Content: "the session changed after the card was charged, so the charge was released; pay again with a new token",
+		})
+	}
 	if res.Outcome == orders.Declined {
 		out.Messages = append(out.Messages, MessageError{
 			Type: MessageErrorTypeError, Code: MessageErrorCodePaymentDeclined, ContentType: Plain,

@@ -5,8 +5,10 @@ import (
 	"sync"
 )
 
-// Gate limits how many payment units run at once. A unit holds a transaction and then waits on the acquirer, whose
-// built-in mock takes a second connection, so letting at most half the pool in makes pool exhaustion impossible.
+// Gate limits how many payment units (complete, ship and each reconciler unit) run at once. A unit holds a
+// transaction and then waits on the acquirer, whose built-in mock takes a second connection, so letting at most
+// half the pool in keeps payment units from starving one another. Checkout updates and cancels are not behind the
+// gate; the bounded intent write in Complete covers them.
 type Gate struct{ slots chan struct{} }
 
 func newGate(n int) *Gate { return &Gate{slots: make(chan struct{}, n)} }

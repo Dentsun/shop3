@@ -176,7 +176,10 @@ func TestReconcile_AFailedUnitDoesNotStopTheRest(t *testing.T) {
 		}
 		return nil
 	}
-	_ = sh.orders.Reconcile(context.Background())
+	err := sh.orders.Reconcile(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "boom") {
+		t.Fatalf("the failed unit's error must come back from Reconcile, got %v", err)
+	}
 	shipped := 0
 	for _, id := range []string{first, second} {
 		if status, _ := sh.orderStatus(id); status == "shipped" {

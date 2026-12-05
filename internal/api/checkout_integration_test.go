@@ -41,8 +41,9 @@ type session struct {
 		Amount int64  `json:"amount"`
 	} `json:"totals"`
 	Messages []struct {
-		Code  string `json:"code"`
-		Param string `json:"param"`
+		Code    string `json:"code"`
+		Param   string `json:"param"`
+		Content string `json:"content"`
 	} `json:"messages"`
 }
 

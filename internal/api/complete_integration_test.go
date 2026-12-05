@@ -14,6 +14,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5/pgxpool"
+
 	"github.com/Dentsun/shop3/internal/acquirer"
 	"github.com/Dentsun/shop3/internal/dbtest"
 )
@@ -330,6 +332,9 @@ func TestComplete_ApprovalThatNoLongerFitsIsReversed(t *testing.T) {
 		if p.PaymentResult.Error != "token_rejected" || p.Order != nil || p.Status != "ready_for_payment" {
 			t.Fatalf("%+v", p)
 		}
+		if len(p.Messages) != 1 || !strings.Contains(p.Messages[0].Content, "the session changed") {
+			t.Fatalf("the payer is not told why the token was refused: %+v", p.Messages)
+		}
 		if sh.count("orders") != 0 || reversedPayments(sh) != 1 || sh.attempt(s.ID) != 2 ||
 			sh.countWhere("mock_authorizations", "status = 'reversed'") != 1 {
 			t.Fatalf("orders %d, reversed payments %d, attempt %d", sh.count("orders"), reversedPayments(sh), sh.attempt(s.ID))
@@ -554,5 +559,106 @@ func getJSON(t *testing.T, sh *shop, path string, want int, into any) {
 		if err := json.Unmarshal(rec.Body.Bytes(), into); err != nil {
 			t.Fatal(err)
 		}
+	}
+}
+
+func TestComplete_PoolStarvedByQueuedUpdatesEndsInsteadOfHanging(t *testing.T) {
+	// Updates are not behind the gate: each holds a connection while it waits for the session row. If they take every
+	// connection while complete holds the row, complete's intent write must give up rather than wait for one forever.
+	sh := newShopOn(t, dbtest.NewWithMaxConns(t, 4), shopOptions{adminKey: testAdminKey})
+	s := sh.newSession(oneTeeBody)
+	token := sh.token(cardApproved, s.ID, 3500)
+
+	ctx := context.Background()
+	side, err := pgxpool.New(ctx, sh.pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(side.Close)
+	hold, err := side.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(ctx, "select 1 from checkout_sessions where id = $1 for update", s.ID); err != nil {
+		t.Fatal(err)
+	}
+	waiters := func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for n := 0; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if err := side.QueryRow(ctx, "select count(*) from pg_stat_activity where wait_event_type = 'Lock'").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n == want {
+				return
+			}
+		}
+		t.Fatalf("never saw %d requests waiting on the session row", want)
+	}
+
+	start := time.Now()
+	var wg sync.WaitGroup
+	completeCode := 0
+	wg.Go(func() { completeCode = sh.complete(sh.router, s.ID, "starve-pay", token).Code })
+	waiters(1) // complete queues first, so it wins the row when it is released
+	for i := range 3 {
+		wg.Go(func() { sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID, fmt.Sprintf("starve-%d", i), oneTee), 200) })
+	}
+	waiters(4)
+	if err := hold.Rollback(ctx); err != nil {
+		t.Fatal(err)
+	}
+	wg.Wait()
+
+	if took := time.Since(start); took > 20*time.Second {
+		t.Fatalf("took %s: complete waited on the pool instead of giving up", took)
+	}
+	if completeCode != 500 || sh.count("orders") != 0 {
+		t.Fatalf("complete answered %d with %d orders; it should fail and roll back", completeCode, sh.count("orders"))
+	}
+}
+
+func TestComplete_RetryWithNewTokenResolvesTheOldPendingPaymentFirst(t *testing.T) {
+	sh := newPayShop(t)
+	sh.acq.authorizeHook = func(ctx context.Context, inner acquirer.Acquirer, r acquirer.AuthRequest) (acquirer.AuthResult, error) {
+		res, err := inner.Authorize(ctx, r)
+		if sh.acq.authorizes.Load() == 1 {
+			return acquirer.AuthResult{}, errors.New("reply dropped")
+		}
+		return res, err
+	}
+	s := sh.newSession(oneTeeBody)
+	tokenA, tokenB := sh.token(cardApproved, s.ID, 3500), sh.token(cardApproved, s.ID, 3500)
+	if rec := sh.complete(sh.router, s.ID, "k1", tokenA); rec.Code != 503 {
+		t.Fatalf("%d", rec.Code)
+	}
+	p := sh.decodePaid(sh.complete(sh.router, s.ID, "k2", tokenB), 200)
+	if !p.PaymentResult.Approved || p.Order == nil || p.Status != "completed" {
+		t.Fatalf("%+v", p)
+	}
+	if got := sh.acq.lastAuth.Load(); got.Token != tokenA || sh.acq.authorizes.Load() != 2 {
+		t.Fatalf("token B must never reach the acquirer: last token %q, %d calls", got.Token, sh.acq.authorizes.Load())
+	}
+	if sh.count("mock_authorizations") != 1 || sh.count("orders") != 1 {
+		t.Fatalf("authorizations %d, orders %d", sh.count("mock_authorizations"), sh.count("orders"))
+	}
+}
+
+func TestComplete_ResolvingAPaymentSomeoneElseClosedRollsBack(t *testing.T) {
+	sh := newPayShop(t)
+	sh.acq.authorizeHook = func(ctx context.Context, inner acquirer.Acquirer, r acquirer.AuthRequest) (acquirer.AuthResult, error) {
+		res, err := inner.Authorize(ctx, r)
+		_, closeErr := sh.pool.Exec(ctx, "update payments set status = 'declined', payment_token = null where session_id = $1", r.SessionID)
+		if closeErr != nil {
+			t.Error(closeErr)
+		}
+		return res, err
+	}
+	s := sh.newSession(oneTeeBody)
+	if rec := sh.complete(sh.router, s.ID, "closed", sh.token(cardApproved, s.ID, 3500)); rec.Code != 500 {
+		t.Fatalf("%d %s", rec.Code, rec.Body)
+	}
+	if sh.count("orders") != 0 || sh.attempt(s.ID) != 1 {
+		t.Fatal("a payment that was not pending must not make an order or move the session")
 	}
 }

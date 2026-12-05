@@ -56,7 +56,7 @@ func (q *Queries) GetPaymentByKey(ctx context.Context, idempotencyKey string) (P
 	return i, err
 }
 
-const insertPendingPayment = `-- name: InsertPendingPayment :exec
+const insertPendingPayment = `-- name: InsertPendingPayment :execrows
 insert into payments (id, session_id, rail, idempotency_key, status, amount_minor, payment_token, created_at, updated_at)
 values ($1, $2, 'card', $3, 'pending', $4, $5, $6, $6)
 on conflict (idempotency_key) do nothing
@@ -72,8 +72,8 @@ type InsertPendingPaymentParams struct {
 }
 
 // Runs on the pool, not the claim transaction, so the intent commits before the acquirer is called.
-func (q *Queries) InsertPendingPayment(ctx context.Context, arg InsertPendingPaymentParams) error {
-	_, err := q.db.Exec(ctx, insertPendingPayment,
+func (q *Queries) InsertPendingPayment(ctx context.Context, arg InsertPendingPaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, insertPendingPayment,
 		arg.ID,
 		arg.SessionID,
 		arg.IdempotencyKey,
@@ -81,7 +81,10 @@ func (q *Queries) InsertPendingPayment(ctx context.Context, arg InsertPendingPay
 		arg.PaymentToken,
 		arg.Now,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
 
 const listPendingCardPayments = `-- name: ListPendingCardPayments :many
@@ -113,10 +116,10 @@ func (q *Queries) ListPendingCardPayments(ctx context.Context) ([]ListPendingCar
 	return items, nil
 }
 
-const resolvePayment = `-- name: ResolvePayment :exec
+const resolvePayment = `-- name: ResolvePayment :execrows
 update payments
 set status = $1, response_code = $2, order_id = $3, payment_token = null, updated_at = $4
-where id = $5
+where id = $5 and status = 'pending'
 `
 
 type ResolvePaymentParams struct {
@@ -127,13 +130,16 @@ type ResolvePaymentParams struct {
 	ID           string
 }
 
-func (q *Queries) ResolvePayment(ctx context.Context, arg ResolvePaymentParams) error {
-	_, err := q.db.Exec(ctx, resolvePayment,
+func (q *Queries) ResolvePayment(ctx context.Context, arg ResolvePaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, resolvePayment,
 		arg.Status,
 		arg.ResponseCode,
 		arg.OrderID,
 		arg.Now,
 		arg.ID,
 	)
-	return err
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }
