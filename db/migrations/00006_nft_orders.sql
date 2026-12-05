@@ -12,7 +12,8 @@ alter table orders
       and total_base is null and deliver_to is null and token_id is null)
     or
     (kind = 'nft' and checkout_session_id is null and total_minor is null
-      and total_base > 0 and deliver_to ~ '^0x[0-9a-f]{40}$' and (token_id is null or (token_id > 0 and status = 'delivered')))
+      and total_base is not null and total_base > 0 and deliver_to is not null and deliver_to ~ '^0x[0-9a-f]{40}$'
+      and (token_id is null or (token_id > 0 and status = 'delivered')))
   );
 
 -- An x402 payment moves pending, then settled (the USDC has moved), then delivered (the token is minted), or failed
@@ -28,8 +29,14 @@ alter table payments
   add column settle_tx    text,
   add column mint_tx      text,
   add constraint payments_status_check check (
-    status in ('pending', 'approved', 'declined', 'rejected', 'reversed', 'settled', 'delivered', 'failed')),
-  -- Not validated: x402 rows from the interim step (ADR 0017) have no bounds and are failed just below.
+    status in ('pending', 'approved', 'declined', 'rejected', 'reversed', 'settled', 'delivered', 'failed'));
+
+-- x402 rows from the interim step (ADR 0017) have no bounds and no stored signature, so they can never settle.
+update payments set status = 'failed', response_code = 'interim_unsettled', updated_at = now()
+where rail = 'x402' and status = 'pending';
+
+alter table payments
+  -- Not validated: the failed interim rows above have no bounds. Every new and changed row is checked.
   add constraint payments_rail_columns check (
     (rail = 'card' and session_id is not null and amount_minor is not null
       and amount_base is null and payer is null and nonce is null and product_id is null and deliver_to is null
@@ -37,15 +44,13 @@ alter table payments
       and status in ('pending', 'approved', 'declined', 'rejected', 'reversed'))
     or
     (rail = 'x402' and session_id is null and amount_minor is null and payment_token is null
-      and amount_base > 0 and payer ~ '^0x[0-9a-f]{40}$' and nonce ~ '^0x[0-9a-f]{64}$'
-      and product_id is not null and deliver_to ~ '^0x[0-9a-f]{40}$'
-      and valid_after ~ '^[0-9]{1,78}$' and valid_before ~ '^[0-9]{1,78}$'
+      and amount_base is not null and amount_base > 0
+      and payer is not null and payer ~ '^0x[0-9a-f]{40}$' and nonce is not null and nonce ~ '^0x[0-9a-f]{64}$'
+      and product_id is not null and deliver_to is not null and deliver_to ~ '^0x[0-9a-f]{40}$'
+      and valid_after is not null and valid_after ~ '^[0-9]{1,78}$' and valid_before is not null and valid_before ~ '^[0-9]{1,78}$'
       and status in ('pending', 'settled', 'delivered', 'failed'))
   ) not valid,
-  add constraint payments_signature_while_pending check (rail = 'card' or (status = 'pending') = (signature is not null)) not valid;
-
-update payments set status = 'failed', response_code = 'interim_unsettled', updated_at = now()
-where rail = 'x402' and valid_before is null and status = 'pending';
+  add constraint payments_signature_while_pending check (rail = 'card' or (status = 'pending') = (signature is not null));
 
 create index payments_order on payments (order_id);
 create index payments_x402_open on payments (created_at) where rail = 'x402' and status in ('pending', 'settled');

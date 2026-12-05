@@ -66,7 +66,7 @@ func decodeOffer(t *testing.T, h http.Header) x402.PaymentRequired {
 }
 
 // The terms' extra comes from the token on the real chain at the shop's start: the only test that proves that read.
-func TestE2E_PurchaseOffersTheTokensOwnDomain(t *testing.T) {
+func TestE2E_X402_OffersTheTokensOwnDomain(t *testing.T) {
 	status, header, _ := purchaseNFT(t, "stamp-01", "")
 	if status != http.StatusPaymentRequired {
 		t.Fatalf("status %d, want 402", status)
@@ -116,7 +116,7 @@ func usdcBalance(t *testing.T, addr string) int64 {
 // A real buy against Anvil: the shop settles the buyer's USDC, mints to the delivery address, answers with a
 // receipt, answers a repeat with the same receipt and refuses the same payment for another product. This is the only
 // test of the go-ethereum adapter (ABI, signing, receipts, logs) against a real chain.
-func TestE2E_PurchaseSettlesAndMintsOnce(t *testing.T) {
+func TestE2E_X402_PurchaseSettlesAndMintsOnce(t *testing.T) {
 	if os.Getenv("SHOP3_TOKEN_ADDRESS") != "" {
 		t.Skip("an external token may not allow open mint")
 	}

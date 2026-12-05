@@ -363,6 +363,9 @@ func TestSchema_RefusesInconsistentNFTRows(t *testing.T) {
 		"a pending payment without signature":  payment("pending", "null"),
 		"a settled payment keeping signature":  payment("settled", "'0xab'"),
 		"an unknown status":                    payment("minted", "null"),
+		"an NFT order with no base total":      `insert into orders (id, kind, items, status, deliver_to, created_at, updated_at) values ('ord_` + strings.Repeat("f", 32) + `', 'nft', '[]', 'paid', '` + wallet + `', now(), now())`,
+		"an NFT order with no address":         `insert into orders (id, kind, items, total_base, status, created_at, updated_at) values ('ord_` + strings.Repeat("9", 32) + `', 'nft', '[]', 1, 'paid', now(), now())`,
+		"a signed payment with no bounds":      strings.Replace(payment("pending", "'0xab'"), "'0', '1'", "null, null", 1),
 	} {
 		if _, err := r.pool.Exec(ctx, stmt); err == nil {
 			t.Errorf("%s was accepted", name)

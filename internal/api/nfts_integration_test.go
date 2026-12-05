@@ -140,6 +140,25 @@ func TestPurchase_P2_TwentyConcurrentCopiesMakeOneToken(t *testing.T) {
 	}
 }
 
+// A payer's address and the nonce may be spelled in upper or lower case; one signed payment is still one payment.
+func TestPurchase_SpellingDoesNotMakeANewPayment(t *testing.T) {
+	s := newNFTShop(t, 5*time.Second)
+	header := signed(t, nil)
+	raw, _ := base64.StdEncoding.DecodeString(header)
+	var m map[string]any
+	_ = json.Unmarshal(raw, &m)
+	auth := m["payload"].(map[string]any)["authorization"].(map[string]any)
+	auth["from"] = "0x" + strings.ToUpper(strings.TrimPrefix(auth["from"].(string), "0x"))
+	auth["nonce"] = "0x" + strings.ToUpper(strings.TrimPrefix(auth["nonce"].(string), "0x"))
+	respelled, _ := json.Marshal(m)
+
+	first := purchase(s.router, nftPath, "", header)
+	got := purchase(s.router, nftPath, "", base64.StdEncoding.EncodeToString(respelled))
+	if got.Code != http.StatusOK || got.Body.String() != first.Body.String() || s.payments(t) != 1 || s.chain.Tokens() != 1 || s.chain.SettleCalls() != 1 {
+		t.Fatalf("got %d %s, %d payments, %d tokens, %d settles", got.Code, got.Body, s.payments(t), s.chain.Tokens(), s.chain.SettleCalls())
+	}
+}
+
 func TestPurchase_DifferentNoncesAreDifferentPurchases(t *testing.T) {
 	s := newNFTShop(t, 5*time.Second)
 	for i := byte(1); i <= 3; i++ {
@@ -276,10 +295,17 @@ func TestPurchase_SettleRevertFailsPaymentAndCancelsOrder(t *testing.T) {
 		t.Fatalf("payment %s, order %s, signature kept %v", status, order, hasSig)
 	}
 
-	// TestPurchase_RepeatOfFailedPaymentIs402SameReason
-	s.chain.SettleRevert = nil
+}
+
+func TestPurchase_RepeatOfFailedPaymentIs402SameReason(t *testing.T) {
+	s := newNFTShop(t, 5*time.Second)
+	s.chain.SettleRevert = &nftsale.Revert{Reason: x402.CodeInsufficientFunds}
+	header := signed(t, nil)
+	first := purchase(s.router, nftPath, "", header)
+	s.chain.SettleRevert = nil // the payer is funded now, but the stored failure stands
 	again := purchase(s.router, nftPath, "", header)
-	if again.Code != http.StatusPaymentRequired || errorCode(t, again) != "insufficient_funds" || again.Header().Get(x402.HeaderResponse) != got.Header().Get(x402.HeaderResponse) || s.chain.SettleCalls() != 1 {
+	if again.Code != http.StatusPaymentRequired || errorCode(t, again) != "insufficient_funds" || again.Body.String() != first.Body.String() ||
+		again.Header().Get(x402.HeaderResponse) != first.Header().Get(x402.HeaderResponse) || s.chain.SettleCalls() != 1 || s.chain.Tokens() != 0 {
 		t.Fatalf("repeat: %d %s, %d settles", again.Code, again.Body, s.chain.SettleCalls())
 	}
 }
