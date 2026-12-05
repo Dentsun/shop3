@@ -2,7 +2,7 @@
 
 A storefront built for AI agents. Any MCP client can browse it and start a checkout, any card can pay for goods through its acquirer, and any x402 wallet can buy its NFTs. It knows nothing about any agent gateway or card issuer: its only outside connections are an acquirer and a chain.
 
-> Status: repository skeleton. The design is written; no service code yet. Testnet only, no real cards or money.
+> Status: foundations only. The server runs with health endpoints; the catalog, checkout and payments are not built yet. Testnet only, no real cards or money.
 
 ## What it will sell
 
@@ -22,6 +22,32 @@ The shop never sees a card number. A built-in mock acquirer and a local chain ar
 | `shop3` (this repo) | The storefront |
 
 Each repo runs alone. Connecting them is configuration.
+
+## Run it locally
+
+Prerequisites: Go 1.25.4, Docker, GNU Make and bash.
+
+| Command | What it does |
+| --- | --- |
+| `make up` | Builds the shop and starts it with Postgres in Docker, and waits until both are healthy |
+| `make down` | Stops the stack and removes its data |
+| `make tools` | Installs `sqlc`, `goose`, `oapi-codegen` and `golangci-lint` into `./bin` |
+| `make gen`, `make check-gen` | Run the code generators, or fail if they would change a file (none are configured yet) |
+| `make lint` | Lints the code |
+| `make test` | Unit tests (`RACE=1` adds the race detector) |
+| `make test-int` | Integration tests, each with its own Postgres container |
+| `make test-e2e` | Starts the stack, runs the end-to-end tests, stops it again |
+
+The shop answers on `127.0.0.1:8082`: `GET /healthz` says the process is up, and `GET /readyz` also checks Postgres. Postgres is published on `127.0.0.1:5434`. Both bind to localhost only.
+
+Configuration is by environment variable; [env.example](env.example) lists them:
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SHOP3_DATABASE_URL` | `postgres://shop3:shop3@localhost:5434/shop3?sslmode=disable` | Postgres connection URL |
+| `SHOP3_HTTP_PORT` | `8082` | Port the shop listens on, and the host port Compose publishes |
+
+CI runs only on release pull requests into `main`, so each task is checked locally.
 
 ## Repository rules
 
