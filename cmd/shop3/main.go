@@ -17,18 +17,21 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dentsun/shop3/db/migrations"
+	"github.com/Dentsun/shop3/internal/acquirer"
 	"github.com/Dentsun/shop3/internal/acquirer/mock"
 	"github.com/Dentsun/shop3/internal/api"
 	"github.com/Dentsun/shop3/internal/catalog"
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/config"
+	"github.com/Dentsun/shop3/internal/orders"
 	"github.com/Dentsun/shop3/internal/telemetry"
 )
 
 const (
 	shutdownTimeout          = 10 * time.Second
 	telemetryShutdownTimeout = 5 * time.Second
+	reconcileEvery           = 5 * time.Second // short, so the default ship delay of 10 seconds is not stretched to 40
 	startupTimeout           = 30 * time.Second
 )
 
@@ -75,9 +78,37 @@ func run() error {
 		slog.Warn("SHOP3_API_KEYS is empty: the checkout routes are open to anyone")
 	}
 
+	if cfg.AdminKey == "" {
+		slog.Warn("SHOP3_ADMIN_KEY is empty: the ship route refuses every request")
+	}
+	if cfg.Acquirer != "mock" {
+		return errors.New("SHOP3_ACQUIRER=network-sim is not available yet; use mock")
+	}
+	mockHandler := mock.New(pool, clock.System{}, mock.Config{MerchantID: cfg.MerchantID, APIKey: cfg.AcquirerAPIKey})
+	// The shop reaches its built-in mock through the handler itself, not a socket, so the reconciler works before
+	// the listener is up and a payment cannot run out of connections to itself.
+	acq := acquirer.NewHTTP(cfg.Acquirer, "http://mock-acquirer.invalid", cfg.AcquirerAPIKey, &http.Client{Transport: acquirer.InProcess(mockHandler)})
+	sessions := checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer)
+	payments := orders.NewService(pool, clock.System{}, sessions, acq, orders.Config{
+		PublicURL: cfg.PublicURL, ShipDelay: cfg.ShipDelay, FingerprintSecret: cfg.AcquirerAPIKey,
+	})
+
+	// Stopped and awaited before the deferred pool.Close runs.
+	reconcileCtx, stopReconciler := context.WithCancel(ctx)
+	reconciled := make(chan struct{})
+	go func() {
+		defer close(reconciled)
+		payments.Run(reconcileCtx, reconcileEvery)
+	}()
+	defer func() {
+		stopReconciler()
+		<-reconciled
+	}()
+
 	srv := &http.Server{
-		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
-		Handler:           api.NewRouter(pool, store, api.NewCheckout(checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer), pool, cfg.APIKeys), mockAcquirer(cfg, pool), telemetry.Middleware),
+		Addr: net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
+		Handler: api.NewRouter(pool, store, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey),
+			mockHandler, telemetry.Middleware),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)
@@ -94,14 +125,6 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
-}
-
-// mockAcquirer is the built-in acquirer's handler, or nil when the shop uses another acquirer.
-func mockAcquirer(cfg config.Config, pool *pgxpool.Pool) http.Handler {
-	if cfg.Acquirer != "mock" {
-		return nil
-	}
-	return mock.New(pool, clock.System{}, mock.Config{MerchantID: cfg.MerchantID, APIKey: cfg.AcquirerAPIKey})
 }
 
 // prepareDatabase migrates the schema and seeds the catalog, returning the number of products in the seed file.

@@ -6,6 +6,7 @@ import (
 	"log/slog"
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestLoad_Defaults(t *testing.T) {
@@ -129,6 +130,60 @@ func TestConfig_NeverPrintsAPIKeys(t *testing.T) {
 	for _, out := range []string{fmt.Sprintf("%v", cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg), logged.String()} {
 		if strings.Contains(out, "hunter3") || strings.Contains(out, "hunter4") {
 			t.Fatalf("API key leaked: %s", out)
+		}
+	}
+}
+
+func TestLoad_OrderDefaults(t *testing.T) {
+	for _, name := range []string{"SHOP3_SHIP_DELAY", "SHOP3_ADMIN_KEY", "SHOP3_PUBLIC_URL"} {
+		t.Setenv(name, "")
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ShipDelay != 10*time.Second || cfg.AdminKey != "" || cfg.PublicURL != "http://localhost:8082" {
+		t.Fatalf("defaults: delay %v, admin key set %t, public URL %q", cfg.ShipDelay, cfg.AdminKey != "", cfg.PublicURL)
+	}
+}
+
+func TestLoad_ReadsOrderVariables(t *testing.T) {
+	t.Setenv("SHOP3_SHIP_DELAY", "0")
+	t.Setenv("SHOP3_ADMIN_KEY", "admin-1")
+	t.Setenv("SHOP3_PUBLIC_URL", "https://shop.example/base//")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ShipDelay != 0 || cfg.AdminKey != "admin-1" || cfg.PublicURL != "https://shop.example/base" {
+		t.Fatalf("got delay %v, public URL %q", cfg.ShipDelay, cfg.PublicURL)
+	}
+}
+
+func TestLoad_RejectsBadOrderVariables(t *testing.T) {
+	tests := map[string][]string{
+		"SHOP3_SHIP_DELAY": {"-1", "1.5", "ten", "100000"},
+		"SHOP3_PUBLIC_URL": {"ftp://shop.example", "shop.example", "http://", "https://shop.example?x=1", "https://u:p@shop.example"},
+	}
+	for name, bads := range tests {
+		for _, bad := range bads {
+			t.Run(name+"="+bad, func(t *testing.T) {
+				t.Setenv(name, bad)
+				if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) {
+					t.Fatalf("want an error naming %s, got %v", name, err)
+				}
+			})
+		}
+	}
+}
+
+func TestConfig_NeverPrintsAdminKey(t *testing.T) {
+	cfg := Config{AdminKey: "admin-hunter5", HTTPPort: 8082}
+	var logged bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("config", "config", cfg)
+	for _, out := range []string{fmt.Sprintf("%v", cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg), logged.String()} {
+		if strings.Contains(out, "hunter5") {
+			t.Fatalf("admin key leaked: %s", out)
 		}
 	}
 }

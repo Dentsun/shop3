@@ -19,6 +19,7 @@ import (
 
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/idempotency"
+	"github.com/Dentsun/shop3/internal/orders"
 )
 
 const (
@@ -33,14 +34,15 @@ type callerKey struct{}
 // Checkout serves the /checkout_sessions routes. It implements the generated ServerInterface.
 type Checkout struct {
 	sessions *checkout.Service
+	payments *orders.Service
 	db       *pgxpool.Pool
 	keys     *idempotency.Store
 	apiKeys  [][sha256.Size]byte // hashes, so a comparison never depends on a key's length
 }
 
 // NewCheckout returns the checkout handlers. With no apiKeys the routes are open.
-func NewCheckout(sessions *checkout.Service, pool *pgxpool.Pool, apiKeys []string) *Checkout {
-	c := &Checkout{sessions: sessions, db: pool, keys: idempotency.New(pool)}
+func NewCheckout(sessions *checkout.Service, payments *orders.Service, pool *pgxpool.Pool, apiKeys []string) *Checkout {
+	c := &Checkout{sessions: sessions, payments: payments, db: pool, keys: idempotency.New(pool)}
 	for _, k := range apiKeys {
 		c.apiKeys = append(c.apiKeys, sha256.Sum256([]byte(k)))
 	}
@@ -58,7 +60,7 @@ func (c *Checkout) mount(r chi.Router) {
 
 // CreateCheckoutSession implements ServerInterface.
 func (c *Checkout) CreateCheckoutSession(w http.ResponseWriter, r *http.Request, p CreateCheckoutSessionParams) {
-	body, ok := readBody(w, r)
+	body, ok := readBody(w, r, acpRefusals)
 	if !ok {
 		return
 	}
@@ -81,7 +83,7 @@ func (c *Checkout) UpdateCheckoutSession(w http.ResponseWriter, r *http.Request,
 	if !validSessionID(w, id) {
 		return
 	}
-	body, ok := readBody(w, r)
+	body, ok := readBody(w, r, acpRefusals)
 	if !ok {
 		return
 	}
@@ -106,7 +108,7 @@ func (c *Checkout) CancelCheckoutSession(w http.ResponseWriter, r *http.Request,
 	if !validSessionID(w, id) {
 		return
 	}
-	body, ok := readBody(w, r)
+	body, ok := readBody(w, r, acpRefusals)
 	if !ok {
 		return
 	}
@@ -140,26 +142,55 @@ func validSessionID(w http.ResponseWriter, id string) bool {
 // mutate runs fn once per (caller, path, key), however often and however concurrently the request arrives.
 // Two requests are the same when their bodies are byte for byte equal.
 func (c *Checkout) mutate(w http.ResponseWriter, r *http.Request, key string, body []byte, fn func(pgx.Tx) (idempotency.Reply, error)) {
-	switch l := utf8.RuneCountInString(key); {
-	case !utf8.ValidString(key) || strings.ContainsRune(key, 0): // Postgres text columns reject both
-		writeACPError(w, http.StatusBadRequest, invalidRequest("invalid_idempotency_key", "Idempotency-Key must be valid text without NUL", ""))
-		return
-	case l == 0:
-		writeACPError(w, http.StatusBadRequest, invalidRequest("idempotency_key_required", "Idempotency-Key header is required", ""))
-		return
-	case l > maxKeyLength:
-		writeACPError(w, http.StatusBadRequest, invalidRequest("invalid_idempotency_key", "Idempotency-Key must be at most 255 characters", ""))
+	if !validKey(w, key, acpRefusals) {
 		return
 	}
-	caller, _ := r.Context().Value(callerKey{}).(string)
 	sum := sha256.Sum256(body)
-	reply, replayed, err := c.keys.Run(r.Context(), caller, r.Method+" "+r.URL.Path, key, sum[:], fn)
+	runOnce(w, r, c.keys, caller(r), key, sum[:], fn, acpRefusals)
+}
+
+// refusals writes one route family's errors: ACP's shape on /checkout_sessions, the shop's own on /v1.
+type refusals struct {
+	refuse func(w http.ResponseWriter, status int, code, message string)
+	fail   func(w http.ResponseWriter, r *http.Request, err error)
+}
+
+var acpRefusals = refusals{
+	refuse: func(w http.ResponseWriter, status int, code, message string) {
+		writeACPError(w, status, invalidRequest(code, message, ""))
+	},
+	fail: serverError,
+}
+
+// validKey answers 400 for an Idempotency-Key that is missing, too long or not text a Postgres column takes.
+func validKey(w http.ResponseWriter, key string, rf refusals) bool {
+	switch l := utf8.RuneCountInString(key); {
+	case !utf8.ValidString(key) || strings.ContainsRune(key, 0): // Postgres text columns reject both
+		rf.refuse(w, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key must be valid text without NUL")
+	case l == 0:
+		rf.refuse(w, http.StatusBadRequest, "idempotency_key_required", "Idempotency-Key header is required")
+	case l > maxKeyLength:
+		rf.refuse(w, http.StatusBadRequest, "invalid_idempotency_key", "Idempotency-Key must be at most 255 characters")
+	default:
+		return true
+	}
+	return false
+}
+
+func caller(r *http.Request) string {
+	c, _ := r.Context().Value(callerKey{}).(string)
+	return c
+}
+
+// runOnce claims the key, runs fn and writes its reply, stored or replayed. fingerprint identifies the request.
+func runOnce(w http.ResponseWriter, r *http.Request, keys *idempotency.Store, caller, key string, fingerprint []byte,
+	fn func(pgx.Tx) (idempotency.Reply, error), rf refusals) {
+	reply, replayed, err := keys.Run(r.Context(), caller, r.Method+" "+r.URL.Path, key, fingerprint, fn)
 	switch {
 	case errors.Is(err, idempotency.ErrConflict):
-		writeACPError(w, http.StatusUnprocessableEntity,
-			invalidRequest("idempotency_conflict", "Idempotency-Key has already been used with a different request body", ""))
+		rf.refuse(w, http.StatusUnprocessableEntity, "idempotency_conflict", "Idempotency-Key has already been used with a different request body")
 	case err != nil:
-		serverError(w, r, err)
+		rf.fail(w, r, err)
 	default:
 		w.Header().Set("Idempotency-Key", key)
 		writeReply(w, reply, replayed)
@@ -198,6 +229,9 @@ func writeReply(w http.ResponseWriter, reply idempotency.Reply, replayed bool) {
 	if reply.Status == http.StatusMethodNotAllowed {
 		w.Header().Set("Allow", http.MethodGet)
 	}
+	if reply.Status == http.StatusServiceUnavailable {
+		w.Header().Set("Retry-After", "1")
+	}
 	w.WriteHeader(reply.Status)
 	_, _ = w.Write(reply.Body)
 }
@@ -234,14 +268,14 @@ func inputs(items []CheckoutItemRequest) []checkout.ItemInput {
 }
 
 // readBody reads the whole body, which is also what the idempotency fingerprint covers.
-func readBody(w http.ResponseWriter, r *http.Request) ([]byte, bool) {
+func readBody(w http.ResponseWriter, r *http.Request, rf refusals) ([]byte, bool) {
 	body, err := io.ReadAll(r.Body)
 	if err != nil {
 		var tooLarge *http.MaxBytesError
 		if errors.As(err, &tooLarge) {
-			writeACPError(w, http.StatusRequestEntityTooLarge, invalidRequest("request_too_large", "the request body is over 1 MiB", ""))
+			rf.refuse(w, http.StatusRequestEntityTooLarge, "request_too_large", "the request body is over 1 MiB")
 		} else {
-			writeACPError(w, http.StatusBadRequest, invalidRequest("invalid_request", "the request body could not be read", ""))
+			rf.refuse(w, http.StatusBadRequest, "invalid_request", "the request body could not be read")
 		}
 		return nil, false
 	}

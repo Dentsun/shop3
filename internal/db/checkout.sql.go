@@ -10,6 +10,22 @@ import (
 	"time"
 )
 
+const bumpPaymentAttempt = `-- name: BumpPaymentAttempt :exec
+update checkout_sessions
+set payment_attempt = payment_attempt + 1, version = version + 1, updated_at = $1
+where id = $2
+`
+
+type BumpPaymentAttemptParams struct {
+	Now time.Time
+	ID  string
+}
+
+func (q *Queries) BumpPaymentAttempt(ctx context.Context, arg BumpPaymentAttemptParams) error {
+	_, err := q.db.Exec(ctx, bumpPaymentAttempt, arg.Now, arg.ID)
+	return err
+}
+
 const cancelCheckoutSession = `-- name: CancelCheckoutSession :exec
 update checkout_sessions
 set status = 'canceled', version = version + 1, updated_at = $1
@@ -23,6 +39,23 @@ type CancelCheckoutSessionParams struct {
 
 func (q *Queries) CancelCheckoutSession(ctx context.Context, arg CancelCheckoutSessionParams) error {
 	_, err := q.db.Exec(ctx, cancelCheckoutSession, arg.Now, arg.ID)
+	return err
+}
+
+const completeCheckoutSession = `-- name: CompleteCheckoutSession :exec
+update checkout_sessions
+set status = 'completed', order_id = $1, version = version + 1, updated_at = $2
+where id = $3
+`
+
+type CompleteCheckoutSessionParams struct {
+	OrderID *string
+	Now     time.Time
+	ID      string
+}
+
+func (q *Queries) CompleteCheckoutSession(ctx context.Context, arg CompleteCheckoutSessionParams) error {
+	_, err := q.db.Exec(ctx, completeCheckoutSession, arg.OrderID, arg.Now, arg.ID)
 	return err
 }
 

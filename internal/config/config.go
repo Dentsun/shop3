@@ -2,6 +2,7 @@
 package config
 
 import (
+	"errors"
 	"fmt"
 	"log/slog"
 	"net/url"
@@ -9,6 +10,7 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+	"time"
 )
 
 const (
@@ -17,13 +19,16 @@ const (
 	defaultMerchantID  = "SHOP30000000001"
 	defaultAcquirerKey = "dev-acquirer-key-not-a-secret-0000" //nolint:gosec // local development default; env.example and the e2e test use it
 	maxMerchantIDLen   = 15                                   // ISO 8583 field 42
+	defaultShipDelay   = 10 * time.Second
+	maxShipDelay       = 24 * time.Hour
+	defaultPublicURL   = "http://localhost:8082"
 )
 
 // merchantIDPattern is the acquirer contract's MerchantId: no leading or trailing space.
 var merchantIDPattern = regexp.MustCompile(`^\S(.*\S)?$`)
 
 // Config holds the validated settings. Its print forms leave out DatabaseURL, which carries a password,
-// APIKeys and AcquirerAPIKey.
+// APIKeys, AcquirerAPIKey and AdminKey.
 type Config struct {
 	DatabaseURL string
 	HTTPPort    int
@@ -36,6 +41,12 @@ type Config struct {
 	// AcquirerAPIKey is the shop's merchant API key at the acquirer: the built-in mock accepts it, and the network-sim
 	// adapter sends it.
 	AcquirerAPIKey string
+	// ShipDelay is how long a paid goods order waits before the reconciler ships it.
+	ShipDelay time.Duration
+	// AdminKey is the bearer key the ship route needs. Empty means the route answers 401 to everyone.
+	AdminKey string
+	// PublicURL is the shop's address as a payer sees it, without a trailing slash; order permalinks start with it.
+	PublicURL string
 }
 
 // Load reads and validates the environment. Errors name the variable and never echo the database URL or a key.
@@ -44,6 +55,7 @@ func Load() (Config, error) {
 		DatabaseURL: envOr("SHOP3_DATABASE_URL", defaultDatabaseURL), HTTPPort: defaultHTTPPort,
 		MerchantID: envOr("SHOP3_MERCHANT_ID", defaultMerchantID), Acquirer: envOr("SHOP3_ACQUIRER", "mock"),
 		AcquirerAPIKey: envOr("SHOP3_ACQUIRER_API_KEY", defaultAcquirerKey),
+		ShipDelay:      defaultShipDelay, AdminKey: os.Getenv("SHOP3_ADMIN_KEY"),
 	}
 	for _, key := range strings.Split(os.Getenv("SHOP3_API_KEYS"), ",") {
 		if key = strings.TrimSpace(key); key != "" {
@@ -65,10 +77,32 @@ func Load() (Config, error) {
 		cfg.HTTPPort = port
 	}
 
+	if raw := os.Getenv("SHOP3_SHIP_DELAY"); raw != "" {
+		secs, err := strconv.Atoi(raw)
+		if err != nil || secs < 0 || time.Duration(secs)*time.Second > maxShipDelay {
+			return Config{}, fmt.Errorf("SHOP3_SHIP_DELAY must be whole seconds from 0 to %d, got %q", int(maxShipDelay/time.Second), raw)
+		}
+		cfg.ShipDelay = time.Duration(secs) * time.Second
+	}
+
+	publicURL, err := parsePublicURL(envOr("SHOP3_PUBLIC_URL", defaultPublicURL))
+	if err != nil {
+		return Config{}, err
+	}
+	cfg.PublicURL = publicURL
+
 	if u, err := url.Parse(cfg.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return Config{}, fmt.Errorf("SHOP3_DATABASE_URL must be a postgres:// or postgresql:// URL")
 	}
 	return cfg, nil
+}
+
+func parsePublicURL(raw string) (string, error) {
+	u, err := url.Parse(raw)
+	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
+		return "", errors.New("SHOP3_PUBLIC_URL must be an http:// or https:// URL with a host and no credentials, query or fragment")
+	}
+	return strings.TrimRight(raw, "/"), nil
 }
 
 func envOr(name, fallback string) string {

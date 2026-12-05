@@ -15,7 +15,11 @@ import (
 
 // New starts a Postgres container, applies the migrations and returns a pool on it.
 // The pool and the container are removed when the test ends.
-func New(t *testing.T) *pgxpool.Pool {
+func New(t *testing.T) *pgxpool.Pool { return NewWithMaxConns(t, 0) }
+
+// NewWithMaxConns is New with a pool of at most n connections (0 keeps pgx's default), for tests that must show a
+// request cannot exhaust a small pool. The migrations need one connection, so n is at least 2.
+func NewWithMaxConns(t *testing.T, n int32) *pgxpool.Pool {
 	t.Helper()
 	ctx := context.Background()
 	ctr, err := postgres.Run(ctx, "postgres:18.7-trixie",
@@ -29,7 +33,14 @@ func New(t *testing.T) *pgxpool.Pool {
 	if err != nil {
 		t.Fatal(err)
 	}
-	pool, err := pgxpool.New(ctx, url)
+	poolCfg, err := pgxpool.ParseConfig(url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if n > 0 {
+		poolCfg.MaxConns = n
+	}
+	pool, err := pgxpool.NewWithConfig(ctx, poolCfg)
 	if err != nil {
 		t.Fatal(err)
 	}

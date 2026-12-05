@@ -93,7 +93,7 @@ func (s *Service) Create(ctx context.Context, q db.DBTX, in []ItemInput) (Sessio
 // Update replaces the session's items and restarts its 15 minutes. A session that is completed, canceled or
 // expired is ErrNotOpen.
 func (s *Service) Update(ctx context.Context, tx pgx.Tx, id string, in []ItemInput) (Session, error) {
-	cur, err := s.lock(ctx, tx, id)
+	cur, err := s.Lock(ctx, tx, id)
 	if err != nil {
 		return Session{}, err
 	}
@@ -122,7 +122,7 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, id string, in []ItemInp
 // Cancel closes a session that has not completed. Canceling a canceled or expired session succeeds and changes
 // nothing visible; a completed one is ErrNotCancelable.
 func (s *Service) Cancel(ctx context.Context, tx pgx.Tx, id string) (Session, error) {
-	cur, err := s.lock(ctx, tx, id)
+	cur, err := s.Lock(ctx, tx, id)
 	if err != nil {
 		return Session{}, err
 	}
@@ -148,13 +148,40 @@ func (s *Service) Get(ctx context.Context, q db.DBTX, id string) (Session, error
 	return s.fromRow(row, err)
 }
 
-// lock reads the session under a row lock, with its status already effective.
-func (s *Service) lock(ctx context.Context, q db.DBTX, id string) (Session, error) {
+// Lock reads the session under a row lock, with its status already effective. That one reading of the clock is
+// the whole expiry decision for whatever the caller does next under the lock.
+func (s *Service) Lock(ctx context.Context, q db.DBTX, id string) (Session, error) {
 	if !idPattern.MatchString(id) {
 		return Session{}, ErrNotFound
 	}
 	row, err := db.New(q).LockCheckoutSession(ctx, id)
 	return s.fromRow(row, err)
+}
+
+// Complete marks a locked, ready session completed with its order. cur is what Lock returned; the result is cur
+// with the change applied, so the reply is built from the state the decision was made on.
+func (s *Service) Complete(ctx context.Context, tx pgx.Tx, cur Session, orderID string) (Session, error) {
+	next, err := Next(cur.Status, Approve)
+	if err != nil {
+		return Session{}, err
+	}
+	now := s.clock.Now()
+	if err := db.New(tx).CompleteCheckoutSession(ctx, db.CompleteCheckoutSessionParams{ID: cur.ID, OrderID: &orderID, Now: now}); err != nil {
+		return Session{}, fmt.Errorf("complete checkout session: %w", err)
+	}
+	cur.Status, cur.OrderID, cur.Version, cur.UpdatedAt = next, &orderID, cur.Version+1, now
+	return cur, nil
+}
+
+// NextAttempt starts a new payment attempt, so the next authorization gets a fresh key. The session stays as it
+// was, expiry included; cur is returned with the new attempt.
+func (s *Service) NextAttempt(ctx context.Context, tx pgx.Tx, cur Session) (Session, error) {
+	now := s.clock.Now()
+	if err := db.New(tx).BumpPaymentAttempt(ctx, db.BumpPaymentAttemptParams{ID: cur.ID, Now: now}); err != nil {
+		return Session{}, fmt.Errorf("next payment attempt: %w", err)
+	}
+	cur.PaymentAttempt, cur.Version, cur.UpdatedAt = cur.PaymentAttempt+1, cur.Version+1, now
+	return cur, nil
 }
 
 func (s *Service) fromRow(row db.CheckoutSession, err error) (Session, error) {
