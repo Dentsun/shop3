@@ -190,12 +190,18 @@ func TestTools_HideInternalErrorsFromTheModel(t *testing.T) {
 	}
 }
 
-func TestTools_RejectABadIdempotencyKey(t *testing.T) {
+func TestTools_RejectAnIdempotencyKeyThatIsNotAUUID(t *testing.T) {
 	cs := connect(t, sampleCatalog())
-	res := call(t, cs, "create_checkout_session", map[string]any{
-		"items": []map[string]any{{"product_id": "tee-black-m"}}, "idempotency_key": strings.Repeat("k", 256),
-	})
-	if !res.IsError || !strings.Contains(text(res), "255") {
-		t.Fatalf("got error=%v %q", res.IsError, text(res))
+	for _, key := range []string{"create-1", "tee-order-1", strings.Repeat("k", 256), "0198f2c4-7b1e-7000-8000-00000000000", "00000000-0000-0000-0000-000000000000", "urn:uuid:0198f2c4-7b1e-4000-8000-000000000001"} {
+		for _, tool := range []string{"create_checkout_session", "update_checkout_session"} {
+			args := map[string]any{"items": []map[string]any{{"product_id": "tee-black-m"}}, "idempotency_key": key}
+			if tool == "update_checkout_session" {
+				args["checkout_session_id"] = "cs_0198f2c47b1e70008000000000000001"
+			}
+			res := call(t, cs, tool, args)
+			if msg := text(res); !res.IsError || !strings.Contains(msg, "idempotency_key must be") || !strings.Contains(msg, "UUID") || strings.Contains(msg, "Idempotency-Key") {
+				t.Errorf("%s with key %q: error=%v %q", tool, key, res.IsError, msg)
+			}
+		}
 	}
 }

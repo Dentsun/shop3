@@ -119,12 +119,12 @@ Any MCP client can use the shop at `/mcp` (Streamable HTTP, no login; ADR 0015).
 | --- | --- | --- |
 | `search_products` | optional `query`, `kind` (`goods` or `nft`), `max_price_minor` (cents, goods only) or `max_price_base` (USDC base units, NFTs only; never both) | `{"products":[...]}` as `GET /v1/products` returns them. An NFT carries `purchase_url` |
 | `get_product` | `product_id` | One product |
-| `create_checkout_session` | `items` (`product_id` and optional `quantity`), optional `idempotency_key` | The session, in the same ACP body as REST |
-| `update_checkout_session` | `checkout_session_id`, `items`, optional `idempotency_key` | The updated session |
+| `create_checkout_session` | `items` (`product_id` and optional `quantity`), optional `idempotency_key` (a random UUID) | The session, in the same ACP body as REST |
+| `update_checkout_session` | `checkout_session_id`, `items`, optional `idempotency_key` (a random UUID) | The updated session |
 | `get_checkout_session` | `checkout_session_id` | The session |
 | `get_order` | `order_id` | The order, as `GET /v1/orders/{id}` returns it |
 
-Paying is not a tool: a card number, a payment token or a signed payment never passes through a model. The server's instructions tell a client to hand the checkout session ID to its payment tool, which completes the session over REST, and to buy an NFT by calling its `purchase_url` with an x402 client (that route is not built yet). A session made over MCP reads and completes over REST and the other way round. A call with the same `idempotency_key` and items runs once, even when copies arrive together; without a key, every call runs. Errors a caller can fix come back as tool errors in plain words.
+Paying is not a tool: a card number, a payment token or a signed payment never passes through a model. The server's instructions tell a client to hand the checkout session ID to its payment tool, which completes the session over REST, and to buy an NFT by calling its `purchase_url` with an x402 client (that route is not built yet). A session made over MCP reads and completes over REST and the other way round. A call with the same `idempotency_key` (a random UUID, new for each call) and items runs once, even when copies arrive together; without a key, every call runs. Errors a caller can fix come back as tool errors in plain words.
 
 `GET /v1/merchant` is public and says who the shop is, so a payer can check it before paying:
 

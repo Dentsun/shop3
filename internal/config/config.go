@@ -75,7 +75,8 @@ func Load() (Config, error) {
 	if len(cfg.MerchantID) > maxMerchantIDLen || !merchantIDPattern.MatchString(cfg.MerchantID) {
 		return Config{}, fmt.Errorf("SHOP3_MERCHANT_ID must be 1 to %d characters with no leading or trailing space", maxMerchantIDLen)
 	}
-	if name := strings.TrimSpace(cfg.MerchantName); name == "" || utf8.RuneCountInString(name) > maxMerchantNameLen {
+	cfg.MerchantName = strings.TrimSpace(cfg.MerchantName)
+	if name := cfg.MerchantName; name == "" || utf8.RuneCountInString(name) > maxMerchantNameLen {
 		return Config{}, fmt.Errorf("SHOP3_MERCHANT_NAME must be 1 to %d characters", maxMerchantNameLen)
 	}
 	if !mccPattern.MatchString(cfg.MCC) {

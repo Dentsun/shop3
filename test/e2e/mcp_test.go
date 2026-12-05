@@ -10,6 +10,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -56,7 +57,7 @@ func TestB1_MCPClientSearchesAndCreatesACheckoutThatReadsBackOverREST(t *testing
 		t.Fatalf("search found nothing: %v", found)
 	}
 	created := structured("create_checkout_session", map[string]any{
-		"items": []map[string]any{{"product_id": "tee-black-m", "quantity": 2}}, "idempotency_key": "e2e-mcp-" + time.Now().Format("20060102150405.000000"),
+		"items": []map[string]any{{"product_id": "tee-black-m", "quantity": 2}}, "idempotency_key": uuid.NewString(),
 	})
 	id, _ := created["id"].(string)
 	if created["status"] != "ready_for_payment" || id == "" {

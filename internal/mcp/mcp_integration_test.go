@@ -29,8 +29,12 @@ import (
 )
 
 const (
-	testMerchant = "SHOP30000000001"
-	testAcqKey   = "mcp-test-acquirer-key-not-a-secret-0000" //nolint:gosec // throwaway test value
+	keyDup         = "0198f2c4-7b1e-4000-8000-000000000001"
+	keyBurstCreate = "0198f2c4-7b1e-4000-8000-000000000002"
+	keyBurstUpdate = "0198f2c4-7b1e-4000-8000-000000000003"
+	keyDefaultQty  = "0198f2c4-7b1e-4000-8000-000000000004"
+	testMerchant   = "SHOP30000000001"
+	testAcqKey     = "mcp-test-acquirer-key-not-a-secret-0000" //nolint:gosec // throwaway test value
 )
 
 type rig struct {
@@ -248,17 +252,26 @@ func TestCreate_AnNFTOrAnEmptyListIsNotReadyForPayment(t *testing.T) {
 
 func TestCreate_DuplicateKeyReturnsTheFirstSession(t *testing.T) {
 	r := newRig(t, dbtest.New(t))
-	args := map[string]any{"items": items("tee-black-m", 1), "idempotency_key": "dup-1"}
+	args := map[string]any{"items": items("tee-black-m", 1), "idempotency_key": keyDup}
 	first := r.tool("create_checkout_session", args)
 	again := r.tool("create_checkout_session", args)
 	if !reflect.DeepEqual(first, again) || r.count("select count(*) from checkout_sessions") != 1 {
 		t.Fatalf("a repeat with the same key made another session: %v %v", first, again)
 	}
-	if msg := r.toolErr("create_checkout_session", map[string]any{"items": items("tee-black-m", 2), "idempotency_key": "dup-1"}); !strings.Contains(msg, "idempotency_key") {
+	if msg := r.toolErr("create_checkout_session", map[string]any{"items": items("tee-black-m", 2), "idempotency_key": keyDup}); !strings.Contains(msg, "idempotency_key") {
 		t.Fatalf("same key, other items: %q", msg)
 	}
 	if r.count("select count(*) from checkout_sessions") != 1 {
 		t.Fatal("a refused repeat made a session")
+	}
+}
+
+func TestCreate_LeavingQuantityOutCountsAsQuantityOne(t *testing.T) {
+	r := newRig(t, dbtest.New(t))
+	first := r.tool("create_checkout_session", map[string]any{"items": []map[string]any{{"product_id": "tee-black-m"}}, "idempotency_key": keyDefaultQty})
+	again := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1), "idempotency_key": keyDefaultQty})
+	if !reflect.DeepEqual(first, again) || r.count("select count(*) from checkout_sessions") != 1 {
+		t.Fatalf("a retry that spells out the default quantity was not a repeat: %v %v", first, again)
 	}
 }
 
@@ -273,7 +286,7 @@ func TestCreate_WithoutAKeyEveryCallMakesASession(t *testing.T) {
 
 func TestCreate_TwentyConcurrentCallsWithOneKeyMakeOneSession(t *testing.T) {
 	r := newRig(t, dbtest.NewWithMaxConns(t, 2))
-	args := map[string]any{"items": items("tee-black-m", 1), "idempotency_key": "burst-create"}
+	args := map[string]any{"items": items("tee-black-m", 1), "idempotency_key": keyBurstCreate}
 	ids := make([]string, 20)
 	dbtest.Concurrently(20, func(i int) {
 		res := call(t, r.cs, "create_checkout_session", args)
@@ -296,21 +309,28 @@ func TestCreate_TwentyConcurrentCallsWithOneKeyMakeOneSession(t *testing.T) {
 func TestUpdate_DuplicateAndConcurrentCallsWithOneKeyChangeTheSessionOnce(t *testing.T) {
 	r := newRig(t, dbtest.NewWithMaxConns(t, 2))
 	id := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1)})["id"].(string)
-	args := map[string]any{"checkout_session_id": id, "items": items("tee-black-m", 2), "idempotency_key": "burst-update"}
+	args := map[string]any{"checkout_session_id": id, "items": items("tee-black-m", 2), "idempotency_key": keyBurstUpdate}
 
-	first, _ := json.Marshal(r.tool("update_checkout_session", args))
+	replies := make([]string, 20)
 	dbtest.Concurrently(20, func(i int) {
 		res := call(t, r.cs, "update_checkout_session", args)
 		got, _ := json.Marshal(res.StructuredContent)
-		if res.IsError || string(got) != string(first) {
-			t.Errorf("call %d: error=%v, reply differs from the first", i, res.IsError)
+		if res.IsError {
+			t.Errorf("call %d: %s", i, text(res))
+			return
 		}
+		replies[i] = string(got)
 	})
+	for i, got := range replies {
+		if got == "" || got != replies[0] {
+			t.Fatalf("reply %d differs from reply 0: %s vs %s", i, got, replies[0])
+		}
+	}
 	var version int
 	if err := r.pool.QueryRow(context.Background(), "select version from checkout_sessions where id = $1", id).Scan(&version); err != nil {
 		t.Fatal(err)
 	}
 	if version != 2 {
-		t.Fatalf("version %d after 21 identical updates, want 2 (create, then one update)", version)
+		t.Fatalf("version %d after 20 identical updates, want 2 (create, then one update)", version)
 	}
 }

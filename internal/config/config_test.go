@@ -212,6 +212,17 @@ func TestLoad_ReadsMerchantDescriptorVariables(t *testing.T) {
 	}
 }
 
+func TestLoad_TrimsTheMerchantName(t *testing.T) {
+	t.Setenv("SHOP3_MERCHANT_NAME", "  Corner Shop ")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MerchantName != "Corner Shop" {
+		t.Fatalf("name %q", cfg.MerchantName)
+	}
+}
+
 func TestLoad_RejectsBadMerchantDescriptorVariables(t *testing.T) {
 	tests := []struct{ name, value, want string }{
 		{"SHOP3_MCC", "565", "SHOP3_MCC"},
