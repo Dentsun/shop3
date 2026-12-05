@@ -73,7 +73,7 @@ func TestCheckout_RejectsBeforeTheDatabase(t *testing.T) {
 		{"body not JSON", nil, "/checkout_sessions", `{`, goodHeaders, 400, "invalid_json"},
 		{"quantity not a number", nil, "/checkout_sessions", `{"line_items":[{"id":"a","quantity":"x"}]}`, goodHeaders, 400, "invalid_json"},
 		{"currency not usd", nil, "/checkout_sessions", `{"line_items":[],"currency":"eur"}`, goodHeaders, 400, "invalid_currency"},
-		{"update without line_items", nil, "/checkout_sessions/cs_x", `{}`, goodHeaders, 400, "invalid_request"},
+		{"update without line_items", nil, "/checkout_sessions/cs_00000000000000000000000000000000", `{}`, goodHeaders, 400, "invalid_request"},
 		{"body over 1 MiB", nil, "/checkout_sessions", `{"x":"` + strings.Repeat("a", 1<<20) + `"}`, goodHeaders, 413, "request_too_large"},
 		{"no bearer key", []string{"secret-key"}, "/checkout_sessions", `{}`, goodHeaders, 401, "unauthorized"},
 		{"wrong bearer key", []string{"secret-key"}, "/checkout_sessions", `{}`, with(goodHeaders, "Authorization", "Bearer nope"), 401, "unauthorized"},

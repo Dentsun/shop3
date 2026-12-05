@@ -78,6 +78,9 @@ func (c *Checkout) CreateCheckoutSession(w http.ResponseWriter, r *http.Request,
 
 // UpdateCheckoutSession implements ServerInterface.
 func (c *Checkout) UpdateCheckoutSession(w http.ResponseWriter, r *http.Request, id CheckoutSessionID, p UpdateCheckoutSessionParams) {
+	if !validSessionID(w, id) {
+		return
+	}
 	body, ok := readBody(w, r)
 	if !ok {
 		return
@@ -100,6 +103,9 @@ func (c *Checkout) UpdateCheckoutSession(w http.ResponseWriter, r *http.Request,
 
 // CancelCheckoutSession implements ServerInterface.
 func (c *Checkout) CancelCheckoutSession(w http.ResponseWriter, r *http.Request, id CheckoutSessionID, p CancelCheckoutSessionParams) {
+	if !validSessionID(w, id) {
+		return
+	}
 	body, ok := readBody(w, r)
 	if !ok {
 		return
@@ -121,10 +127,23 @@ func (c *Checkout) GetCheckoutSession(w http.ResponseWriter, r *http.Request, id
 	writeReply(w, reply, false)
 }
 
+// validSessionID answers 404 for a malformed ID, so it never reaches the idempotency claim or a text column.
+func validSessionID(w http.ResponseWriter, id string) bool {
+	if checkout.ValidID(id) {
+		return true
+	}
+	reply, _ := sessionReply(0, checkout.Session{}, checkout.ErrNotFound)
+	writeReply(w, reply, false)
+	return false
+}
+
 // mutate runs fn once per (caller, path, key), however often and however concurrently the request arrives.
 // Two requests are the same when their bodies are byte for byte equal.
 func (c *Checkout) mutate(w http.ResponseWriter, r *http.Request, key string, body []byte, fn func(pgx.Tx) (idempotency.Reply, error)) {
 	switch l := utf8.RuneCountInString(key); {
+	case !utf8.ValidString(key) || strings.ContainsRune(key, 0): // Postgres text columns reject both
+		writeACPError(w, http.StatusBadRequest, invalidRequest("invalid_idempotency_key", "Idempotency-Key must be valid text without NUL", ""))
+		return
 	case l == 0:
 		writeACPError(w, http.StatusBadRequest, invalidRequest("idempotency_key_required", "Idempotency-Key header is required", ""))
 		return

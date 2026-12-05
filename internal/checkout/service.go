@@ -25,6 +25,9 @@ var ErrNotFound = errors.New("checkout session not found")
 
 var idPattern = regexp.MustCompile(`^cs_[0-9a-f]{32}$`)
 
+// ValidID reports whether id has the shape of a session ID, so a caller can refuse a malformed one before any database work.
+func ValidID(id string) bool { return idPattern.MatchString(id) }
+
 // Session is a checkout session. Status is the effective status at the time it was read, so an expired
 // session already reads canceled.
 type Session struct {

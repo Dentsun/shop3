@@ -9,7 +9,7 @@
 > If a decision here and an ADR disagree, the ADR wins and this file is wrong: fix it. Never change a recorded decision silently: supersede it with a new ADR and mark the old row "Superseded".
 > Agents: do not end a task that touches a decision, a boundary or a flow without updating this file. It is how the owner keeps understanding what the agents built.
 
-Last updated: 2026-12-05. State of the repo: governance files, the foundations (server with health endpoints, Compose, Makefile, lint, release-only CI) the catalog (products table, seed file, read-only products API) and checkout sessions (create, read, update and cancel, with idempotency keys).
+Last updated: 2026-12-05. State of the repo: governance files, the foundations (server with health endpoints, Compose, Makefile, lint, release-only CI), the catalog (products table, seed file, read-only products API) and checkout sessions (create, read, update and cancel, with idempotency keys).
 
 ## 1. The ecosystem
 

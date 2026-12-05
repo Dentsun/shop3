@@ -36,5 +36,6 @@ The README lists the ACP parts the shop leaves out. `complete` and the order are
 ## Consequences
 
 - A later ACP release means editing `openapi.yaml`, the mapping file `internal/api/checkout_wire.go` and their tests. The tables and `internal/checkout` do not depend on the wire names.
-- The early notes, the shared PRD and the Allowance spec still describe the old shape. Allowance's card checkout and the sample buyer must read the total from `totals[type=total]` and the provider from `capabilities.payment.handlers[0].psp`.
+- The other repositories' early notes still describe the old shape. Allowance's card checkout and the sample buyer must read the total from `totals[type=total]` and the provider from `capabilities.payment.handlers[0].psp`.
+- Session IDs are capabilities: the ID, a UUIDv7 that is hard to guess, is the only thing that scopes a session and it is not tied to an API key, so any valid key can read, update or cancel a session whose ID it holds.
 - The payment handler's URLs point at `acp.dev`, which the shop does not control.

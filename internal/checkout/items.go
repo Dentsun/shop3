@@ -8,7 +8,7 @@ import (
 	"github.com/Dentsun/shop3/internal/catalog"
 )
 
-// Limits keep totals far below the acquirer's 999999999999 maximum: 20 lines of 100 units at the dearest price.
+// Limits keep totals below the acquirer's 999999999999 maximum, assuming catalog prices stay small: 20 lines of 100 units each.
 const (
 	MaxItems    = 20
 	MaxQuantity = 100

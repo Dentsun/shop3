@@ -70,6 +70,9 @@ func run() error {
 		return err
 	}
 	slog.Info("catalog seeded", "products", seeded)
+	if len(cfg.APIKeys) == 0 {
+		slog.Warn("SHOP3_API_KEYS is empty: the checkout routes are open to anyone")
+	}
 
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),

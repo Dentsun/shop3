@@ -234,6 +234,32 @@ func TestCheckoutSessions(t *testing.T) {
 	})
 }
 
+func TestCheckoutMalformedInput(t *testing.T) {
+	sh := newShop(t)
+
+	t.Run("a malformed session ID is 404 without a database write", func(t *testing.T) {
+		before := sh.count("idempotency")
+		for _, id := range []string{"%00", "%ff", "nope", "cs_XYZ"} {
+			for _, path := range []string{"/checkout_sessions/" + id, "/checkout_sessions/" + id + "/cancel"} {
+				if rec := sh.do("POST", path, "bad-id", `{"line_items":[]}`); rec.Code != 404 {
+					t.Errorf("%s: %d %s", path, rec.Code, rec.Body)
+				}
+			}
+		}
+		if n := sh.count("idempotency"); n != before {
+			t.Errorf("malformed IDs left %d idempotency rows", n-before)
+		}
+	})
+
+	t.Run("an Idempotency-Key that is not valid text is 400", func(t *testing.T) {
+		for _, key := range []string{"\xff", "a\x00b"} {
+			if rec := sh.do("POST", "/checkout_sessions", key, oneTee); rec.Code != 400 || !strings.Contains(rec.Body.String(), "invalid_idempotency_key") {
+				t.Errorf("%q: %d %s", key, rec.Code, rec.Body)
+			}
+		}
+	})
+}
+
 func TestCheckoutIdempotency(t *testing.T) {
 	sh := newShop(t)
 
@@ -303,16 +329,10 @@ func TestCheckoutIdempotency(t *testing.T) {
 
 	t.Run("twenty concurrent updates with one key apply once", func(t *testing.T) {
 		s := sh.decode(sh.do("POST", "/checkout_sessions", "upd-c0", oneTee), 201)
-		var wg sync.WaitGroup
 		codes := make([]int, 20)
-		for i := range 20 {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				codes[i] = sh.do("POST", "/checkout_sessions/"+s.ID, "upd-c1", `{"line_items":[{"id":"cap-red","quantity":4}]}`).Code
-			}()
-		}
-		wg.Wait()
+		concurrently(20, func(i int) {
+			codes[i] = sh.do("POST", "/checkout_sessions/"+s.ID, "upd-c1", `{"line_items":[{"id":"cap-red","quantity":4}]}`).Code
+		})
 		for _, c := range codes {
 			if c != 200 {
 				t.Fatalf("codes %v", codes)
@@ -328,15 +348,9 @@ func TestCheckoutIdempotency(t *testing.T) {
 		s := sh.decode(sh.do("POST", "/checkout_sessions", "can-c0", oneTee), 201)
 		const n = 20
 		recs := make([]*httptest.ResponseRecorder, n)
-		var wg sync.WaitGroup
-		for i := range n {
-			wg.Add(1)
-			go func() {
-				defer wg.Done()
-				recs[i] = sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "can-c1", "")
-			}()
-		}
-		wg.Wait()
+		concurrently(n, func(i int) {
+			recs[i] = sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "can-c1", "")
+		})
 		replays := 0
 		for i, rec := range recs {
 			if rec.Code != 200 || rec.Body.String() != recs[0].Body.String() {
@@ -353,20 +367,30 @@ func TestCheckoutIdempotency(t *testing.T) {
 	})
 }
 
-func assertOneSession(t *testing.T, sh *shop, h http.Handler, key string) {
-	t.Helper()
-	before := sh.count("checkout_sessions")
-	const n = 20
-	recs := make([]*httptest.ResponseRecorder, n)
+// concurrently runs fn n times and releases every call at once, so none finishes before the last has started.
+func concurrently(n int, fn func(i int)) {
+	start := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range n {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			recs[i] = sh.call(h, "POST", "/checkout_sessions", key, oneTee)
+			<-start
+			fn(i)
 		}()
 	}
+	close(start)
 	wg.Wait()
+}
+
+func assertOneSession(t *testing.T, sh *shop, h http.Handler, key string) {
+	t.Helper()
+	before := sh.count("checkout_sessions")
+	const n = 20
+	recs := make([]*httptest.ResponseRecorder, n)
+	concurrently(n, func(i int) {
+		recs[i] = sh.call(h, "POST", "/checkout_sessions", key, oneTee)
+	})
 	replays := 0
 	for i, rec := range recs {
 		if rec.Code != 201 || rec.Body.String() != recs[0].Body.String() {
