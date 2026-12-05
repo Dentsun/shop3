@@ -139,16 +139,14 @@ type Verifier struct {
 	Clock clock.Clock
 }
 
-// Verify runs the spec's checks in order and stops at the first that fails: scheme, chain, token, recipient, value,
-// time window, signature. The last check, that (payer, nonce) was never accepted, is the insert that records the
-// payment (Store.Record), because only a unique index can make it hold under concurrent requests.
+// Verify runs the shop's checks in order (ADR 0017) and stops at the first that fails: scheme, chain, token,
+// recipient, value, time window, signature. The three that judge the accepted block run before the authorization
+// is parsed, so a payment for another scheme or chain gets its own code, not invalid_payload. The last check, that
+// (payer, nonce) was never accepted, is the insert that records the payment (Store.Record), because only a unique
+// index can make it hold under concurrent requests.
 // price is the product's price in token base units. The error is a *Refusal.
 func (v Verifier) Verify(header string, price int64) (Verified, error) {
 	p, err := decodePayment(header)
-	if err != nil {
-		return Verified{}, err
-	}
-	a, err := parseAuthorization(p.Payload.Authorization)
 	if err != nil {
 		return Verified{}, err
 	}
@@ -159,6 +157,12 @@ func (v Verifier) Verify(header string, price int64) (Verified, error) {
 		return Verified{}, Refuse(CodeInvalidNetwork)
 	case !strings.EqualFold(p.Accepted.Asset, v.Terms.Asset.Hex()):
 		return Verified{}, Refuse(CodeInvalidAsset)
+	}
+	a, err := parseAuthorization(p.Payload.Authorization)
+	if err != nil {
+		return Verified{}, err
+	}
+	switch {
 	case a.To != v.Terms.PayTo:
 		return Verified{}, Refuse(CodeRecipient)
 	case !a.Value.IsInt64() || a.Value.Int64() != price:

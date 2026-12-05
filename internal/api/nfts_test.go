@@ -109,7 +109,7 @@ func TestPurchase_UnpaidAnswers402WithTheTerms(t *testing.T) {
 		t.Fatalf("got %d", rec.Code)
 	}
 	pr := decodeRequired(t, rec)
-	if pr.X402Version != 2 || pr.Error != "PAYMENT-SIGNATURE header is required" || pr.Resource.URL != "https://shop.test"+nftPath || len(pr.Accepts) != 1 {
+	if pr.X402Version != 2 || pr.Error != "payment_required" || pr.Resource.URL != "https://shop.test"+nftPath || len(pr.Accepts) != 1 {
 		t.Fatalf("got %+v", pr)
 	}
 	o := pr.Accepts[0]
@@ -169,6 +169,38 @@ func TestPurchase_AFailedCheckAnswers402AndRecordsNothing(t *testing.T) {
 				t.Fatalf("a failed check recorded %d payments", len(rec.calls))
 			}
 		})
+	}
+}
+
+// withAccepted rewrites one field of the signed header's accepted block, which x402test.Payment cannot set.
+func withAccepted(t *testing.T, header, field, value string) string {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	m["accepted"].(map[string]any)[field] = value
+	out, err := json.Marshal(m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return base64.StdEncoding.EncodeToString(out)
+}
+
+func TestPurchase_AWrongSchemeOrAssetAnswers402AndRecordsNothing(t *testing.T) {
+	for field, code := range map[string]string{"scheme": "invalid_scheme", "asset": "invalid_payment_requirements"} {
+		rec := &fakeRecorder{}
+		got := purchase(nftRouter(rec), nftPath, "", withAccepted(t, signed(t, nil), field, "0x01"))
+		if got.Code != http.StatusPaymentRequired || errorCode(t, got) != code || decodeRequired(t, got).Error != code {
+			t.Fatalf("%s: got %d %s", field, got.Code, got.Body)
+		}
+		if len(rec.calls) != 0 {
+			t.Fatalf("%s: recorded %d payments", field, len(rec.calls))
+		}
 	}
 }
 

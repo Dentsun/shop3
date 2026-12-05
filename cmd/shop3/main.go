@@ -124,7 +124,7 @@ func run() error {
 			return err
 		}
 		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, x402.NewStore(pool, clock.System{}), cfg.PublicURL)
-		merchant.X402 = &api.X402Info{Network: terms.Network(), Asset: terms.Asset.Hex(), PayTo: terms.PayTo.Hex()}
+		merchant.X402 = &api.X402Info{Network: terms.Network(), Asset: terms.Asset.Hex(), PayTo: terms.PayTo.Hex(), DeliverTo: true}
 		slog.Info("x402 terms loaded", "network", terms.Network(), "token", terms.Name, "version", terms.Version)
 	}
 

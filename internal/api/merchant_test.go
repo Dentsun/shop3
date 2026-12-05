@@ -70,7 +70,7 @@ func TestRouter_MountsTheMCPHandlerOnAnyMethod(t *testing.T) {
 func TestMerchant_PublishesTheX402BlockWhenTheChainIsConfigured(t *testing.T) {
 	router := NewRouter(&fakePinger{}, nil, nil, nil, nil, NewMerchant(MerchantInfo{
 		Name: "Shop3", PublicURL: "https://shop.test",
-		X402: &X402Info{Network: "eip155:31337", Asset: "0xasset", PayTo: "0xpayto"},
+		X402: &X402Info{Network: "eip155:31337", Asset: "0xasset", PayTo: "0xpayto", DeliverTo: true},
 	}), nil, nil)
 	var got struct {
 		X402 map[string]any `json:"x402"`

@@ -62,7 +62,7 @@ func (n *NFTs) purchase(w http.ResponseWriter, r *http.Request) {
 	resource := n.publicURL + "/v1/nfts/" + product.ID + "/purchase"
 	header := r.Header.Get(x402.HeaderSignature)
 	if header == "" {
-		n.requirePayment(w, resource, product, "payment_required", missingPayment, missingPayment)
+		n.requirePayment(w, resource, product, "payment_required", missingPayment, "payment_required")
 		return
 	}
 

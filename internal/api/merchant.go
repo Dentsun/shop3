@@ -1,7 +1,6 @@
 package api
 
 import (
-	"encoding/json"
 	"net/http"
 
 	"github.com/go-chi/chi/v5"
@@ -50,17 +49,8 @@ func (m *Merchant) mount(r chi.Router) {
 
 // X402Info is the descriptor's x402 block: where a payer's NFT payment goes. Every NFT purchase accepts deliver_to.
 type X402Info struct {
-	Network string
-	Asset   string
-	PayTo   string
-}
-
-// MarshalJSON adds the fixed deliver_to flag.
-func (x X402Info) MarshalJSON() ([]byte, error) {
-	return json.Marshal(struct {
-		Network   string `json:"network"`
-		Asset     string `json:"asset"`
-		PayTo     string `json:"pay_to"`
-		DeliverTo bool   `json:"deliver_to"`
-	}{x.Network, x.Asset, x.PayTo, true})
+	Network   string `json:"network"`
+	Asset     string `json:"asset"`
+	PayTo     string `json:"pay_to"`
+	DeliverTo bool   `json:"deliver_to"`
 }

@@ -156,7 +156,7 @@ func TestVerify_TimeWindowIsStrictAtBothEnds(t *testing.T) {
 	}
 }
 
-// The spec's order is scheme, chain, token, recipient, value, window, signature.
+// The order (ADR 0017) is scheme, chain, token, recipient, value, window, signature.
 func TestVerify_ReportsTheEarliestFailingCheck(t *testing.T) {
 	p := vecPayload()
 	p.Accepted.Network = "eip155:1"
@@ -179,6 +179,27 @@ func TestVerify_ReportsTheEarliestFailingCheck(t *testing.T) {
 	wantRefusal(t, err, "invalid_exact_evm_payload_authorization_valid_after", false)
 }
 
+// A payment for another scheme or chain carries a payload of another shape, so the accepted block is judged before
+// the authorization is parsed.
+func TestVerify_ForeignSchemeOrNetworkIsRefusedBeforeTheAuthorizationIsParsed(t *testing.T) {
+	for name, c := range map[string]struct {
+		mutate func(*PaymentPayload)
+		code   string
+	}{
+		"scheme":  {func(p *PaymentPayload) { p.Accepted.Scheme = "upto" }, "invalid_scheme"},
+		"network": {func(p *PaymentPayload) { p.Accepted.Network = "solana:mainnet" }, "invalid_network"},
+		"asset":   {func(p *PaymentPayload) { p.Accepted.Asset = "So11111111111111111111111111111111111111112" }, "invalid_payment_requirements"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			p := vecPayload()
+			p.Payload.Authorization = wireAuthorization{From: "not-an-address"}
+			c.mutate(&p)
+			_, err := verifierAt(1_800_000_000).Verify(header(t, p), vecPrice)
+			wantRefusal(t, err, c.code, false)
+		})
+	}
+}
+
 func TestVerify_MalformedHeadersAreNotChecksFailing(t *testing.T) {
 	cases := map[string]string{
 		"not base64":       "!!!",
@@ -186,7 +207,7 @@ func TestVerify_MalformedHeadersAreNotChecksFailing(t *testing.T) {
 		"trailing data":    base64.StdEncoding.EncodeToString([]byte("{} {}")),
 		"empty":            "",
 		"oversized":        strings.Repeat("A", maxHeaderBytes+4),
-		"no authorization": base64.StdEncoding.EncodeToString([]byte(`{"x402Version":2}`)),
+		"no authorization": base64.StdEncoding.EncodeToString([]byte(`{"x402Version":2,"accepted":{"scheme":"exact","network":"eip155:31337","asset":"` + vecAsset + `"}}`)),
 	}
 	for name, h := range cases {
 		_, err := verifierAt(1_800_000_000).Verify(h, vecPrice)

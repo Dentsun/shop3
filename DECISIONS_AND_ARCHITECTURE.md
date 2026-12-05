@@ -165,3 +165,4 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 | 2026-12-05 | Task S1.4 (acquirer and mock): ADR 0014, layout and state updated for `internal/acquirer`, `internal/acquirer/mock` and `test/contracts`. |
 | 2026-12-05 | Task S1.5 (complete and orders): ADR 0023, ADR 0007 amended, layout and state updated for `internal/orders`, the HTTP acquirer client and the in-process transport. |
 | 2026-12-05 | Task S1.6 (MCP server and merchant descriptor): ADR 0015, layout and state updated for `internal/mcp` and `GET /v1/merchant`. |
+| 2026-12-05 | Task S2.2 (the 402 and verification): ADR 0017, layout and state updated for internal/x402, migration 00005 (x402 columns on payments) and the descriptor's x402 block. |

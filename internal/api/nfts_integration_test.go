@@ -51,6 +51,11 @@ func TestPurchase_Integration_EachFailedCheckRecordsNothing(t *testing.T) {
 			t.Fatalf("%s: got %d %s", name, got.Code, got.Body)
 		}
 	}
+	for _, field := range []string{"scheme", "asset"} {
+		if got := purchase(router, nftPath, "", withAccepted(t, signed(t, nil), field, "0x01")); got.Code != http.StatusPaymentRequired {
+			t.Fatalf("%s: got %d %s", field, got.Code, got.Body)
+		}
+	}
 	if got := purchase(router, nftPath, "", "!!!"); got.Code != http.StatusBadRequest {
 		t.Fatalf("malformed: got %d", got.Code)
 	}
