@@ -9,6 +9,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dentsun/shop3/internal/catalog"
@@ -89,14 +90,14 @@ func TestSessionLifecycle(t *testing.T) {
 	t.Run("update moves between ready and not ready and restarts the 15 minutes", func(t *testing.T) {
 		s, _ := svc.Create(ctx, pool, nil)
 		clk.Advance(10 * time.Minute)
-		s, err := svc.Update(ctx, pool, s.ID, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 3}})
+		s, err := update(ctx, pool, svc, s.ID, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 3}})
 		if err != nil || s.Status != checkout.ReadyForPayment || s.TotalMinor != 4500 || s.Version != 2 || len(s.Messages) != 0 {
 			t.Fatalf("%+v err %v", s, err)
 		}
 		if !s.ExpiresAt.Equal(clk.Now().Add(checkout.SessionTTL)) {
 			t.Fatalf("expiry not restarted: %v", s.ExpiresAt)
 		}
-		s, err = svc.Update(ctx, pool, s.ID, []checkout.ItemInput{{ProductID: "nope", Quantity: 1}})
+		s, err = update(ctx, pool, svc, s.ID, []checkout.ItemInput{{ProductID: "nope", Quantity: 1}})
 		if err != nil || s.Status != checkout.NotReadyForPayment || s.Version != 3 {
 			t.Fatalf("%+v err %v", s, err)
 		}
@@ -116,10 +117,10 @@ func TestSessionLifecycle(t *testing.T) {
 		if st, v := rowStatus(t, pool, s.ID); st != "ready_for_payment" || v != 1 {
 			t.Fatalf("read rewrote the row: %s v%d", st, v)
 		}
-		if _, err := svc.Update(ctx, pool, s.ID, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 2}}); !errors.Is(err, checkout.ErrNotOpen) {
+		if _, err := update(ctx, pool, svc, s.ID, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 2}}); !errors.Is(err, checkout.ErrNotOpen) {
 			t.Fatalf("update of expired: %v", err)
 		}
-		if again, err := svc.Cancel(ctx, pool, s.ID); err != nil || again.Status != checkout.Canceled {
+		if again, err := cancel(ctx, pool, svc, s.ID); err != nil || again.Status != checkout.Canceled {
 			t.Fatalf("cancel of expired: %+v err %v", again, err)
 		}
 	})
@@ -127,11 +128,14 @@ func TestSessionLifecycle(t *testing.T) {
 	t.Run("cancel twice answers canceled both times, and a canceled session cannot be updated", func(t *testing.T) {
 		s, _ := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 1}})
 		for range 2 {
-			if got, err := svc.Cancel(ctx, pool, s.ID); err != nil || got.Status != checkout.Canceled {
+			if got, err := cancel(ctx, pool, svc, s.ID); err != nil || got.Status != checkout.Canceled {
 				t.Fatalf("%+v err %v", got, err)
 			}
 		}
-		if _, err := svc.Update(ctx, pool, s.ID, nil); !errors.Is(err, checkout.ErrNotOpen) {
+		if st, v := rowStatus(t, pool, s.ID); st != "canceled" || v != 2 {
+			t.Fatalf("the second cancel rewrote the row: %s v%d", st, v)
+		}
+		if _, err := update(ctx, pool, svc, s.ID, nil); !errors.Is(err, checkout.ErrNotOpen) {
 			t.Fatalf("update of canceled: %v", err)
 		}
 	})
@@ -141,10 +145,10 @@ func TestSessionLifecycle(t *testing.T) {
 		if _, err := pool.Exec(ctx, `update checkout_sessions set status = 'completed' where id = $1`, s.ID); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := svc.Cancel(ctx, pool, s.ID); !errors.Is(err, checkout.ErrNotCancelable) {
+		if _, err := cancel(ctx, pool, svc, s.ID); !errors.Is(err, checkout.ErrNotCancelable) {
 			t.Fatalf("cancel: %v", err)
 		}
-		if _, err := svc.Update(ctx, pool, s.ID, nil); !errors.Is(err, checkout.ErrNotOpen) {
+		if _, err := update(ctx, pool, svc, s.ID, nil); !errors.Is(err, checkout.ErrNotOpen) {
 			t.Fatalf("update: %v", err)
 		}
 		clk.Advance(24 * time.Hour)
@@ -195,4 +199,26 @@ func updateInTx(ctx context.Context, pool *pgxpool.Pool, svc *checkout.Service, 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// update and cancel need a transaction (the row lock is held until it ends), so the tests give them one.
+func update(ctx context.Context, pool *pgxpool.Pool, svc *checkout.Service, id string, in []checkout.ItemInput) (checkout.Session, error) {
+	return inTx(ctx, pool, func(tx pgx.Tx) (checkout.Session, error) { return svc.Update(ctx, tx, id, in) })
+}
+
+func cancel(ctx context.Context, pool *pgxpool.Pool, svc *checkout.Service, id string) (checkout.Session, error) {
+	return inTx(ctx, pool, func(tx pgx.Tx) (checkout.Session, error) { return svc.Cancel(ctx, tx, id) })
+}
+
+func inTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) (checkout.Session, error)) (checkout.Session, error) {
+	tx, err := pool.Begin(ctx)
+	if err != nil {
+		return checkout.Session{}, err
+	}
+	defer func() { _ = tx.Rollback(ctx) }()
+	s, err := fn(tx)
+	if err != nil {
+		return checkout.Session{}, err
+	}
+	return s, tx.Commit(ctx)
 }

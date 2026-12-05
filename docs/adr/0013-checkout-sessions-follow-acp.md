@@ -4,7 +4,7 @@ status: accepted
 
 # Checkout sessions follow the Agentic Commerce Protocol, version 2026-04-17
 
-Picked by Claude on 2026-12-05 during the sprint run Denton delegated. Denton has not yet seen this one: it goes beyond the dependency delegation, so it is also listed in `docs/decisions-pending.md`.
+Picked by Claude on 2026-12-05 during the sprint run Denton delegated. It goes beyond the dependency delegation, so it awaits Denton's review.
 
 Agents buy goods through checkout sessions shaped after the Agentic Commerce Protocol (ACP), so any agent platform that speaks its checkout can use the shop. The project's early notes sketch a session body and the `API-Version` value 2026-04-17. Checking the sketch against the published schema (`spec/2026-04-17/openapi/openapi.agentic_checkout.yaml` and `examples/2026-04-17` in the ACP repository, read 2026-12-05) shows the sketch is the first release, 2025-09-29: the two do not match.
 

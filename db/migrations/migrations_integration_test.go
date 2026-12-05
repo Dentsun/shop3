@@ -59,15 +59,18 @@ func TestUp_Integration_ConcurrentStartsApplyEachMigrationOnce(t *testing.T) {
 			t.Fatalf("concurrent Up: %v", err)
 		}
 	}
-	var applied int
-	if err := pool.QueryRow(ctx, `select count(*) from goose_db_version where version_id in (1, 2) and is_applied`).Scan(&applied); err != nil {
+	var v1, v2 int
+	if err := pool.QueryRow(ctx, `select count(*) filter (where version_id = 1), count(*) filter (where version_id = 2)
+		from goose_db_version where is_applied`).Scan(&v1, &v2); err != nil {
 		t.Fatal(err)
 	}
-	if applied != 2 {
-		t.Fatalf("versions 1 and 2 have %d applied rows, want 2 (each once)", applied)
+	if v1 != 1 || v2 != 1 {
+		t.Fatalf("version 1 applied %d times and version 2 applied %d times, want once each", v1, v2)
 	}
-	if _, err := pool.Exec(ctx, `select 1 from products limit 1`); err != nil {
-		t.Fatalf("products table: %v", err)
+	for _, table := range []string{"products", "checkout_sessions", "idempotency"} {
+		if _, err := pool.Exec(ctx, `select 1 from `+table+` limit 1`); err != nil { //nolint:gosec // table names are test literals
+			t.Fatalf("%s table: %v", table, err)
+		}
 	}
 }
 

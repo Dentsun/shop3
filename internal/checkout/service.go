@@ -46,6 +46,8 @@ type Session struct {
 
 // Service runs checkout sessions. Every method takes the connection to use, so a caller that holds a transaction
 // (for example the idempotency claim) keeps every query on it and never takes a second pool connection.
+// Update and Cancel take a transaction, not any connection: they read under a row lock, which only holds inside
+// one.
 type Service struct {
 	clock      clock.Clock
 	merchantID string
@@ -87,12 +89,12 @@ func (s *Service) Create(ctx context.Context, q db.DBTX, in []ItemInput) (Sessio
 
 // Update replaces the session's items and restarts its 15 minutes. A session that is completed, canceled or
 // expired is ErrNotOpen.
-func (s *Service) Update(ctx context.Context, q db.DBTX, id string, in []ItemInput) (Session, error) {
-	cur, err := s.lock(ctx, q, id)
+func (s *Service) Update(ctx context.Context, tx pgx.Tx, id string, in []ItemInput) (Session, error) {
+	cur, err := s.lock(ctx, tx, id)
 	if err != nil {
 		return Session{}, err
 	}
-	items, msgs, total, err := price(ctx, productsIn(q), in)
+	items, msgs, total, err := price(ctx, productsIn(tx), in)
 	if err != nil {
 		return Session{}, err
 	}
@@ -105,29 +107,33 @@ func (s *Service) Update(ctx context.Context, q db.DBTX, id string, in []ItemInp
 	if err != nil {
 		return Session{}, err
 	}
-	if err := db.New(q).ReplaceCheckoutSessionItems(ctx, db.ReplaceCheckoutSessionItemsParams{
+	if err := db.New(tx).ReplaceCheckoutSessionItems(ctx, db.ReplaceCheckoutSessionItemsParams{
 		ID: id, Status: string(status), LineItems: itemsJSON, Messages: msgsJSON, TotalMinor: total,
 		ExpiresAt: now.Add(SessionTTL), Now: now,
 	}); err != nil {
 		return Session{}, fmt.Errorf("update checkout session: %w", err)
 	}
-	return s.Get(ctx, q, id)
+	return s.Get(ctx, tx, id)
 }
 
 // Cancel closes a session that has not completed. Canceling a canceled or expired session succeeds and changes
 // nothing visible; a completed one is ErrNotCancelable.
-func (s *Service) Cancel(ctx context.Context, q db.DBTX, id string) (Session, error) {
-	cur, err := s.lock(ctx, q, id)
+func (s *Service) Cancel(ctx context.Context, tx pgx.Tx, id string) (Session, error) {
+	cur, err := s.lock(ctx, tx, id)
 	if err != nil {
 		return Session{}, err
 	}
-	if _, err := Next(cur.Status, Cancel); err != nil {
+	next, err := Next(cur.Status, Cancel)
+	if err != nil {
 		return Session{}, err
 	}
-	if err := db.New(q).CancelCheckoutSession(ctx, db.CancelCheckoutSessionParams{ID: id, Now: s.clock.Now()}); err != nil {
+	if cur.Status == next {
+		return cur, nil // already canceled, or expired: nothing to write
+	}
+	if err := db.New(tx).CancelCheckoutSession(ctx, db.CancelCheckoutSessionParams{ID: id, Now: s.clock.Now()}); err != nil {
 		return Session{}, fmt.Errorf("cancel checkout session: %w", err)
 	}
-	return s.Get(ctx, q, id)
+	return s.Get(ctx, tx, id)
 }
 
 // Get reads a session as it is now.
