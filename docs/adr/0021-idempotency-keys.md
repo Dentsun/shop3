@@ -6,6 +6,8 @@ status: accepted
 
 Picked by Claude on 2026-12-05 during the sprint run Denton delegated.
 
+Amended by ADR 0014: the mock acquirer deletes the stored reply of a payment-token request once its token expires.
+
 Agents retry. A repeated request must not make a second session, and two requests that arrive together must not both run. The rule for the whole shop is that a key and its reply are stored in the same transaction as the change.
 
 ## Decision

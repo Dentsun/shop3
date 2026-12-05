@@ -114,9 +114,9 @@ func (g *rig) newRequest(t *testing.T, r req) *http.Request {
 	return hr
 }
 
-// send makes the call and fails the test if the reply is not one the contract describes for that status. A
-// request that is not marked skipCheck must also match the contract.
-func (g *rig) send(t *testing.T, r req) reply {
+// exchange makes the call and returns an error if the request or the reply is outside the contract. A request
+// that is not marked skipCheck must also match the contract. It never fails the test itself, so goroutines may use it.
+func (g *rig) exchange(t *testing.T, r req) (reply, error) {
 	t.Helper()
 	path := r.path
 	item := g.doc.Paths.Value(path)
@@ -127,7 +127,7 @@ func (g *rig) send(t *testing.T, r req) reply {
 	}
 	if !r.skipCheck {
 		if err := openapi3filter.ValidateRequest(context.Background(), in); err != nil {
-			t.Fatalf("request to %s is outside the contract: %v", path, err)
+			return reply{}, fmt.Errorf("request to %s is outside the contract: %w", path, err)
 		}
 	}
 	rec := httptest.NewRecorder()
@@ -138,9 +138,30 @@ func (g *rig) send(t *testing.T, r req) reply {
 	}
 	out.SetBodyBytes(rec.Body.Bytes())
 	if err := openapi3filter.ValidateResponse(context.Background(), out); err != nil {
-		t.Fatalf("reply %d to %s is outside the contract: %v: %s", rec.Code, path, err, rec.Body)
+		return reply{}, fmt.Errorf("reply %d to %s is outside the contract: %w: %s", rec.Code, path, err, rec.Body)
 	}
-	return reply{Status: rec.Code, Body: bytes.Clone(rec.Body.Bytes())}
+	return reply{Status: rec.Code, Body: bytes.Clone(rec.Body.Bytes())}, nil
+}
+
+// send is exchange for the test goroutine: a contract violation fails the test.
+func (g *rig) send(t *testing.T, r req) reply {
+	t.Helper()
+	got, err := g.exchange(t, r)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return got
+}
+
+// sendFromGoroutine is exchange for goroutines the test starts: Fatal is only allowed on the test goroutine, so a
+// violation is recorded with Error and the reply is left empty for the test goroutine's assertions.
+func (g *rig) sendFromGoroutine(t *testing.T, r req) reply {
+	t.Helper()
+	got, err := g.exchange(t, r)
+	if err != nil {
+		t.Error(err)
+	}
+	return got
 }
 
 func mustJSON(v any) string {
@@ -382,7 +403,7 @@ func TestMockAcquirer_AuthAndValidation(t *testing.T) {
 	session := "cs_v"
 	token := g.newToken(t, mock.CardApproved, session, 5000)
 
-	t.Run("a missing or wrong API key is 401 and does not touch the idempotency key", func(t *testing.T) {
+	t.Run("a missing or wrong API key is 401 and leaves the idempotency key free", func(t *testing.T) {
 		key := g.key("auth")
 		for _, bearer := range []string{"-", "wrong-key"} {
 			r := g.send(t, req{path: authPath, key: key, body: authBody(token, session, 100), bearer: bearer, skipCheck: true})
@@ -390,7 +411,7 @@ func TestMockAcquirer_AuthAndValidation(t *testing.T) {
 				t.Fatalf("bearer %q: %d %s", bearer, r.Status, r.Body)
 			}
 		}
-		// Had the 401 claimed the key, this different body would be 409.
+		// A refusal stores nothing, so the same key is still free for a different body.
 		if r := g.authorize(t, key, token, session, 200); r.Status != http.StatusOK {
 			t.Fatalf("%d %s", r.Status, r.Body)
 		}
@@ -676,7 +697,7 @@ func TestMockAcquirer_TwentyConcurrentDuplicatesOnATwoConnectionPoolMakeOne(t *t
 	duplicates := func(t *testing.T, r req, want int) reply {
 		t.Helper()
 		replies := make([]reply, n)
-		dbtest.Concurrently(n, func(i int) { replies[i] = g.send(t, r) })
+		dbtest.Concurrently(n, func(i int) { replies[i] = g.sendFromGoroutine(t, r) })
 		for i, got := range replies {
 			if got.Status != want || !bytes.Equal(got.Body, replies[0].Body) {
 				t.Fatalf("copy %d: %d %s, want %d %s", i, got.Status, got.Body, want, replies[0].Body)
@@ -708,7 +729,7 @@ func TestMockAcquirer_TwentyConcurrentDuplicatesOnATwoConnectionPoolMakeOne(t *t
 		token := g.newToken(t, mock.CardApproved, session, 5000)
 		statuses := make([]int, n)
 		dbtest.Concurrently(n, func(i int) {
-			statuses[i] = g.authorize(t, fmt.Sprintf("race-%d", i), token, session, 100).Status
+			statuses[i] = g.sendFromGoroutine(t, req{path: authPath, key: fmt.Sprintf("race-%d", i), body: authBody(token, session, 100)}).Status
 		})
 		ok := 0
 		for _, s := range statuses {

@@ -151,6 +151,7 @@ func (s *Server) fail(w http.ResponseWriter, r *http.Request, err error) {
 }
 
 // decodeStrict accepts exactly one JSON value with no field the contract does not name.
+// shortcut: case-insensitive field names are accepted, tighten if network-sim parity is tested.
 func decodeStrict(body []byte, into any) bool {
 	dec := json.NewDecoder(bytes.NewReader(body))
 	dec.DisallowUnknownFields()

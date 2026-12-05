@@ -15,7 +15,7 @@ const (
 	defaultDatabaseURL = "postgres://shop3:shop3@localhost:5434/shop3?sslmode=disable" //nolint:gosec // local development default, matches Compose
 	defaultHTTPPort    = 8082
 	defaultMerchantID  = "SHOP30000000001"
-	defaultAcquirerKey = "dev-acquirer-key-not-a-secret-0000" //nolint:gosec // local development default, matches Compose
+	defaultAcquirerKey = "dev-acquirer-key-not-a-secret-0000" //nolint:gosec // local development default; env.example and the e2e test use it
 	maxMerchantIDLen   = 15                                   // ISO 8583 field 42
 )
 

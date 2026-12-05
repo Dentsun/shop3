@@ -103,7 +103,7 @@ Test cards, one per rule. A decline is `200` with `approved: false`; a refused t
 | `4000000000000044` | Declined, `62` restricted |
 | `4000000000000051` | Declined, `91`: the issuer never answered. Replied at once and stored under the key, so a repeat gets `91` again |
 
-Any other card number is `422 invalid_card`. The mock keeps no card number and no token, only a hash of the token.
+Any other card number is `422 invalid_card`. The mock keeps no card number. The token table holds only a hash of the token; the stored reply used for repeats holds the token until it expires, and the next token request deletes it.
 
 ## Configuration
 

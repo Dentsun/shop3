@@ -24,8 +24,12 @@ The shop charges cards through an acquirer and must run with nothing else instal
 
 **Tests.** The contract file itself is checked by `test/contracts/acquirer_contract_test.go` (Drizzle and Pour's reference test, with the path and one comment changed). Every request the mock tests send and every reply they get is also validated against the file with kin-openapi's `openapi3filter`, behind the shop's real router. They check each card's code, the token refusals, expiry on a fake clock, the 400, 401, 403, 404, 409 and 422 cases, a duplicate-request test and a twenty-concurrent-request test for each of the five operations on a pool of two connections, twenty keys racing for one token, and P3: no table holds a card number, and the shop's own API schema has no card field.
 
+**Test dependency.** `github.com/getkin/kin-openapi` v0.153.0, used only by tests (`test/contracts`). Drizzle and Pour's reference test already uses it, so the copied test needs it anyway and the mock's checks reuse it. It is not linked into the `shop3` binary.
+
 ## Considered Options
 
+- **Hand-written schema checks instead of kin-openapi.** Rejected: they would drift from the contract file and cannot prove the mock matches it.
+- **`pb33f/libopenapi` instead of kin-openapi.** Rejected: the reference test already uses kin-openapi, and a second validator would be a second dependency for the same job.
 - **An `Acquirer` adapter for the mock in this task.** Not needed to serve the contract, and it would fix the in-process or loopback choice before the payment task has weighed the pool-deadlock risk. Deferred to that task.
 - **Only the two operations `network-sim` serves first.** The shop needs capture and refund for orders and refunds, and the mock has to stand alone. All five are served.
 - **Storing the card number in `mock_tokens`** (the data model sketch had a `card` column). A card number stored anywhere breaks the strictest reading of P3, and the response code is all the mock needs. The column is the response code instead.
@@ -38,6 +42,6 @@ The shop charges cards through an acquirer and must run with nothing else instal
 
 - The mock is for local runs and tests. It has one merchant, no rate limit, no clearing file and no card expiry or velocity checks.
 - `SHOP3_ACQUIRER_API_KEY` has a public development default, so a shop with `SHOP3_ACQUIRER=mock` that is reachable by others lets them capture and refund. Compose publishes the shop on localhost only.
-- The `mock_tokens` and `mock_authorizations` tables keep their rows. A sweeper is a later task if they grow.
+- Only `mock_authorizations` keeps its rows; a sweeper is a later task if it grows. Expired `mock_tokens` rows are deleted with their stored replies at the next token request.
 - A change to the Drizzle and Pour contract means copying the file again and re-running the reference test and the mock's live checks.
 - A `network-sim` adapter later calls the same contract with the same key variable.
