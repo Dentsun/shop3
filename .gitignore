@@ -29,3 +29,7 @@ docs/shop3_spec.md
 *.test
 *.out
 coverage.*
+
+# Foundry build output (builds run in the Docker image)
+contracts/out/
+contracts/cache/

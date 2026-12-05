@@ -17,10 +17,10 @@ COMPOSE_E2E := $(COMPOSE) -p shop3-e2e
 
 RACE ?=
 
-.PHONY: help tools gen check-gen lint test test-int up down test-e2e
+.PHONY: help tools gen check-gen lint test test-contracts test-int up down test-e2e
 
 help:
-	@echo "targets: tools gen check-gen lint test test-int test-e2e up down"
+	@echo "targets: tools gen check-gen lint test test-contracts test-int test-e2e up down"
 
 # sqlc, goose and oapi-codegen need Go 1.26 or newer; go install downloads it unless GOTOOLCHAIN=local.
 tools:
@@ -53,17 +53,32 @@ lint:
 test:
 	go test $(if $(filter 1,$(RACE)),-race) ./...
 
-test-int:
+# forge-std and OpenZeppelin are submodules (ADR 0016); these rules check them out on a fresh clone.
+CONTRACT_LIBS := contracts/lib/forge-std/src/Test.sol contracts/lib/openzeppelin-contracts/contracts/token/ERC721/ERC721.sol
+
+contracts/lib/forge-std/src/Test.sol:
+	git submodule update --init --depth 1 contracts/lib/forge-std
+
+contracts/lib/openzeppelin-contracts/contracts/token/ERC721/ERC721.sol:
+	git submodule update --init --depth 1 contracts/lib/openzeppelin-contracts
+
+# The tests run in an image, not on a bind mount: no path conversion on Windows, no root-owned files on Linux.
+test-contracts: $(CONTRACT_LIBS)
+	docker build --target test -t shop3-contracts-test -f deploy/compose/contracts.Dockerfile .
+	docker run --rm shop3-contracts-test
+
+test-int: test-contracts
 	go test -tags integration -count=1 ./...
 
-up:
-	$(COMPOSE) up -d --build --wait
+# The last line of the deploy log is printed even when `up --wait` fails, and the exit status is kept.
+up: $(CONTRACT_LIBS)
+	@status=0; $(COMPOSE) up -d --build --wait || status=$$?; $(COMPOSE) logs --no-log-prefix --tail 2 contracts-deploy; exit $$status
 
 down:
 	$(COMPOSE) down -v
 
 # On failure the Compose logs are printed. The stack is always brought down; the test status is kept.
-test-e2e:
+test-e2e: $(CONTRACT_LIBS)
 	status=0; \
 	{ $(COMPOSE_E2E) up -d --build --wait && go test -tags e2e -count=1 ./test/e2e/...; } || { status=$$?; $(COMPOSE_E2E) logs --no-color --tail=200; }; \
 	$(COMPOSE_E2E) down -v; \
