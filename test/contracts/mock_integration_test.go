@@ -5,6 +5,7 @@ package contracts_test
 import (
 	"bytes"
 	"context"
+	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"net/http"
@@ -779,6 +780,7 @@ func TestP3_NoCardNumberIsStored(t *testing.T) {
 		names = append(names, name)
 	}
 	tables.Close()
+	var leaks []string
 	for _, name := range names {
 		rows, err := pool.Query(ctx, fmt.Sprintf(`select t::text from %q t`, name))
 		if err != nil {
@@ -790,12 +792,16 @@ func TestP3_NoCardNumberIsStored(t *testing.T) {
 				t.Fatal(err)
 			}
 			for _, card := range cards {
-				if strings.Contains(row, card) {
-					t.Fatalf("table %s holds a card number: %s", name, row)
+				// ::text prints a bytea column as hex, so look for the hex form too.
+				if strings.Contains(row, card) || strings.Contains(row, hex.EncodeToString([]byte(card))) {
+					leaks = append(leaks, name)
 				}
 			}
 		}
-		rows.Close()
+		rows.Close() // before any Fatal: an open rows keeps its connection and the pool cleanup would hang
+	}
+	if len(leaks) > 0 {
+		t.Fatalf("tables holding a card number: %v", leaks)
 	}
 	if len(names) < 5 {
 		t.Fatalf("scanned only %v", names)
