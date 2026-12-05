@@ -1,0 +1,143 @@
+# shop3: decisions and architecture
+
+> **KEEP THIS FILE IN SYNC.** Update it in the same change as the thing it describes:
+> - a new or changed ADR: add or edit its row in the decision log (section 3);
+> - code that changes a component, flow or boundary: edit section 2;
+> - a decision settled, or a new open question: move it between sections 3 and 4;
+> - every edit: add a line to the changelog (section 7).
+>
+> If a decision here and an ADR disagree, the ADR wins and this file is wrong: fix it. Never change a recorded decision silently: supersede it with a new ADR and mark the old row "Superseded".
+> Agents: do not end a task that touches a decision, a boundary or a flow without updating this file. It is how the owner keeps understanding what the agents built.
+
+Last updated: 2026-12-04. State of the repo when written: governance files only, no code yet.
+
+## 1. The ecosystem
+
+Three portfolio systems are meant to work together as one app ecosystem:
+
+| System | Role | Repo |
+| --- | --- | --- |
+| **Drizzle and Pour** | Issuer processor: real-time card authorization (Drizzle), clearing, USDC settlement and treasury (Pour) | `drizzle-and-pour` |
+| **Allowance** | Spending gateway for AI agents: gives each agent a wallet and rules, pays sellers on the agent's behalf | `allowance` |
+| **shop3** (this repo) | A storefront for AI agents, exposed as an MCP; sells goods by card and NFTs in USDC | `shop3` |
+
+```text
+ agent / owner client
+        | MCP (alw_ key)
+        v
+ +-------------+  x402 (USDC) / checkout session   +---------------+
+ |  Allowance  | --------------------------------> |     shop3     |
+ |  gateway    |                                   |  (MCP + REST) |
+ +-------------+                                   +---------------+
+        | issuer API (agents, API client token)            | acquirer API (cards)
+        v                                                  v
+ +------------------------------------------------------------------+
+ |  Drizzle and Pour: card authorization, ledger, clearing, USDC    |
+ |  treasury and settlement (network-sim plays network and acquirer)|
+ +------------------------------------------------------------------+
+```
+
+Who calls whom: Allowance calls shop3 and Drizzle. shop3 calls Drizzle's acquirer API only. shop3 knows nothing about Allowance, and Drizzle never calls shop3 or Allowance.
+
+The bar for the whole ecosystem: not a production app (testnet, no clients), so security is not hardened and small edge cases can wait; it must show solid system design, scalable-systems thinking, and work with the stated properties (idempotency, atomic checks, invariants). AI agents write most of the code, so choose by outcome, not effort.
+
+## 2. shop3 in one page
+
+**Purpose.** A thin merchant that owns the catalog, checkout, orders and refunds. It knows nothing about agents. Its only outside connections are an acquirer (to take card payments) and a chain (for NFTs).
+
+**Who uses it.** Any MCP client browses and starts a checkout. A card payer (such as Allowance's gateway) completes a goods session with a one-time payment token. Any x402 wallet buys an NFT. Humans get a read-only web page. An admin key covers ship, refund and fault switches.
+
+**Goods by card.**
+- About 20 clothing items, $5 to $60, priced in USD cents (`_minor`).
+- Checkout follows the shape of the Agentic Commerce Protocol: `POST /checkout_sessions`, then `/{id}`, `/{id}/complete` and `/{id}/cancel`.
+- Complete runs under a row lock with two dedupe keys (the `Idempotency-Key` and the session ID), so a retry cannot double-charge. The order goes `paid`, then `shipped` after a delay or the ship call; shipping sends the capture to the acquirer. Sessions expire after 15 minutes.
+- The payer never sends a card number: it sends a one-time payment token (one session, one merchant, a maximum amount, a short time) issued by the payment provider the session names.
+
+**NFTs in USDC over x402.**
+- One collection of 10 generated SVG tokens, 1 to 5 USDC, priced in `_base` units.
+- `POST /v1/nfts/{id}/purchase` without payment answers HTTP 402 with a `PAYMENT-REQUIRED` header. A paid request carries `PAYMENT-SIGNATURE` (a signed USDC authorization). The shop runs six ordered checks, records the payment (a unique key on payer and nonce means a payment is accepted once), settles on-chain, mints, and replies with `PAYMENT-RESPONSE` and a receipt. An optional `deliver_to` sets the recipient.
+- If the mint is not confirmed within 20 seconds the reply is 202 and a 30-second reconciler finishes it.
+
+**MCP tools** (at `/mcp`, no login): `search_products`, `get_product`, `create_checkout_session`, `update_checkout_session`, `get_checkout_session`, `get_order`. Paying is deliberately not a tool, so payment details never pass through a model.
+
+**Other REST.** `GET /v1/products`, `GET /v1/orders/{id}`, `POST /v1/orders/{id}/ship` and `/refund` (admin), `GET /v1/merchant` (the descriptor a payer uses to pin the shop's identity: name, merchant ID, category, payment provider, x402 network, asset, pay-to address), `PUT /v1/faults`.
+
+**Test hazards** (`PUT /v1/faults`): `injection_item` (a product with prompt-injection text), `wrong_payee`, `price_bump`, `acquirer_timeout`. They let Allowance's defences be tested against a misbehaving shop.
+
+**Planned layout.** `cmd/shop3`; `internal/` with `catalog`, `checkout`, `orders`, `acquirer` (a `mock` and a `networksim` adapter), `x402`, `nft`, `mcp`, `api`, `faults`, `web`; `contracts/` (Foundry: the NFT and a mock USDC); `examples/buyer`; `deploy/compose`; `test/e2e`.
+
+**Stack.** Go 1.25.4, one module; PostgreSQL (`pgx` v5, `sqlc`, `goose`); the official MCP Go SDK; Chi with `oapi-codegen`; `go-ethereum`; Foundry and Anvil; OpenZeppelin ERC-721; `templ` with htmx; OpenTelemetry, Prometheus, `slog`. Money is `int64`; `_minor` (cents) and `_base` (token units) are never converted into each other.
+
+**State.** Built: governance only (README, rules, licence, ADRs 0001 to 0008, `docs/acceptance.md`). No code, Makefile, CI or Compose yet (deliberate, ADR 0004). Designed: the full v1 spec (private), in three stages: the catalog and card path with the MCP server; NFTs over x402 with the sample buyer; then the network-sim adapter (waits on Drizzle), refunds, hazards, the web page and a published OpenAPI file. Git: the governance commit on `dev`, plus a pull request adding ADRs 0005 to 0008, the acceptance criteria and this file.
+
+**Integration with the other two.**
+- Allowance calls shop3: reads a checkout session, completes it with a one-time token; hits the NFT purchase endpoint with an x402 payment; reads `GET /v1/merchant` to pin the shop's identity; looks up orders.
+- shop3 calls Drizzle through the acquirer adapter (`SHOP3_ACQUIRER=network-sim`): authorizations, reversals, captures and refunds against `network-sim`'s acquirer API, using the shop's merchant API key, passing `traceparent` for end-to-end traces. A built-in mock acquirer serves the same contract, so shop3 runs standalone; contract tests run against the mock every task and against `network-sim` in the combined smoke test.
+- The shop emits no events.
+
+## 3. Decision log
+
+Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec or by the owner, ADR still to write), **Proposed** (not yet confirmed), **Superseded**.
+
+"Options not picked" is filled in where the reason was recorded. "(not recorded)" means the alternative was not written down: add it when the ADR is written.
+
+| # | Decision | Status | Options not picked | Why | Cost to change |
+| --- | --- | --- | --- | --- | --- |
+| ADR 0001 | Apache-2.0 licence | Accepted | MIT | Patent grant; matches Drizzle | Low |
+| ADR 0002 | The design spec stays private; committed files stand alone and do not cite spec section numbers or its decision, requirement and scenario IDs | Accepted | Publish the spec | Keeps the repo readable without a private file | Low |
+| ADR 0003 | Git hooks and agent setup stay local | Accepted | Commit them | Personal tooling is not part of the product | Low |
+| ADR 0004 | Public repository, governance files first; CI, Makefile and Compose arrive with the step that needs them | Accepted | Scaffold everything up front | No placeholder code | Low |
+| ADR 0005 | Acceptance scenario and safety property IDs are public (`docs/acceptance.md`); shop3 owns scenarios B1 to B3 and S3-1 (the card path through Drizzle and Pour) | Accepted | Keep them private | Lets docs reference test scenarios | Low |
+| ADR 0006 | CI runs only on release pull requests into `main`; local checks per task; the combined `make smoke` run by hand | Accepted | CI on every PR | Saves time on a solo project | Medium: add CI later |
+| ADR 0007 | The card authorization key is `<session id>:<attempt>`; `checkout_sessions` carries a `payment_attempt` counter that rises after each decline or refused token | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | Keep the session ID as the key | With the session ID, a retry after a decline returned the stored decline, so a declined session could never be paid | Low |
+| ADR 0008 | The card network scenario (S3-1) passes in two halves: authorization through `network-sim` first, the clearing half once Drizzle and Pour's clearing milestone exists | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | One full scenario at adapter time | The acquirer API arrives before clearing, so the full scenario cannot pass yet | Low |
+| Merchants | The shop stands alone: it knows nothing about Allowance or agents | Decided | Build agent-specific hooks into the shop | Any buyer works; the shop is a realistic outside merchant | High |
+| Two payment paths | Goods by card, NFTs in USDC over x402 | Decided | Card only; crypto only | Exercises both of the ecosystem's payment paths | High |
+| Checkout shape | Card checkout follows the Agentic Commerce Protocol's shape | Decided | A custom API | Real agents already speak it | Medium |
+| x402 | x402 v2, exact scheme; verify-and-settle written in this repo | Decided | A hosted facilitator | Shows the full flow and works offline on Anvil | Medium |
+| Acquirer connection | The shop connects through Drizzle's acquirer API; payment tokens are issued to the payer, never the shop | Decided | The shop talks ISO 8583 directly | The shop never sees a card number | High |
+| Delivery | An NFT goes to `deliver_to` if given, else to the payer | Decided (changed once) | Always to the payer | Lets an agent buy for its owner | Low |
+| Name | The project is called Shop3 | Decided | (not recorded) | | Low |
+| Acquirer interface | An acquirer interface with a `network-sim` adapter and a mock | Proposed | Only the `network-sim` adapter | Standalone runs and fast contract tests | Medium |
+| Verify and settle | The shop runs its own x402 verify-and-settle | Proposed (its open question is marked done) | An external facilitator | Self-contained | Medium |
+| Language and SDK | Go everywhere, with the official MCP Go SDK | Proposed | Another language for the shop | One toolchain; matches the other two | Medium |
+| NFT contract | A plain ERC-721 with shop-only mint, on Anvil and Base Sepolia | Proposed | A custom token | Simple and well understood | Medium |
+| Money | `int64` only; cents and token base units are never converted | Decided | Floats; one shared unit | Exact arithmetic | High |
+| Intent first | Write the intent row before any outside effect; every POST takes an idempotency key | Decided | Effect first, record after | A crash cannot lose or duplicate a charge | High |
+| Card numbers | Never stored | Decided | Store synthetic numbers | Keeps the rule true everywhere | Medium |
+| Branches | `main` moves only by a release merge from `dev`; `sandbox` is never merged | Decided | Work on `main` | Same flow as Drizzle | Low |
+
+## 4. Open questions and pending decisions
+
+- Check ACP field names against the published schema when the checkout sessions are built; the README must list the ACP parts left out (fulfilment, buyer details, product feed).
+- Hosted demo: open or keyed? Waits on a hosting decision.
+- Spec privacy: stays private until the owner decides otherwise.
+- The first build step must add a libraries ADR; each Proposed row above needs a yes and an ADR before its task.
+- Allowance's card checkout depends on shop3's checkout, MCP and acquirer adapter, and on Drizzle's acquirer API.
+
+## 5. Risks
+
+- The x402 signed payment is not bound to the delivery address, so it must travel over TLS.
+- One wallet, one process, no stock levels (accepted for a demo).
+- Combined-stack freshness depends on a manual smoke test (ADR 0006).
+- Hooks and the secret scan are local only (ADR 0003).
+- Three repos compete with Drizzle's core for time.
+- The private spec and the public docs can drift.
+
+## 6. Glossary
+
+- **ACP (Agentic Commerce Protocol):** a standard shape for agent checkout sessions.
+- **x402:** a way to pay over HTTP. The seller replies "402 payment required" with a price; the buyer signs a payment and retries.
+- **EIP-3009:** a USDC feature that lets a holder sign a transfer that someone else submits, so the signer needs no gas.
+- **MCP:** Model Context Protocol, how an AI agent discovers and calls tools.
+- **Acquirer:** the merchant's side of a card payment; here, Drizzle's `network-sim` plays it.
+- **Payment token:** a one-time, bounded stand-in for a card number.
+- **Idempotency key:** a label on a request so sending it twice has the effect of once.
+- **Reconciler:** a background job that finds half-finished work and completes or undoes it.
+
+## 7. Changelog
+
+| Date | Change |
+| --- | --- |
+| 2026-12-04 | File created from the repo's ADRs and private spec, and the ecosystem review. |
+| 2026-12-04 | Synced with ADRs 0007 and 0008 and `docs/acceptance.md`, which landed after the file was created. |
