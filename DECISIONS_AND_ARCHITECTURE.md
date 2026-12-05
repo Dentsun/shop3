@@ -91,6 +91,9 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 | ADR 0006 | CI runs only on release pull requests into `main`; local checks per task; the combined `make smoke` run by hand | Accepted | CI on every PR | Saves time on a solo project | Medium: add CI later |
 | ADR 0007 | The card authorization key is `<session id>:<attempt>`; `checkout_sessions` carries a `payment_attempt` counter that rises after each decline or refused token | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | Keep the session ID as the key | With the session ID, a retry after a decline returned the stored decline, so a declined session could never be paid | Low |
 | ADR 0008 | The card network scenario (S3-1) passes in two halves: authorization through `network-sim` first, the clearing half once Drizzle and Pour's clearing milestone exists | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | One full scenario at adapter time | The acquirer API arrives before clearing, so the full scenario cannot pass yet | Low |
+| ADR 0009 | Foundry (`forge`, `anvil`, `cast`) runs from the pinned `ghcr.io/foundry-rs/foundry:v1.10.1` image, as in Drizzle and Pour; `templ` is pinned in `./bin` by `make tools` | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | Install Foundry locally; a `go tool` directive | Nothing installed globally; one Foundry version across the three repos | Low |
+| ADR 0010 | Local ports on 127.0.0.1: Postgres 5434, Anvil 8547, HTTP 8082, each overridable (`SHOP3_PG_PORT`, `SHOP3_ANVIL_PORT`, `SHOP3_HTTP_PORT`); the three repos are developed in parallel | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | One shared Postgres; random host ports | The three stacks run side by side and each still runs alone | Low |
+| ADR 0011 | A by-hand Base Sepolia smoke test (task S2.5, `make smoke-testnet`) with Circle's testnet USDC and faucet-funded test wallets | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | Wait for Drizzle and Pour's demo milestone; run it in CI | Proves early that switching chains is configuration only | Low |
 | Merchants | The shop stands alone: it knows nothing about Allowance or agents | Decided | Build agent-specific hooks into the shop | Any buyer works; the shop is a realistic outside merchant | High |
 | Two payment paths | Goods by card, NFTs in USDC over x402 | Decided | Card only; crypto only | Exercises both of the ecosystem's payment paths | High |
 | Checkout shape | Card checkout follows the Agentic Commerce Protocol's shape | Decided | A custom API | Real agents already speak it | Medium |
@@ -126,6 +129,8 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 
 ## 6. Glossary
 
+- **Foundry:** the Solidity toolkit: `forge test` runs contract tests, `anvil` runs a local chain, `cast call` reads a contract.
+- **Base Sepolia:** Base's public test network (chain 84532), where USDC comes free from Circle's faucet.
 - **ACP (Agentic Commerce Protocol):** a standard shape for agent checkout sessions.
 - **x402:** a way to pay over HTTP. The seller replies "402 payment required" with a price; the buyer signs a payment and retries.
 - **EIP-3009:** a USDC feature that lets a holder sign a transfer that someone else submits, so the signer needs no gas.
@@ -141,3 +146,4 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 | --- | --- |
 | 2026-12-04 | File created from the repo's ADRs and private spec, and the ecosystem review. |
 | 2026-12-04 | Synced with ADRs 0007 and 0008 and `docs/acceptance.md`, which landed after the file was created. |
+| 2026-12-04 | Sprint 1 decisions (pickforme, confirmed): ADRs 0009 to 0011. |
