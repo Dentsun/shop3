@@ -76,6 +76,9 @@ func TestShip_DuplicateAndConcurrentShipsMakeOneCapture(t *testing.T) {
 	if sh.acq.captures.Load() != 1 || sh.captured(orderID) != 3500 {
 		t.Fatalf("captures %d, captured %d", sh.acq.captures.Load(), sh.captured(orderID))
 	}
+	if _, ok := sh.acq.captureKeys.Load(orderID); !ok {
+		t.Fatal("the capture was not keyed by the order ID")
+	}
 
 	for name, keyFor := range map[string]func(int) string{
 		"same key": func(int) string { return "conc-same" }, "different keys": func(i int) string { return fmt.Sprintf("conc-%d", i) },

@@ -35,7 +35,8 @@ type Store struct{ pool *pgxpool.Pool }
 func New(pool *pgxpool.Pool) *Store { return &Store{pool: pool} }
 
 // Run executes fn in a transaction under the claim on (caller, route, key). fingerprint identifies the request
-// body. fn must use only the transaction it is given: a second pool connection could deadlock under load.
+// body. fn must use only the transaction it is given: a second pool connection could deadlock under load. The one
+// exception is the payment intent, written first on its own connection (ADR 0023).
 //
 // A 2xx reply is stored and committed. Any other reply, or an error, rolls everything back, claim included, so a
 // retry with the same key runs again. replayed is true when the reply came from storage.

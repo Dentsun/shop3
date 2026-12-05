@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -59,6 +60,7 @@ type spy struct {
 	authorizes    atomic.Int64
 	captures      atomic.Int64
 	lastAuth      atomic.Pointer[acquirer.AuthRequest]
+	captureKeys   sync.Map // every key a capture was sent with
 }
 
 func (s *spy) Authorize(ctx context.Context, r acquirer.AuthRequest) (acquirer.AuthResult, error) {
@@ -72,6 +74,7 @@ func (s *spy) Authorize(ctx context.Context, r acquirer.AuthRequest) (acquirer.A
 
 func (s *spy) Capture(ctx context.Context, lifecycleID string, amountMinor int64, final bool, key string) (acquirer.CaptureResult, error) {
 	s.captures.Add(1)
+	s.captureKeys.Store(key, true)
 	if s.captureHook != nil {
 		if err := s.captureHook(ctx, s.Acquirer, lifecycleID); err != nil {
 			return acquirer.CaptureResult{}, err
