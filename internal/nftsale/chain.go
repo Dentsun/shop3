@@ -40,6 +40,11 @@ type Chain interface {
 	AuthorizationUsed(ctx context.Context, from common.Address, nonce [32]byte) (bool, error)
 	// AuthorizationTx finds the transaction that used the authorization, from its AuthorizationUsed log.
 	AuthorizationTx(ctx context.Context, from common.Address, nonce [32]byte) (common.Hash, error)
+	// HeadTime is the timestamp of the chain's latest block. An authorization is expired for good only once it is
+	// at or past validBefore: every later block is stamped no earlier.
+	HeadTime(ctx context.Context) (time.Time, error)
+	// WalletIdle reports that the shop wallet has no transaction in flight (pending nonce equals the mined nonce).
+	WalletIdle(ctx context.Context) (bool, error)
 	// Settle submits transferWithAuthorization from the shop wallet.
 	Settle(ctx context.Context, req SettleRequest) (common.Hash, error)
 	// TokenOfPayment reads ShopNFT.tokenOfPayment; zero means the payment has not minted.
@@ -169,6 +174,28 @@ func (c *EthChain) AuthorizationUsed(ctx context.Context, from common.Address, n
 	}
 	used, _ := vals[0].(bool)
 	return used, nil
+}
+
+// HeadTime implements Chain.
+func (c *EthChain) HeadTime(ctx context.Context) (time.Time, error) {
+	h, err := c.client.HeaderByNumber(ctx, nil)
+	if err != nil {
+		return time.Time{}, scrub("head", err)
+	}
+	return time.Unix(int64(h.Time), 0), nil //nolint:gosec // a block timestamp is far below 2^63
+}
+
+// WalletIdle implements Chain.
+func (c *EthChain) WalletIdle(ctx context.Context) (bool, error) {
+	pending, err := c.client.PendingNonceAt(ctx, c.wallet)
+	if err != nil {
+		return false, scrub("pending nonce", err)
+	}
+	mined, err := c.client.NonceAt(ctx, c.wallet, nil)
+	if err != nil {
+		return false, scrub("nonce", err)
+	}
+	return pending == mined, nil
 }
 
 // logTx returns the transaction of the one log that matches the query.

@@ -64,6 +64,7 @@ type rig struct {
 func newRig(t *testing.T, budget time.Duration) *rig {
 	t.Helper()
 	r := &rig{t: t, pool: dbtest.New(t), chain: chaintest.New(), clock: clock.NewFake(start)}
+	r.chain.HeadClock = r.clock.Now
 	r.verifier = x402.Verifier{Terms: terms, Clock: r.clock}
 	r.svc = r.newService(budget)
 	return r

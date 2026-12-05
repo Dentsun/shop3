@@ -12,6 +12,7 @@ import (
 
 	"github.com/ethereum/go-ethereum/common"
 
+	"github.com/Dentsun/shop3/internal/dbtest"
 	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/x402"
 	"github.com/Dentsun/shop3/internal/x402/x402test"
@@ -213,7 +214,7 @@ func TestReconcile_ExpiredPendingPaymentFails(t *testing.T) {
 		t.Fatal(err)
 	}
 	r.chain.ReadErr = nil
-	r.clock.Advance(50 * time.Second) // validBefore is 60 s out; the 15 s margin is gone
+	r.clock.Advance(61 * time.Second) // validBefore is 60 s out: the chain's head is past it too
 	if err := r.newService(time.Second).Reconcile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -222,10 +223,140 @@ func TestReconcile_ExpiredPendingPaymentFails(t *testing.T) {
 	}
 }
 
+// An unconfirmed submission may still mine, so the shop's clock alone never expires a payment: only the chain's
+// head past validBefore, with the authorization still unused, does.
+func TestReconcile_P6_SlowSettleIsNotExpiredWhileItCouldStillMine(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	in := r.input("stamp-01", nil)
+	r.chain.OnSettle = func(ctx context.Context, _ int, _ nftsale.SettleRequest) error { <-ctx.Done(); return ctx.Err() }
+	res, err := r.svc.Purchase(context.Background(), in)
+	if err != nil || res.State != nftsale.InProgress || res.Status != "pending" {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+
+	r.clock.Advance(50 * time.Second) // inside the 15 s margin of validBefore, which is 60 s out
+	r.chain.HeadClock = func() time.Time { return start.Add(10 * time.Second) }
+	r.chain.OnSettle = nil
+	svc := r.newService(time.Second)
+	if err := svc.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if row := r.row(res.PaymentID); row.Status != "pending" || !row.HasSig || row.Order != "paid" || r.chain.SettleCalls() != 1 {
+		t.Fatalf("row %+v, %d settles: the payment must wait, and must not be submitted again", row, r.chain.SettleCalls())
+	}
+
+	r.chain.MarkUsed(common.HexToAddress(in.Payment.Payer), [32]byte{1}) // the transaction mines in time
+	if err := svc.Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if row := r.row(res.PaymentID); row.Status != "delivered" || row.Order != "delivered" || r.chain.Transfers() != 1 {
+		t.Fatalf("row %+v, %d transfers", row, r.chain.Transfers())
+	}
+}
+
+// A revert is a verdict only if no earlier submission of ours is still in flight.
+func TestAdvance_RevertWithATransactionInFlightStaysPending(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	r.chain.SettleRevert = &nftsale.Revert{Reason: x402.CodeInsufficientFunds}
+	r.chain.WalletBusy = true
+	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	if err != nil || res.State != nftsale.InProgress {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	if row := r.row(res.PaymentID); row.Status != "pending" || row.Order != "paid" {
+		t.Fatalf("row %+v", row)
+	}
+	r.chain.WalletBusy = false
+	if err := r.newService(time.Second).Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if row := r.row(res.PaymentID); row.Status != "failed" || row.Reason != x402.CodeInsufficientFunds || row.Order != "canceled" {
+		t.Fatalf("row %+v", row)
+	}
+}
+
+// The chain's clock can lag the shop's: "not yet valid" from the chain is a wait, not a failure.
+func TestAdvance_ChainClockBehindValidAfterWaits(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	r.chain.SettleRevert = &nftsale.Revert{Reason: x402.CodeValidAfter}
+	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	if err != nil || res.State != nftsale.InProgress {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	if row := r.row(res.PaymentID); row.Status != "pending" || row.Order != "paid" {
+		t.Fatalf("row %+v", row)
+	}
+	r.chain.SettleRevert = nil
+	if err := r.newService(time.Second).Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if row := r.row(res.PaymentID); row.Status != "delivered" || r.chain.Transfers() != 1 {
+		t.Fatalf("row %+v", row)
+	}
+}
+
+// Another process settled the payment while this one was failing it: the failure writes nothing, the order stays paid.
+func TestAdvance_FailingAPaymentAnotherProcessSettledCancelsNothing(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	r.chain.SettleRevert = &nftsale.Revert{Reason: x402.CodeInsufficientFunds}
+	r.chain.OnSettle = func(ctx context.Context, _ int, _ nftsale.SettleRequest) error {
+		_, err := r.pool.Exec(ctx, `update payments set status = 'settled', settle_tx = '0xab', signature = null`)
+		return err
+	}
+	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := r.row(res.PaymentID); row.Status == "failed" || row.Order == "canceled" {
+		t.Fatalf("row %+v: a settled payment must not fail its order", row)
+	}
+}
+
+// Two processes on one database and one chain: one transfer, one token, both rows delivered.
+func TestReconcile_TwoProcessesDeliverOnce(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	r.chain.ReadErr = errRPCDown
+	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.chain.ReadErr = nil
+	a, b := r.newService(5*time.Second), r.newService(5*time.Second)
+	errs := make([]error, 2)
+	dbtest.Concurrently(2, func(i int) {
+		errs[i] = []*nftsale.Service{a, b}[i].Reconcile(context.Background())
+	})
+	if row := r.row(res.PaymentID); row.Status != "delivered" || row.Order != "delivered" || row.Token != 1 || r.chain.Transfers() != 1 || r.chain.Tokens() != 1 {
+		t.Fatalf("row %+v, %d transfers, %d tokens, errors %v", row, r.chain.Transfers(), r.chain.Tokens(), errs)
+	}
+}
+
+// Migration 00006 failed the S2.2 rows that never had an order; repeating one is the stored refusal, not an error.
+func TestPurchase_RepeatOfAnInterimFailedPaymentIsTheStoredRefusal(t *testing.T) {
+	r := newRig(t, time.Second)
+	in := r.input("stamp-01", nil)
+	ctx := context.Background()
+	// The migration left these rows behind with its rail check not validated; recreate that shape.
+	if _, err := r.pool.Exec(ctx, `alter table payments drop constraint payments_rail_columns`); err != nil {
+		t.Fatal(err)
+	}
+	v := in.Payment
+	if _, err := r.pool.Exec(ctx, `insert into payments (id, rail, idempotency_key, status, response_code, payer, nonce, product_id, deliver_to, amount_base, created_at, updated_at)
+		values ('pay_`+strings.Repeat("a", 32)+`', 'x402', 'x402:'||$1::text||':'||$2::text, 'failed', 'interim_unsettled', $1, $2, 'stamp-01', $3, $4, now(), now())`,
+		v.Payer, v.Nonce, in.DeliverTo, v.Value); err != nil {
+		t.Fatal(err)
+	}
+	res, err := r.svc.Purchase(ctx, in)
+	if err != nil || res.State != nftsale.Failed || res.Reason != "interim_unsettled" || res.OrderID != "" {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+}
+
 func TestReconcile_SkipsPaymentAnotherGoroutineOwns(t *testing.T) {
 	r := newRig(t, 400*time.Millisecond)
 	r.chain.ReadErr = errRPCDown
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	in := r.input("stamp-01", nil)
+	res, err := r.svc.Purchase(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -240,14 +371,15 @@ func TestReconcile_SkipsPaymentAnotherGoroutineOwns(t *testing.T) {
 		}
 		return nil
 	}
+	svc := r.newService(5 * time.Second)
 	var wg sync.WaitGroup
 	wg.Add(1)
 	go func() {
 		defer wg.Done()
-		_ = r.svc.Advance(context.Background(), res.PaymentID)
+		_, _ = svc.Repeat(context.Background(), in)
 	}()
 	<-entered
-	if err := r.svc.Reconcile(context.Background()); err != nil {
+	if err := svc.Reconcile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
 	if r.chain.SettleCalls() != 1 {

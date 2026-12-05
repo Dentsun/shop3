@@ -6,6 +6,7 @@ import (
 	"context"
 	"math/big"
 	"sync"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/ethereum/go-ethereum/crypto"
@@ -29,6 +30,10 @@ type Fake struct {
 	SettleRevert *nftsale.Revert
 	// ReadErr, when set, fails every read.
 	ReadErr error
+	// HeadClock is the head block's timestamp; nil means a chain whose head is at the epoch, so nothing has expired.
+	HeadClock func() time.Time
+	// WalletBusy makes WalletIdle report a transaction in flight.
+	WalletBusy bool
 
 	mu       sync.Mutex
 	used     map[authKey]common.Hash
@@ -109,6 +114,23 @@ func (f *Fake) AuthorizationTx(_ context.Context, from common.Address, nonce [32
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return f.used[authKey{from, nonce}], f.ReadErr
+}
+
+// HeadTime implements nftsale.Chain.
+func (f *Fake) HeadTime(context.Context) (time.Time, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.HeadClock == nil {
+		return time.Unix(0, 0), f.ReadErr
+	}
+	return f.HeadClock(), f.ReadErr
+}
+
+// WalletIdle implements nftsale.Chain.
+func (f *Fake) WalletIdle(context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return !f.WalletBusy, f.ReadErr
 }
 
 // Settle implements nftsale.Chain.

@@ -175,7 +175,7 @@ The client signs an EIP-3009 authorization for `amount` to `payTo`, with the tok
 | The same signed payment for another product or address | `409 payment_already_used` |
 | The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`; the payment is failed and the order canceled. A repeat gets the same `402` |
 
-The shop pays the gas from its wallet and sends its transactions one at a time. A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open: it asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is failed rather than sent. One shop process per wallet: a second would only waste gas.
+The shop pays the gas from its wallet and sends its transactions one at a time. A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open: it asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is not sent, and is failed only once the chain's own clock is past `validBefore`, because an earlier transaction may still mine. One shop process per wallet: a second would only waste gas.
 
 `GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`): the product comes from the chain, and the image is an SVG of the stamp number and name inlined as a `data:` URI. An unknown or malformed token is 404.
 

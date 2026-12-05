@@ -331,7 +331,7 @@ func TestNFTOrder_GetShowsTokenAndHashes(t *testing.T) {
 	}
 }
 
-func TestShip_RefusesNFTOrder(t *testing.T) {
+func TestShip_NFTOrderIsANoOp(t *testing.T) {
 	s := newNFTShop(t, 5*time.Second)
 	orderID := receipt(t, purchase(s.router, nftPath, "", signed(t, nil)))["order_id"]
 	sh := newShopOn(t, s.pool, shopOptions{adminKey: testAdminKey})

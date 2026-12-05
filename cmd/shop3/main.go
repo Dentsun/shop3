@@ -36,7 +36,7 @@ import (
 )
 
 const (
-	shutdownTimeout          = 10 * time.Second
+	shutdownTimeout          = 25 * time.Second // longer than nftsale.DefaultSettleBudget, so a purchase in flight finishes before the chain and pool close
 	telemetryShutdownTimeout = 5 * time.Second
 	reconcileEvery           = 5 * time.Second // short, so the default ship delay of 10 seconds is not stretched to 40
 	startupTimeout           = 30 * time.Second

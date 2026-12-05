@@ -50,6 +50,11 @@ var (
 	// ErrNotFound means no payment was recorded for the (payer, nonce).
 	ErrNotFound = errors.New("payment not found")
 
+	// errWaiting means the payment cannot move yet and nothing was changed; the next pass asks the chain again.
+	errWaiting = errors.New("payment is waiting on the chain")
+	// errNotSettled means a conditional update found the payment in another status.
+	errNotSettled = errors.New("payment is not settled")
+
 	productSlug = regexp.MustCompile(`^stamp-([0-9]{2})$`)
 )
 
@@ -72,7 +77,7 @@ type Service struct {
 	cfg      Config
 
 	mu       sync.Mutex
-	inflight map[string]struct{} // payments an Advance in this process is working on
+	inflight map[string]struct{} // payments this process is advancing
 }
 
 // Catalog is the product lookup the metadata route needs; *catalog.Store satisfies it.
@@ -230,7 +235,7 @@ func (s *Service) drive(ctx context.Context, id string) (Result, error) {
 		if s.claim(id) {
 			err := s.advance(ctx, id)
 			s.release(id)
-			if err != nil && ctx.Err() == nil {
+			if err != nil && ctx.Err() == nil && !errors.Is(err, errWaiting) {
 				slog.WarnContext(ctx, "advance left an NFT payment open", "payment_id", id, "error", err)
 			}
 			progressed = err == nil
@@ -253,17 +258,21 @@ func (s *Service) result(paymentID string) (Result, error) {
 	if err != nil {
 		return Result{}, fmt.Errorf("read payment: %w", err)
 	}
-	o, err := q.GetOrder(ctx, deref(p.OrderID))
-	if err != nil {
-		return Result{}, fmt.Errorf("read order: %w", err)
-	}
 	r := Result{
-		OrderID: o.ID, PaymentID: p.ID, Status: p.Status, Payer: deref(p.Payer), ProductID: deref(p.ProductID),
+		PaymentID: p.ID, Status: p.Status, Payer: deref(p.Payer), ProductID: deref(p.ProductID),
 		DeliverTo: deref(p.DeliverTo), SettleTx: deref(p.SettleTx), MintTx: deref(p.MintTx), Reason: deref(p.ResponseCode),
-		PermalinkURL: s.cfg.PublicURL + "/v1/orders/" + o.ID, State: InProgress,
+		State: InProgress,
 	}
-	if o.TokenID != nil {
-		r.TokenID = strconv.FormatInt(*o.TokenID, 10)
+	// A payment from the interim step (ADR 0017) that migration 00006 failed has no order.
+	if p.OrderID != nil {
+		o, err := q.GetOrder(ctx, *p.OrderID)
+		if err != nil {
+			return Result{}, fmt.Errorf("read order: %w", err)
+		}
+		r.OrderID, r.PermalinkURL = o.ID, s.cfg.PublicURL+"/v1/orders/"+o.ID
+		if o.TokenID != nil {
+			r.TokenID = strconv.FormatInt(*o.TokenID, 10)
+		}
 	}
 	switch p.Status {
 	case statusDelivered:
@@ -290,19 +299,11 @@ func (s *Service) release(id string) {
 	delete(s.inflight, id)
 }
 
-// Advance takes a payment as far as it can go: settle if pending, then mint if settled. It is the one step
-// function the request and the reconciler share. The chain is the lock: authorizationState and tokenOfPayment say
-// what already happened, so a repeat after a crash or from two processes does nothing twice. A payment another
-// goroutine in this process is advancing is skipped. An unknown outcome (the RPC failed) leaves the row as it was
-// and returns the error.
-func (s *Service) Advance(ctx context.Context, paymentID string) error {
-	if !s.claim(paymentID) {
-		return nil
-	}
-	defer s.release(paymentID)
-	return s.advance(ctx, paymentID)
-}
-
+// advance takes a payment as far as it can go: settle if pending, then mint if settled. It is the one step function
+// the request and the reconciler share. The chain is the lock: authorizationState and tokenOfPayment say what already
+// happened, so a repeat after a crash or from two processes does nothing twice. The caller holds the in-process
+// claim. An unknown outcome (the RPC failed) leaves the row as it was and returns the error; errWaiting says the row
+// must wait.
 func (s *Service) advance(ctx context.Context, id string) error {
 	p, err := db.New(s.pool).GetPayment(ctx, id)
 	if err != nil {
@@ -339,7 +340,7 @@ func (s *Service) settle(ctx context.Context, p db.Payment) error {
 		return fmt.Errorf("payment %s has no usable validBefore", p.ID)
 	}
 	if validBefore.IsInt64() && s.clock.Now().Add(settleMargin).Unix() >= validBefore.Int64() {
-		return s.fail(ctx, p, x402.CodeValidBefore)
+		return s.expire(ctx, p, from, nonce, validBefore.Int64())
 	}
 	req, err := settleRequest(p, from, nonce, s.cfg.PayTo)
 	if err != nil {
@@ -348,8 +349,11 @@ func (s *Service) settle(ctx context.Context, p db.Payment) error {
 	tx, err := s.chain.Settle(ctx, req)
 	var rev *Revert
 	if errors.As(err, &rev) {
+		if rev.Reason == x402.CodeValidAfter {
+			return errWaiting // the chain's clock lags the shop's; the authorization will be valid shortly
+		}
 		// A second submission can revert because the first one mined: only an authorization still unused after the
-		// revert is a definite failure.
+		// revert, with no transaction of ours still in flight, is a definite failure.
 		used, uerr := s.chain.AuthorizationUsed(ctx, from, nonce)
 		if uerr != nil {
 			return uerr
@@ -357,12 +361,41 @@ func (s *Service) settle(ctx context.Context, p db.Payment) error {
 		if used {
 			return s.settledByAuthorization(ctx, p, from, nonce)
 		}
+		idle, ierr := s.chain.WalletIdle(ctx)
+		if ierr != nil {
+			return ierr
+		}
+		if !idle {
+			return errWaiting
+		}
 		return s.fail(ctx, p, rev.Reason)
 	}
 	if err != nil {
 		return err
 	}
 	return s.markSettled(ctx, p.ID, tx)
+}
+
+// expire runs when the payment is too close to validBefore to submit. It fails the payment only once the chain's own
+// head is at or past validBefore and the authorization is still unused, because a transaction the shop sent earlier
+// may yet mine before then; until that, the row waits unchanged. (A local chain that mines only on demand keeps an old
+// head, so expiry there waits for the next block.)
+func (s *Service) expire(ctx context.Context, p db.Payment, from common.Address, nonce [32]byte, validBefore int64) error {
+	head, err := s.chain.HeadTime(ctx)
+	if err != nil {
+		return err
+	}
+	if head.Unix() < validBefore {
+		return errWaiting
+	}
+	used, err := s.chain.AuthorizationUsed(ctx, from, nonce)
+	if err != nil {
+		return err
+	}
+	if used {
+		return s.settledByAuthorization(ctx, p, from, nonce)
+	}
+	return s.fail(ctx, p, x402.CodeValidBefore)
 }
 
 func (s *Service) settledByAuthorization(ctx context.Context, p db.Payment, from common.Address, nonce [32]byte) error {
@@ -375,8 +408,19 @@ func (s *Service) settledByAuthorization(ctx context.Context, p db.Payment, from
 
 func (s *Service) markSettled(ctx context.Context, id string, tx common.Hash) error {
 	hash := tx.Hex()
-	if _, err := db.New(s.pool).SettleX402Payment(ctx, db.SettleX402PaymentParams{ID: id, SettleTx: &hash, Now: s.clock.Now()}); err != nil {
+	n, err := db.New(s.pool).SettleX402Payment(ctx, db.SettleX402PaymentParams{ID: id, SettleTx: &hash, Now: s.clock.Now()})
+	if err != nil {
 		return fmt.Errorf("mark payment settled: %w", err)
+	}
+	if n == 0 {
+		p, err := db.New(s.pool).GetPayment(ctx, id)
+		if err != nil {
+			return fmt.Errorf("read payment: %w", err)
+		}
+		if p.Status == statusFailed {
+			slog.ErrorContext(ctx, "NFT payment settled on the chain but is recorded as failed", "payment_id", id, "settle_tx", hash)
+			return fmt.Errorf("payment %s settled on the chain but is recorded as failed", id)
+		}
 	}
 	return nil
 }
@@ -387,8 +431,12 @@ func (s *Service) fail(ctx context.Context, p db.Payment, reason string) error {
 	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
 		now := s.clock.Now()
-		if _, err := q.FailX402Payment(ctx, db.FailX402PaymentParams{ID: p.ID, ResponseCode: &reason, Now: now}); err != nil {
+		n, err := q.FailX402Payment(ctx, db.FailX402PaymentParams{ID: p.ID, ResponseCode: &reason, Now: now})
+		if err != nil {
 			return fmt.Errorf("mark payment failed: %w", err)
+		}
+		if n == 0 {
+			return nil // another process moved the payment on; its order is not ours to cancel
 		}
 		if _, err := q.CancelNFTOrder(ctx, db.CancelNFTOrderParams{ID: deref(p.OrderID), Now: now}); err != nil {
 			return fmt.Errorf("cancel order: %w", err)
@@ -438,17 +486,37 @@ func (s *Service) markDelivered(ctx context.Context, p db.Payment, token *big.In
 	}
 	id := token.Int64()
 	hash := mintTx.Hex()
-	return pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
+	err := pgx.BeginFunc(ctx, s.pool, func(tx pgx.Tx) error {
 		q := db.New(tx)
 		now := s.clock.Now()
-		if _, err := q.DeliverX402Payment(ctx, db.DeliverX402PaymentParams{ID: p.ID, MintTx: &hash, Now: now}); err != nil {
+		n, err := q.DeliverX402Payment(ctx, db.DeliverX402PaymentParams{ID: p.ID, MintTx: &hash, Now: now})
+		if err != nil {
 			return fmt.Errorf("mark payment delivered: %w", err)
 		}
-		if _, err := q.DeliverNFTOrder(ctx, db.DeliverNFTOrderParams{ID: deref(p.OrderID), TokenID: &id, Now: now}); err != nil {
+		if n == 0 {
+			return errNotSettled
+		}
+		n, err = q.DeliverNFTOrder(ctx, db.DeliverNFTOrderParams{ID: deref(p.OrderID), TokenID: &id, Now: now})
+		if err != nil {
 			return fmt.Errorf("mark order delivered: %w", err)
+		}
+		if n == 0 {
+			return fmt.Errorf("order %s of payment %s is not paid", deref(p.OrderID), p.ID)
 		}
 		return nil
 	})
+	if !errors.Is(err, errNotSettled) {
+		return err
+	}
+	// The payment was no longer settled: fine only if another process delivered it (both rows move together).
+	cur, rerr := db.New(s.pool).GetPayment(ctx, p.ID)
+	if rerr != nil {
+		return fmt.Errorf("read payment: %w", rerr)
+	}
+	if cur.Status != statusDelivered {
+		return fmt.Errorf("payment %s is %s, not settled, so it was not delivered", p.ID, cur.Status)
+	}
+	return nil
 }
 
 // Reconcile finishes every x402 payment that is pending or settled: settle it, expire it, or mint for it. A failed
@@ -467,7 +535,7 @@ func (s *Service) Reconcile(ctx context.Context) error {
 		err := s.advance(unit, id)
 		cancel()
 		s.release(id)
-		if err != nil {
+		if err != nil && !errors.Is(err, errWaiting) {
 			errs = append(errs, fmt.Errorf("payment %s: %w", id, err))
 		}
 	}
