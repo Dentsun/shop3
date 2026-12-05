@@ -569,32 +569,7 @@ func TestComplete_PoolStarvedByQueuedUpdatesEndsInsteadOfHanging(t *testing.T) {
 	s := sh.newSession(oneTeeBody)
 	token := sh.token(cardApproved, s.ID, 3500)
 
-	ctx := context.Background()
-	side, err := pgxpool.New(ctx, sh.pool.Config().ConnString())
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(side.Close)
-	hold, err := side.Begin(ctx)
-	if err != nil {
-		t.Fatal(err)
-	}
-	if _, err := hold.Exec(ctx, "select 1 from checkout_sessions where id = $1 for update", s.ID); err != nil {
-		t.Fatal(err)
-	}
-	waiters := func(want int) {
-		t.Helper()
-		deadline := time.Now().Add(10 * time.Second)
-		for n := 0; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			if err := side.QueryRow(ctx, "select count(*) from pg_stat_activity where wait_event_type = 'Lock'").Scan(&n); err != nil {
-				t.Fatal(err)
-			}
-			if n == want {
-				return
-			}
-		}
-		t.Fatalf("never saw %d requests waiting on the session row", want)
-	}
+	hold, waiters := holdSessionRow(t, sh, s.ID)
 
 	start := time.Now()
 	var wg sync.WaitGroup
@@ -605,7 +580,7 @@ func TestComplete_PoolStarvedByQueuedUpdatesEndsInsteadOfHanging(t *testing.T) {
 		wg.Go(func() { sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID, fmt.Sprintf("starve-%d", i), oneTee), 200) })
 	}
 	waiters(4)
-	if err := hold.Rollback(ctx); err != nil {
+	if err := hold(); err != nil {
 		t.Fatal(err)
 	}
 	wg.Wait()
@@ -660,5 +635,130 @@ func TestComplete_ResolvingAPaymentSomeoneElseClosedRollsBack(t *testing.T) {
 	}
 	if sh.count("orders") != 0 || sh.attempt(s.ID) != 1 {
 		t.Fatal("a payment that was not pending must not make an order or move the session")
+	}
+}
+
+func TestComplete_ReconcilerAndRequestShareOnePendingPayment(t *testing.T) {
+	// A dropped reply leaves one pending payment; the reconciler and a payer's retry then both want to finish it.
+	setup := func(t *testing.T) (*shop, string, string) {
+		t.Helper()
+		sh := newPayShop(t)
+		sh.acq.authorizeHook = func(ctx context.Context, inner acquirer.Acquirer, r acquirer.AuthRequest) (acquirer.AuthResult, error) {
+			res, err := inner.Authorize(ctx, r)
+			if sh.acq.authorizes.Load() == 1 {
+				return acquirer.AuthResult{}, errors.New("reply dropped")
+			}
+			return res, err
+		}
+		s := sh.newSession(oneTeeBody)
+		token := sh.token(cardApproved, s.ID, 3500)
+		if rec := sh.complete(sh.router, s.ID, "k1", token); rec.Code != 503 {
+			t.Fatalf("setup: %d", rec.Code)
+		}
+		return sh, s.ID, token
+	}
+	assertOneApproved := func(t *testing.T, sh *shop) {
+		t.Helper()
+		if sh.count("orders") != 1 || sh.count("mock_authorizations") != 1 || sh.countWhere("payments", "status = 'approved' and payment_token is null") != 1 {
+			t.Fatalf("orders %d, authorizations %d", sh.count("orders"), sh.count("mock_authorizations"))
+		}
+	}
+	reconcile := func(t *testing.T, sh *shop) {
+		t.Helper()
+		if err := sh.orders.Reconcile(context.Background()); err != nil {
+			t.Errorf("reconcile: %v", err)
+		}
+	}
+
+	t.Run("queued on the session row, the request first: the reconciler skips a payment that is no longer pending", func(t *testing.T) {
+		sh, sessionID, token := setup(t)
+		hold, waiters := holdSessionRow(t, sh, sessionID)
+		var wg sync.WaitGroup
+		code := 0
+		wg.Go(func() { code = sh.complete(sh.router, sessionID, "k2", token).Code })
+		waiters(1)
+		wg.Go(func() { reconcile(t, sh) })
+		waiters(2)
+		if err := hold(); err != nil {
+			t.Fatal(err)
+		}
+		wg.Wait()
+		if code != 200 {
+			t.Fatalf("complete answered %d", code)
+		}
+		assertOneApproved(t, sh)
+	})
+
+	t.Run("queued on the session row, the reconciler first: the request finds the session completed", func(t *testing.T) {
+		sh, sessionID, token := setup(t)
+		hold, waiters := holdSessionRow(t, sh, sessionID)
+		var wg sync.WaitGroup
+		code := 0
+		wg.Go(func() { reconcile(t, sh) })
+		waiters(1)
+		wg.Go(func() { code = sh.complete(sh.router, sessionID, "k2", token).Code })
+		waiters(2)
+		if err := hold(); err != nil {
+			t.Fatal(err)
+		}
+		wg.Wait()
+		if code != 409 {
+			t.Fatalf("complete answered %d, want 409", code)
+		}
+		assertOneApproved(t, sh)
+	})
+
+	t.Run("two reconcile passes at once", func(t *testing.T) {
+		sh, _, _ := setup(t)
+		dbtest.Concurrently(2, func(int) { reconcile(t, sh) })
+		assertOneApproved(t, sh)
+	})
+
+	t.Run("a request and a reconcile pass at once", func(t *testing.T) {
+		sh, sessionID, token := setup(t)
+		var code int
+		dbtest.Concurrently(2, func(i int) {
+			if i == 0 {
+				code = sh.complete(sh.router, sessionID, "k2", token).Code
+				return
+			}
+			reconcile(t, sh)
+		})
+		if code != 200 && code != 409 {
+			t.Fatalf("complete answered %d", code)
+		}
+		assertOneApproved(t, sh)
+	})
+}
+
+// holdSessionRow locks the session row from a side connection; release ends that transaction. waiters(n) blocks
+// until n statements are waiting on a lock.
+func holdSessionRow(t *testing.T, sh *shop, sessionID string) (release func() error, waiters func(want int)) {
+	t.Helper()
+	ctx := context.Background()
+	side, err := pgxpool.New(ctx, sh.pool.Config().ConnString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(side.Close)
+	hold, err := side.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := hold.Exec(ctx, "select 1 from checkout_sessions where id = $1 for update", sessionID); err != nil {
+		t.Fatal(err)
+	}
+	return func() error { return hold.Rollback(ctx) }, func(want int) {
+		t.Helper()
+		deadline := time.Now().Add(10 * time.Second)
+		for n := 0; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
+			if err := side.QueryRow(ctx, "select count(*) from pg_stat_activity where wait_event_type = 'Lock'").Scan(&n); err != nil {
+				t.Fatal(err)
+			}
+			if n == want {
+				return
+			}
+		}
+		t.Fatalf("never saw %d statements waiting on the session row", want)
 	}
 }

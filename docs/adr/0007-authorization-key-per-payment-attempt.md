@@ -10,7 +10,7 @@ Amended by ADR 0023: the acquirer does not store a token refusal (the contract s
 
 When a checkout session is paid by card, the shop asks the acquirer to authorize it and sends a dedupe key, so a repeated request doesn't authorize twice. That key used to be the session ID. After a decline, a retry with a new card token sent the same key, and the acquirer returned the stored decline, so a declined session could never be paid even though it stays open.
 
-The key is now `<session id>:<attempt>`. `checkout_sessions` carries a `payment_attempt` counter that goes up after each decline, and after a refused token, because the acquirer stores that refusal under the key too. `complete` runs under a lock on the session row, so two requests on one session are handled one after the other.
+The key is now `<session id>:<attempt>`. `checkout_sessions` carries a `payment_attempt` counter that goes up after each decline, and after a refused token, because the session state table says so (see the amendment above). `complete` runs under a lock on the session row, so two requests on one session are handled one after the other.
 
 ## Considered Options
 
