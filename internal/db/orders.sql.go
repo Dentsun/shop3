@@ -10,8 +10,43 @@ import (
 	"time"
 )
 
+const cancelNFTOrder = `-- name: CancelNFTOrder :execrows
+update orders set status = 'canceled', updated_at = $1 where id = $2 and kind = 'nft' and status = 'paid'
+`
+
+type CancelNFTOrderParams struct {
+	Now time.Time
+	ID  string
+}
+
+func (q *Queries) CancelNFTOrder(ctx context.Context, arg CancelNFTOrderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, cancelNFTOrder, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deliverNFTOrder = `-- name: DeliverNFTOrder :execrows
+update orders set status = 'delivered', token_id = $1, updated_at = $2 where id = $3 and kind = 'nft' and status = 'paid'
+`
+
+type DeliverNFTOrderParams struct {
+	TokenID *int64
+	Now     time.Time
+	ID      string
+}
+
+func (q *Queries) DeliverNFTOrder(ctx context.Context, arg DeliverNFTOrderParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deliverNFTOrder, arg.TokenID, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getOrder = `-- name: GetOrder :one
-select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at from orders where id = $1
+select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id from orders where id = $1
 `
 
 func (q *Queries) GetOrder(ctx context.Context, id string) (Order, error) {
@@ -30,13 +65,40 @@ func (q *Queries) GetOrder(ctx context.Context, id string) (Order, error) {
 		&i.ShippedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotalBase,
+		&i.DeliverTo,
+		&i.TokenID,
 	)
 	return i, err
 }
 
+const insertNFTOrder = `-- name: InsertNFTOrder :exec
+insert into orders (id, kind, items, total_base, status, deliver_to, created_at, updated_at)
+values ($1, 'nft', $2, $3, 'paid', $4, $5, $5)
+`
+
+type InsertNFTOrderParams struct {
+	ID        string
+	Items     []byte
+	TotalBase *int64
+	DeliverTo *string
+	Now       time.Time
+}
+
+func (q *Queries) InsertNFTOrder(ctx context.Context, arg InsertNFTOrderParams) error {
+	_, err := q.db.Exec(ctx, insertNFTOrder,
+		arg.ID,
+		arg.Items,
+		arg.TotalBase,
+		arg.DeliverTo,
+		arg.Now,
+	)
+	return err
+}
+
 const insertOrder = `-- name: InsertOrder :exec
 insert into orders (id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, created_at, updated_at)
-values ($1, $2, $3, $4, $5, 'paid', $6, $7, $8, $8)
+values ($1, $2, $3::text, $4, $5::bigint, 'paid', $6, $7, $8, $8)
 `
 
 type InsertOrderParams struct {
@@ -89,7 +151,7 @@ func (q *Queries) ListDueGoodsOrders(ctx context.Context, dueBefore time.Time) (
 }
 
 const lockOrder = `-- name: LockOrder :one
-select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at from orders where id = $1 for update
+select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id from orders where id = $1 for update
 `
 
 func (q *Queries) LockOrder(ctx context.Context, id string) (Order, error) {
@@ -108,6 +170,9 @@ func (q *Queries) LockOrder(ctx context.Context, id string) (Order, error) {
 		&i.ShippedAt,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.TotalBase,
+		&i.DeliverTo,
+		&i.TokenID,
 	)
 	return i, err
 }

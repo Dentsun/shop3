@@ -13,37 +13,41 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Dentsun/shop3/internal/catalog"
+	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/x402"
 )
 
-// PaymentRecorder accepts a verified payment; *x402.Store satisfies it.
-type PaymentRecorder interface {
-	Record(ctx context.Context, v x402.Verified, productID, deliverTo string) (string, error)
+// Sales runs NFT sales; *nftsale.Service satisfies it.
+type Sales interface {
+	Purchase(ctx context.Context, in nftsale.Input) (nftsale.Result, error)
+	Repeat(ctx context.Context, in nftsale.Input) (nftsale.Result, error)
+	Metadata(ctx context.Context, tokenID string) (nftsale.Metadata, error)
 }
 
-// NFTs serves the x402-protected purchase route. It takes no Idempotency-Key: the signed payment's (payer, nonce)
-// is its key.
+// NFTs serves the x402-protected purchase route and the token metadata. The purchase route takes no
+// Idempotency-Key: the signed payment's (payer, nonce) is its key.
 type NFTs struct {
 	products  Catalog
 	verifier  x402.Verifier
-	payments  PaymentRecorder
+	sales     Sales
 	publicURL string // no trailing slash
 }
 
 // NewNFTs returns the purchase handler.
-func NewNFTs(products Catalog, verifier x402.Verifier, payments PaymentRecorder, publicURL string) *NFTs {
-	return &NFTs{products: products, verifier: verifier, payments: payments, publicURL: publicURL}
+func NewNFTs(products Catalog, verifier x402.Verifier, sales Sales, publicURL string) *NFTs {
+	return &NFTs{products: products, verifier: verifier, sales: sales, publicURL: publicURL}
 }
 
 func (n *NFTs) mount(r chi.Router) {
 	r.With(limitBody).Post("/v1/nfts/{id}/purchase", n.purchase)
+	r.Get("/v1/nfts/metadata/{tokenId}", n.metadata)
 }
 
 const missingPayment = "PAYMENT-SIGNATURE header is required"
 
 // purchase answers 402 with the terms when no payment comes, and verifies one when it does. A payment that passes
-// is recorded as pending; settling and minting follow in the next step (ADR 0017), so the reply is 202 and carries
-// no PAYMENT-RESPONSE.
+// is recorded with its order, settled, and minted (ADR 0024): 200 with the receipt, or 202 when the sale outlasts
+// the request's budget. A repeat of the same payment answers with the stored sale.
 func (n *NFTs) purchase(w http.ResponseWriter, r *http.Request) {
 	product, err := n.products.Get(r.Context(), chi.URLParam(r, "id"))
 	if errors.Is(err, catalog.ErrNotFound) || (err == nil && (product.Kind != catalog.KindNFT || product.PriceBase == nil)) {
@@ -69,27 +73,102 @@ func (n *NFTs) purchase(w http.ResponseWriter, r *http.Request) {
 	verified, err := n.verifier.Verify(header, price)
 	if err != nil {
 		var refusal *x402.Refusal
-		if !errors.As(err, &refusal) {
+		switch {
+		case !errors.As(err, &refusal):
 			n.fail(w, r, err)
-		} else if refusal.Malformed {
+		case refusal.Malformed:
 			writeError(w, http.StatusBadRequest, refusal.Code, refusal.Message())
-		} else {
+		case (refusal.Code == x402.CodeValidAfter || refusal.Code == x402.CodeValidBefore) && n.answerRepeat(w, r, header, product, deliverTo):
+		default:
 			n.requirePayment(w, resource, product, refusal.Code, refusal.Message(), refusal.Code)
 		}
 		return
 	}
+	res, err := n.sales.Purchase(r.Context(), n.input(verified, product, deliverTo))
+	n.answer(w, r, resource, product, res, err)
+}
+
+func (n *NFTs) input(v x402.Verified, p catalog.Product, deliverTo string) nftsale.Input {
 	if deliverTo == "" {
-		deliverTo = verified.Payer
+		deliverTo = v.Payer
 	}
-	id, err := n.payments.Record(r.Context(), verified, product.ID, deliverTo)
-	var refusal *x402.Refusal
+	return nftsale.Input{Payment: v, ProductID: p.ID, Name: p.Name, Price: *p.PriceBase, DeliverTo: deliverTo}
+}
+
+// answerRepeat serves a payment whose window has closed, which only a payment the shop accepted earlier can still
+// get an answer for. The signature must check out first, so the payer's address alone never buys a receipt. It
+// reports whether it answered; false leaves the original refusal to the caller.
+func (n *NFTs) answerRepeat(w http.ResponseWriter, r *http.Request, header string, p catalog.Product, deliverTo string) bool {
+	v, err := n.verifier.VerifyIgnoringWindow(header, *p.PriceBase)
+	if err != nil {
+		return false
+	}
+	res, err := n.sales.Repeat(r.Context(), n.input(v, p, deliverTo))
+	if errors.Is(err, nftsale.ErrNotFound) {
+		return false
+	}
+	n.answer(w, r, n.publicURL+"/v1/nfts/"+p.ID+"/purchase", p, res, err)
+	return true
+}
+
+// answer writes a sale as the reply. A delivered sale is 200 with the receipt. One still in progress is 202 and
+// carries PAYMENT-RESPONSE only once the payment has settled. A failed one is 402 with the reason, in the offer's
+// error field, the body and a PAYMENT-RESPONSE with success false.
+func (n *NFTs) answer(w http.ResponseWriter, r *http.Request, resource string, p catalog.Product, res nftsale.Result, err error) {
 	switch {
-	case errors.As(err, &refusal):
-		n.requirePayment(w, resource, product, refusal.Code, refusal.Message(), refusal.Code)
+	case errors.Is(err, nftsale.ErrPaymentUsed):
+		writeError(w, http.StatusConflict, x402.CodePaymentUsed, "this signed payment was already used for another purchase")
+		return
+	case err != nil:
+		n.fail(w, r, err)
+		return
+	}
+	payer := common.HexToAddress(res.Payer).Hex()
+	switch res.State {
+	case nftsale.Delivered:
+		if !n.setSettlement(w, r, x402.Settlement{Success: true, Transaction: res.SettleTx, Network: n.verifier.Terms.Network(), Payer: payer}) {
+			return
+		}
+		writeJSON(w, http.StatusOK, map[string]string{
+			"order_id": res.OrderID, "payment_id": res.PaymentID, "status": res.Status, "product_id": res.ProductID,
+			"token_id": res.TokenID, "settle_tx": res.SettleTx, "mint_tx": res.MintTx, "deliver_to": res.DeliverTo,
+			"permalink_url": res.PermalinkURL,
+		})
+	case nftsale.Failed:
+		if !n.setSettlement(w, r, x402.Settlement{ErrorReason: res.Reason, Network: n.verifier.Terms.Network(), Payer: payer}) {
+			return
+		}
+		n.requirePayment(w, resource, p, res.Reason, x402.Refuse(res.Reason).Message(), res.Reason)
+	default:
+		if res.SettleTx != "" && !n.setSettlement(w, r, x402.Settlement{Success: true, Transaction: res.SettleTx, Network: n.verifier.Terms.Network(), Payer: payer}) {
+			return
+		}
+		writeJSON(w, http.StatusAccepted, map[string]string{
+			"order_id": res.OrderID, "payment_id": res.PaymentID, "status": res.Status, "permalink_url": res.PermalinkURL,
+		})
+	}
+}
+
+func (n *NFTs) setSettlement(w http.ResponseWriter, r *http.Request, s x402.Settlement) bool {
+	header, err := x402.EncodeSettlement(s)
+	if err != nil {
+		n.fail(w, r, err)
+		return false
+	}
+	w.Header().Set(x402.HeaderResponse, header)
+	return true
+}
+
+// metadata serves the ERC-721 metadata of a token; the token's product comes from the chain.
+func (n *NFTs) metadata(w http.ResponseWriter, r *http.Request) {
+	m, err := n.sales.Metadata(r.Context(), chi.URLParam(r, "tokenId"))
+	switch {
+	case errors.Is(err, nftsale.ErrNoSuchToken):
+		writeError(w, http.StatusNotFound, "not_found", "no such token")
 	case err != nil:
 		n.fail(w, r, err)
 	default:
-		writeJSON(w, http.StatusAccepted, map[string]string{"payment_id": id, "status": "pending"})
+		writeJSON(w, http.StatusOK, m)
 	}
 }
 

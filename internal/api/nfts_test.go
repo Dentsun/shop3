@@ -19,6 +19,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/Dentsun/shop3/internal/clock"
+	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/x402"
 	"github.com/Dentsun/shop3/internal/x402/x402test"
 )
@@ -30,23 +31,42 @@ var nftTerms = x402.Terms{
 
 const nftPath = "/v1/nfts/stamp-01/purchase" // sampleProducts prices stamp-01 at 1000000
 
-type recorded struct {
-	v         x402.Verified
-	productID string
-	deliverTo string
+// fakeSales answers every purchase with one canned result, and remembers what it was asked.
+type fakeSales struct {
+	mu     sync.Mutex
+	calls  []nftsale.Input
+	repeat []nftsale.Input
+	res    nftsale.Result
+	err    error
+	// repeatErr is what Repeat answers when set; otherwise it answers like Purchase.
+	repeatErr error
 }
 
-type fakeRecorder struct {
-	mu    sync.Mutex
-	calls []recorded
-	err   error
-}
-
-func (f *fakeRecorder) Record(_ context.Context, v x402.Verified, productID, deliverTo string) (string, error) {
+func (f *fakeSales) Purchase(_ context.Context, in nftsale.Input) (nftsale.Result, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	f.calls = append(f.calls, recorded{v, productID, deliverTo})
-	return "pay_test", f.err
+	f.calls = append(f.calls, in)
+	return f.res, f.err
+}
+
+func (f *fakeSales) Repeat(_ context.Context, in nftsale.Input) (nftsale.Result, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.repeat = append(f.repeat, in)
+	if f.repeatErr != nil {
+		return nftsale.Result{}, f.repeatErr
+	}
+	return f.res, f.err
+}
+
+func (f *fakeSales) Metadata(context.Context, string) (nftsale.Metadata, error) {
+	return nftsale.Metadata{Name: "Stamp"}, nil
+}
+
+var deliveredSale = nftsale.Result{
+	State: nftsale.Delivered, OrderID: "ord_" + strings.Repeat("a", 32), PaymentID: "pay_" + strings.Repeat("b", 32), Status: "delivered",
+	Payer: "0x15d34aaf54267db7d7c367839ab2c6a65a2c6a65", ProductID: "stamp-01", DeliverTo: "0x15d34aaf54267db7d7c367839ab2c6a65a2c6a65",
+	TokenID: "7", SettleTx: "0x" + strings.Repeat("c", 64), MintTx: "0x" + strings.Repeat("d", 64), PermalinkURL: "https://shop.test/v1/orders/x",
 }
 
 func testKey(label string) *ecdsa.PrivateKey {
@@ -56,7 +76,7 @@ func testKey(label string) *ecdsa.PrivateKey {
 
 var nftNow = time.Unix(1_800_000_000, 0)
 
-func nftRouter(rec *fakeRecorder) http.Handler {
+func nftRouter(rec Sales) http.Handler {
 	v := x402.Verifier{Terms: nftTerms, Clock: clock.NewFake(nftNow)}
 	return NewRouter(&fakePinger{}, &fakeCatalog{products: sampleProducts()}, nil, nil, nil, nil, nil, NewNFTs(&fakeCatalog{products: sampleProducts()}, v, rec, "https://shop.test"))
 }
@@ -104,7 +124,7 @@ func errorCode(t *testing.T, rec *httptest.ResponseRecorder) string {
 }
 
 func TestPurchase_UnpaidAnswers402WithTheTerms(t *testing.T) {
-	rec := purchase(nftRouter(&fakeRecorder{}), nftPath, "", "")
+	rec := purchase(nftRouter(&fakeSales{}), nftPath, "", "")
 	if rec.Code != http.StatusPaymentRequired {
 		t.Fatalf("got %d", rec.Code)
 	}
@@ -124,7 +144,7 @@ func TestPurchase_UnpaidAnswers402WithTheTerms(t *testing.T) {
 
 func TestPurchase_OnlyAnActiveNFTIsForSale(t *testing.T) {
 	for _, path := range []string{"/v1/nfts/tee-black-m/purchase", "/v1/nfts/no-such/purchase"} {
-		rec := purchase(nftRouter(&fakeRecorder{}), path, "", signed(t, nil))
+		rec := purchase(nftRouter(&fakeSales{}), path, "", signed(t, nil))
 		if rec.Code != http.StatusNotFound || errorCode(t, rec) != "not_found" || rec.Header().Get(x402.HeaderRequired) != "" {
 			t.Fatalf("%s: got %d %s", path, rec.Code, rec.Body)
 		}
@@ -132,15 +152,15 @@ func TestPurchase_OnlyAnActiveNFTIsForSale(t *testing.T) {
 }
 
 func TestPurchase_AMalformedPaymentIs400AndRecordsNothing(t *testing.T) {
-	rec := &fakeRecorder{}
+	rec := &fakeSales{}
 	for _, h := range []string{"!!!", base64.StdEncoding.EncodeToString([]byte("{}"))} {
 		got := purchase(nftRouter(rec), nftPath, "", h)
 		if got.Code != http.StatusBadRequest || errorCode(t, got) == "" {
 			t.Fatalf("got %d %s", got.Code, got.Body)
 		}
 	}
-	if len(rec.calls) != 0 {
-		t.Fatalf("recorded %d", len(rec.calls))
+	if rec.count() != 0 {
+		t.Fatalf("recorded %d", rec.count())
 	}
 }
 
@@ -160,13 +180,13 @@ func TestPurchase_AFailedCheckAnswers402AndRecordsNothing(t *testing.T) {
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
-			rec := &fakeRecorder{}
+			rec := &fakeSales{repeatErr: nftsale.ErrNotFound} // a window refusal looks the payment up, finds none
 			got := purchase(nftRouter(rec), nftPath, "", signed(t, c.mutate))
 			if got.Code != http.StatusPaymentRequired || errorCode(t, got) != c.code || decodeRequired(t, got).Error != c.code {
 				t.Fatalf("got %d %s", got.Code, got.Body)
 			}
-			if len(rec.calls) != 0 {
-				t.Fatalf("a failed check recorded %d payments", len(rec.calls))
+			if rec.count() != 0 {
+				t.Fatalf("a failed check recorded %d payments", rec.count())
 			}
 		})
 	}
@@ -193,47 +213,126 @@ func withAccepted(t *testing.T, header, field, value string) string {
 
 func TestPurchase_AWrongSchemeOrAssetAnswers402AndRecordsNothing(t *testing.T) {
 	for field, code := range map[string]string{"scheme": "invalid_scheme", "asset": "invalid_payment_requirements"} {
-		rec := &fakeRecorder{}
+		rec := &fakeSales{}
 		got := purchase(nftRouter(rec), nftPath, "", withAccepted(t, signed(t, nil), field, "0x01"))
 		if got.Code != http.StatusPaymentRequired || errorCode(t, got) != code || decodeRequired(t, got).Error != code {
 			t.Fatalf("%s: got %d %s", field, got.Code, got.Body)
 		}
-		if len(rec.calls) != 0 {
-			t.Fatalf("%s: recorded %d payments", field, len(rec.calls))
+		if rec.count() != 0 {
+			t.Fatalf("%s: recorded %d payments", field, rec.count())
 		}
 	}
 }
 
-func TestPurchase_ARepeatedPaymentIs402(t *testing.T) {
-	rec := &fakeRecorder{err: x402.Refuse(x402.CodePaymentUsed)}
-	got := purchase(nftRouter(rec), nftPath, "", signed(t, nil))
-	if got.Code != http.StatusPaymentRequired || errorCode(t, got) != "payment_already_used" {
-		t.Fatalf("got %d %s", got.Code, got.Body)
+func (f *fakeSales) count() int {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	return len(f.calls)
+}
+
+func TestPurchase_APaymentUsedForAnotherPurchaseIs409(t *testing.T) {
+	got := purchase(nftRouter(&fakeSales{err: nftsale.ErrPaymentUsed}), nftPath, "", signed(t, nil))
+	if got.Code != http.StatusConflict || errorCode(t, got) != "payment_already_used" || got.Header().Get(x402.HeaderResponse) != "" {
+		t.Fatalf("got %d %s %v", got.Code, got.Body, got.Header())
 	}
 }
 
-func TestPurchase_AcceptedPaymentIsRecordedAndNotYetSettled(t *testing.T) {
-	rec := &fakeRecorder{}
-	got := purchase(nftRouter(rec), nftPath, "", signed(t, nil))
-	if got.Code != http.StatusAccepted || got.Header().Get("PAYMENT-RESPONSE") != "" {
-		t.Fatalf("got %d %v", got.Code, got.Header())
+func decodeSettlement(t *testing.T, rec *httptest.ResponseRecorder) x402.Settlement {
+	t.Helper()
+	raw, err := base64.StdEncoding.DecodeString(rec.Header().Get(x402.HeaderResponse))
+	if err != nil {
+		t.Fatalf("PAYMENT-RESPONSE is not base64: %v", err)
 	}
-	payer := strings.ToLower(crypto.PubkeyToAddress(testKey("payer").PublicKey).Hex())
-	if len(rec.calls) != 1 || rec.calls[0].productID != "stamp-01" || rec.calls[0].deliverTo != payer || rec.calls[0].v.Payer != payer || rec.calls[0].v.Value != 1_000_000 {
-		t.Fatalf("recorded %+v", rec.calls)
+	var s x402.Settlement
+	if err := json.Unmarshal(raw, &s); err != nil {
+		t.Fatal(err)
+	}
+	return s
+}
+
+func TestPurchase_ADeliveredSaleIs200WithTheReceipt(t *testing.T) {
+	sales := &fakeSales{res: deliveredSale}
+	got := purchase(nftRouter(sales), nftPath, "", signed(t, nil))
+	if got.Code != http.StatusOK {
+		t.Fatalf("got %d %s", got.Code, got.Body)
+	}
+	s := decodeSettlement(t, got)
+	if !s.Success || s.Transaction != deliveredSale.SettleTx || s.Network != "eip155:31337" || !strings.EqualFold(s.Payer, deliveredSale.Payer) {
+		t.Fatalf("PAYMENT-RESPONSE %+v", s)
 	}
 	var body map[string]string
 	_ = json.Unmarshal(got.Body.Bytes(), &body)
-	if body["payment_id"] != "pay_test" || body["status"] != "pending" {
+	if body["order_id"] != deliveredSale.OrderID || body["token_id"] != "7" || body["settle_tx"] != deliveredSale.SettleTx ||
+		body["mint_tx"] != deliveredSale.MintTx || body["deliver_to"] != deliveredSale.DeliverTo {
 		t.Fatalf("body %s", got.Body)
+	}
+	payer := strings.ToLower(crypto.PubkeyToAddress(testKey("payer").PublicKey).Hex())
+	in := sales.calls[0]
+	if in.ProductID != "stamp-01" || in.DeliverTo != payer || in.Payment.Payer != payer || in.Payment.Value != 1_000_000 || in.Price != 1_000_000 {
+		t.Fatalf("asked %+v", in)
+	}
+}
+
+func TestPurchase_AnUnfinishedSaleIs202AndCarriesPaymentResponseOnlyOnceSettled(t *testing.T) {
+	pending := deliveredSale
+	pending.State, pending.Status, pending.TokenID, pending.MintTx, pending.SettleTx = nftsale.InProgress, "pending", "", "", ""
+	got := purchase(nftRouter(&fakeSales{res: pending}), nftPath, "", signed(t, nil))
+	if got.Code != http.StatusAccepted || got.Header().Get(x402.HeaderResponse) != "" {
+		t.Fatalf("got %d %v", got.Code, got.Header())
+	}
+	var body map[string]string
+	_ = json.Unmarshal(got.Body.Bytes(), &body)
+	if body["order_id"] != deliveredSale.OrderID || body["payment_id"] != deliveredSale.PaymentID || body["status"] != "pending" || body["token_id"] != "" {
+		t.Fatalf("body %s", got.Body)
+	}
+
+	settled := deliveredSale
+	settled.State, settled.Status, settled.TokenID, settled.MintTx = nftsale.InProgress, "settled", "", ""
+	got = purchase(nftRouter(&fakeSales{res: settled}), nftPath, "", signed(t, nil))
+	if got.Code != http.StatusAccepted || !decodeSettlement(t, got).Success {
+		t.Fatalf("got %d %v", got.Code, got.Header())
+	}
+}
+
+func TestPurchase_AFailedSaleIs402WithTheReasonEverywhere(t *testing.T) {
+	failed := deliveredSale
+	failed.State, failed.Status, failed.TokenID, failed.MintTx, failed.SettleTx, failed.Reason = nftsale.Failed, "failed", "", "", "", "insufficient_funds"
+	got := purchase(nftRouter(&fakeSales{res: failed}), nftPath, "", signed(t, nil))
+	if got.Code != http.StatusPaymentRequired || errorCode(t, got) != "insufficient_funds" || decodeRequired(t, got).Error != "insufficient_funds" {
+		t.Fatalf("got %d %s", got.Code, got.Body)
+	}
+	s := decodeSettlement(t, got)
+	if s.Success || s.ErrorReason != "insufficient_funds" || s.Transaction != "" {
+		t.Fatalf("PAYMENT-RESPONSE %+v", s)
+	}
+}
+
+// A repeat after the window closed reaches the stored sale only when the signature checks out.
+func TestPurchase_AClosedWindowOnlyReachesTheStoredSaleWithAValidSignature(t *testing.T) {
+	expired := func(p *x402test.Payment) { p.ValidBefore = nftNow.Unix() }
+	sales := &fakeSales{res: deliveredSale}
+	if got := purchase(nftRouter(sales), nftPath, "", signed(t, expired)); got.Code != http.StatusOK || len(sales.repeat) != 1 || sales.count() != 0 {
+		t.Fatalf("got %d %s, %d repeats, %d purchases", got.Code, got.Body, len(sales.repeat), sales.count())
+	}
+	// Never recorded: the original window refusal.
+	unknown := &fakeSales{repeatErr: nftsale.ErrNotFound}
+	got := purchase(nftRouter(unknown), nftPath, "", signed(t, expired))
+	if got.Code != http.StatusPaymentRequired || errorCode(t, got) != "invalid_exact_evm_payload_authorization_valid_before" || unknown.count() != 0 {
+		t.Fatalf("got %d %s", got.Code, got.Body)
+	}
+	// Forged: no lookup at all.
+	forged := &fakeSales{res: deliveredSale}
+	got = purchase(nftRouter(forged), nftPath, "", signed(t, func(p *x402test.Payment) { expired(p); p.Terms.Version = "3" }))
+	if got.Code != http.StatusPaymentRequired || errorCode(t, got) != "invalid_exact_evm_payload_authorization_valid_before" || len(forged.repeat) != 0 {
+		t.Fatalf("got %d %s, %d repeats", got.Code, got.Body, len(forged.repeat))
 	}
 }
 
 func TestPurchase_DeliverToReplacesThePayer(t *testing.T) {
-	rec := &fakeRecorder{}
-	got := purchase(nftRouter(rec), nftPath, `{"deliver_to":"0xABCDEF0123456789abcdef0123456789ABCDEF01"}`, signed(t, nil))
-	if got.Code != http.StatusAccepted || rec.calls[0].deliverTo != "0xabcdef0123456789abcdef0123456789abcdef01" {
-		t.Fatalf("got %d, recorded %+v", got.Code, rec.calls)
+	sales := &fakeSales{res: deliveredSale}
+	got := purchase(nftRouter(sales), nftPath, `{"deliver_to":"0xABCDEF0123456789abcdef0123456789ABCDEF01"}`, signed(t, nil))
+	if got.Code != http.StatusOK || sales.calls[0].DeliverTo != "0xabcdef0123456789abcdef0123456789abcdef01" {
+		t.Fatalf("got %d, asked %+v", got.Code, sales.calls)
 	}
 }
 
@@ -246,10 +345,10 @@ func TestPurchase_ABadBodyIs400BeforeAnyPaymentIsRead(t *testing.T) {
 		"unknown field":    `{"deliver":"0xabcdef0123456789abcdef0123456789abcdef01"}`,
 		"trailing content": `{} {}`,
 	} {
-		rec := &fakeRecorder{}
+		rec := &fakeSales{}
 		for _, h := range []string{"", signed(t, nil)} {
 			got := purchase(nftRouter(rec), nftPath, body, h)
-			if got.Code != http.StatusBadRequest || errorCode(t, got) != "invalid_request" || len(rec.calls) != 0 {
+			if got.Code != http.StatusBadRequest || errorCode(t, got) != "invalid_request" || rec.count() != 0 {
 				t.Fatalf("%s: got %d %s", name, got.Code, got.Body)
 			}
 		}
@@ -264,7 +363,7 @@ func TestPurchase_NeverLogsThePayment(t *testing.T) {
 	defer slog.SetDefault(old)
 
 	header := signed(t, nil)
-	got := purchase(nftRouter(&fakeRecorder{err: errors.New("database is down")}), nftPath, "", header)
+	got := purchase(nftRouter(&fakeSales{err: errors.New("database is down")}), nftPath, "", header)
 	if got.Code != http.StatusInternalServerError || errorCode(t, got) != "internal_error" || strings.Contains(got.Body.String(), "database") {
 		t.Fatalf("got %d %s", got.Code, got.Body)
 	}

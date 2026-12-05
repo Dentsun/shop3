@@ -20,6 +20,31 @@ select id, session_id::text as session_id from payments where rail = 'card' and 
 
 -- The unique (payer, nonce) and the unique key make a repeat of one signed payment insert nothing.
 -- name: InsertX402Payment :execrows
-insert into payments (id, rail, idempotency_key, status, payer, nonce, product_id, deliver_to, amount_base, created_at, updated_at)
-values (@id, 'x402', @idempotency_key, 'pending', @payer, @nonce, @product_id, @deliver_to, @amount_base, @now, @now)
+insert into payments (id, rail, idempotency_key, status, payer, nonce, product_id, deliver_to, amount_base, valid_after, valid_before, signature, created_at, updated_at)
+values (@id, 'x402', @idempotency_key, 'pending', @payer, @nonce, @product_id, @deliver_to, @amount_base, @valid_after, @valid_before, @signature, @now, @now)
 on conflict do nothing;
+
+-- name: SetPaymentOrder :exec
+update payments set order_id = @order_id where id = @id;
+
+-- name: GetX402PaymentByPayerNonce :one
+select * from payments where payer = @payer and nonce = @nonce;
+
+-- name: GetPaymentByOrder :one
+select * from payments where order_id = @order_id::text;
+
+-- name: ListOpenX402Payments :many
+select id from payments where rail = 'x402' and status in ('pending', 'settled') order by created_at, id;
+
+-- The signature is a credential kept only while pending, so settling clears it.
+-- name: SettleX402Payment :execrows
+update payments set status = 'settled', settle_tx = @settle_tx, signature = null, updated_at = @now
+where id = @id and status = 'pending';
+
+-- name: FailX402Payment :execrows
+update payments set status = 'failed', response_code = @response_code, signature = null, updated_at = @now
+where id = @id and status = 'pending';
+
+-- name: DeliverX402Payment :execrows
+update payments set status = 'delivered', mint_tx = @mint_tx, updated_at = @now
+where id = @id and status = 'settled';

@@ -29,6 +29,7 @@ const (
 	acquirerTimeout = 10 * time.Second
 	currency        = "USD" // the acquirer takes ISO 4217 in capitals
 	kindGoods       = "goods"
+	kindNFT         = "nft"
 
 	statusPaid    = "paid"
 	statusShipped = "shipped"
@@ -114,6 +115,27 @@ type Order struct {
 	CaptureID         string
 	CreatedAt         time.Time
 	ShippedAt         *time.Time
+	// NFT is set for an NFT order, which has no session, no minor-unit total and no card fields.
+	NFT *NFTDetail
+}
+
+// NFTItem is one line of an NFT order, copied from the product when the payment is recorded.
+type NFTItem struct {
+	ProductID      string `json:"product_id"`
+	Name           string `json:"name"`
+	Quantity       int    `json:"quantity"`
+	UnitAmountBase int64  `json:"unit_amount_base"` // USDC base units
+}
+
+// NFTDetail is what an NFT order adds: the price in base units, where the token goes and what the chain did.
+// TokenID is nil until the mint is confirmed.
+type NFTDetail struct {
+	Items     []NFTItem
+	TotalBase int64
+	DeliverTo string
+	TokenID   *int64
+	SettleTx  string
+	MintTx    string
 }
 
 // Outcome says how a Complete call ended.
@@ -326,7 +348,21 @@ func (s *Service) Get(ctx context.Context, q db.DBTX, id string) (Order, error) 
 		return Order{}, ErrNotFound
 	}
 	row, err := db.New(q).GetOrder(ctx, id)
-	return fromRow(row, err)
+	o, err := fromRow(row, err)
+	return s.withChainTxs(ctx, q, o, err)
+}
+
+// withChainTxs adds an NFT order's transaction hashes, which live on its payment.
+func (s *Service) withChainTxs(ctx context.Context, q db.DBTX, o Order, err error) (Order, error) {
+	if err != nil || o.NFT == nil {
+		return o, err
+	}
+	pay, err := db.New(q).GetPaymentByOrder(ctx, o.ID)
+	if err != nil {
+		return Order{}, fmt.Errorf("read payment of order %s: %w", o.ID, err)
+	}
+	o.NFT.SettleTx, o.NFT.MintTx = deref(pay.SettleTx), deref(pay.MintTx)
+	return o, nil
 }
 
 // Ship takes the money for a paid goods order and marks it shipped. tx is the caller's transaction and the caller
@@ -341,7 +377,7 @@ func (s *Service) Ship(ctx context.Context, tx pgx.Tx, id string) (Order, error)
 	row, err := q.LockOrder(ctx, id)
 	cur, err := fromRow(row, err)
 	if err != nil || cur.Status != statusPaid || cur.Kind != kindGoods {
-		return cur, err
+		return s.withChainTxs(ctx, tx, cur, err)
 	}
 	cctx, cancel := context.WithTimeout(ctx, acquirerTimeout)
 	defer cancel()
@@ -367,11 +403,16 @@ func fromRow(row db.Order, err error) (Order, error) {
 	if err != nil {
 		return Order{}, fmt.Errorf("read order: %w", err)
 	}
-	o := Order{
-		ID: row.ID, Kind: row.Kind, CheckoutSessionID: row.CheckoutSessionID, TotalMinor: row.TotalMinor, Status: row.Status,
-		CreatedAt: row.CreatedAt, ShippedAt: row.ShippedAt, LifecycleID: deref(row.LifecycleID),
-		ApprovalCode: deref(row.ApprovalCode), CaptureID: deref(row.CaptureID),
+	o := Order{ID: row.ID, Kind: row.Kind, Status: row.Status, CreatedAt: row.CreatedAt, ShippedAt: row.ShippedAt}
+	if row.Kind == kindNFT {
+		o.NFT = &NFTDetail{TotalBase: derefInt(row.TotalBase), DeliverTo: deref(row.DeliverTo), TokenID: row.TokenID}
+		if err := json.Unmarshal(row.Items, &o.NFT.Items); err != nil {
+			return Order{}, fmt.Errorf("decode order items: %w", err)
+		}
+		return o, nil
 	}
+	o.CheckoutSessionID, o.TotalMinor = deref(row.CheckoutSessionID), derefInt(row.TotalMinor)
+	o.LifecycleID, o.ApprovalCode, o.CaptureID = deref(row.LifecycleID), deref(row.ApprovalCode), deref(row.CaptureID)
 	if err := json.Unmarshal(row.Items, &o.Items); err != nil {
 		return Order{}, fmt.Errorf("decode order items: %w", err)
 	}
@@ -383,6 +424,13 @@ func deref(s *string) string {
 		return ""
 	}
 	return *s
+}
+
+func derefInt(n *int64) int64 {
+	if n == nil {
+		return 0
+	}
+	return *n
 }
 
 // newID returns prefix and a UUIDv7 in 32 hex digits.

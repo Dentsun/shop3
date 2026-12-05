@@ -14,6 +14,7 @@ import (
 const (
 	HeaderRequired  = "PAYMENT-REQUIRED"
 	HeaderSignature = "PAYMENT-SIGNATURE"
+	HeaderResponse  = "PAYMENT-RESPONSE"
 )
 
 const (
@@ -86,6 +87,25 @@ func (t Terms) Required(resourceURL, description string, amount int64, errCode s
 // EncodeRequired returns the PAYMENT-REQUIRED header value: base64 of the JSON.
 func EncodeRequired(p PaymentRequired) (string, error) {
 	b, err := json.Marshal(p)
+	if err != nil {
+		return "", err
+	}
+	return base64.StdEncoding.EncodeToString(b), nil
+}
+
+// Settlement is the content of the PAYMENT-RESPONSE header (x402 v2 SettleResponse). Transaction is empty when
+// nothing was broadcast, and ErrorReason is set only on failure.
+type Settlement struct {
+	Success     bool   `json:"success"`
+	ErrorReason string `json:"errorReason,omitempty"`
+	Transaction string `json:"transaction"`
+	Network     string `json:"network"`
+	Payer       string `json:"payer,omitempty"`
+}
+
+// EncodeSettlement returns the PAYMENT-RESPONSE header value: base64 of the JSON.
+func EncodeSettlement(s Settlement) (string, error) {
+	b, err := json.Marshal(s)
 	if err != nil {
 		return "", err
 	}

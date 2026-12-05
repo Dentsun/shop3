@@ -2,7 +2,7 @@
 
 A storefront built for AI agents. Any MCP client can browse it and start a checkout, any card can pay for goods through its acquirer, and any x402 wallet can buy its NFTs. It knows nothing about any agent gateway or card issuer: its only outside connections are an acquirer and a chain.
 
-> Status: foundations, the catalog, checkout sessions, the built-in mock acquirer, paying and orders for goods, and the MCP server. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel, complete), orders (read, ship), the MCP tools at `/mcp`, the merchant descriptor and the mock acquirer under `/mock-acquirer`. The NFT purchase route answers 402 and verifies a signed payment, but does not settle or mint yet; the `network-sim` adapter is not built yet. Testnet only, no real cards or money.
+> Status: foundations, the catalog, checkout sessions, the built-in mock acquirer, paying and orders for goods, and the MCP server. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel, complete), orders (read, ship), the MCP tools at `/mcp`, the merchant descriptor and the mock acquirer under `/mock-acquirer`. The NFT purchase route answers 402, verifies a signed payment, settles it on the chain and mints the token, and `GET /v1/nfts/metadata/{tokenId}` serves the token's metadata; the `network-sim` adapter is not built yet. Testnet only, no real cards or money.
 
 ## What it will sell
 
@@ -107,7 +107,7 @@ A 503 can leave a payment pending at the acquirer. The reconciler (every 5 secon
 
 | Endpoint | Does |
 | --- | --- |
-| `GET /v1/orders/{id}` | The order: `id`, `kind`, `checkout_session_id`, `status` (`paid`, then `shipped`), `currency`, `items` (copied from the session when it was paid: `product_id`, `name`, `quantity`, `unit_amount_minor`), `total_minor`, `created_at`, `shipped_at`. 404 for an unknown or malformed ID. Errors are `{"error","message"}` |
+| `GET /v1/orders/{id}` | The order: `id`, `kind`, `checkout_session_id`, `status` (`paid`, then `shipped`), `currency`, `items` (copied from the session when it was paid: `product_id`, `name`, `quantity`, `unit_amount_minor`), `total_minor`, `created_at`, `shipped_at`. An NFT order has instead `kind: "nft"`, `status` (`paid`, then `delivered`, or `canceled`), `total_base`, `deliver_to`, `token_id` (a decimal string, once minted), `settle_tx`, `mint_tx` and items with `unit_amount_base`, and no `checkout_session_id`, `total_minor` or `currency`. 404 for an unknown or malformed ID. Errors are `{"error","message"}` |
 | `POST /v1/orders/{id}/ship` | Ships a paid goods order now: sends the capture to the acquirer, keyed by the order ID. Needs `Authorization: Bearer <SHOP3_ADMIN_KEY>` (401 for everyone when the key is not set) and an `Idempotency-Key`. A shipped order comes back unchanged; an unreachable acquirer is 503 and the order stays paid |
 
 A paid goods order ships by itself after `SHOP3_SHIP_DELAY` seconds (10 by default). Order links are `SHOP3_PUBLIC_URL` plus `/v1/orders/<id>`.
@@ -165,7 +165,19 @@ curl -i -X POST http://127.0.0.1:8082/v1/nfts/stamp-01/purchase
 # Payment-Required: <base64 JSON: x402Version 2, resource, accepts[scheme exact, network eip155:31337, asset, amount, payTo, extra {name, version}]>
 ```
 
-The client signs an EIP-3009 authorization for `amount` to `payTo`, with the token's name and version from `extra`, and repeats the request with a base64 JSON `PAYMENT-SIGNATURE` header. The shop checks, in order: scheme, chain and token are the ones it offered; the recipient is its wallet; the value is the price; the window is open (`validAfter` < now < `validBefore`, both strict); the signature recovers to `from` (65 bytes, low `s`, as the token requires); and this (payer, nonce) was never accepted. A failed check answers `402` with the offer again and the check's x402 error code (`invalid_exact_evm_payload_recipient_mismatch`, ...) in both the header's `error` field and the body, and records nothing. A header that is not a payment at all is `400 invalid_payload`. A payment that passes is recorded as pending and answered `202 {"payment_id", "status":"pending"}`; settling it and minting the token come next, so nothing is delivered yet. The same signed payment sent again is `402 payment_already_used`, also when copies arrive together.
+The client signs an EIP-3009 authorization for `amount` to `payTo`, with the token's name and version from `extra`, and repeats the request with a base64 JSON `PAYMENT-SIGNATURE` header. The shop checks, in order: scheme, chain and token are the ones it offered; the recipient is its wallet; the value is the price; the window is open (`validAfter` < now < `validBefore`, both strict); the signature recovers to `from` (65 bytes, low `s`, as the token requires); and this (payer, nonce) was never accepted. A failed check answers `402` with the offer again and the check's x402 error code (`invalid_exact_evm_payload_recipient_mismatch`, ...) in both the header's `error` field and the body, and records nothing. A header that is not a payment at all is `400 invalid_payload`. A payment that passes is recorded with its order in one transaction (the unique (payer, nonce) is the single point where a payment is accepted), then settled and minted (ADR 0024):
+
+| Case | Answer |
+| --- | --- |
+| Settled and minted within 20 seconds | `200` with a `PAYMENT-RESPONSE` header (base64 of `{success, transaction, network, payer}`) and the receipt: `order_id`, `payment_id`, `token_id`, `settle_tx`, `mint_tx`, `deliver_to`, `permalink_url` |
+| Not finished in 20 seconds | `202 {order_id, payment_id, status, permalink_url}`; `PAYMENT-RESPONSE` only once the payment has settled. The reconciler finishes it, and `GET /v1/orders/{id}` shows the token |
+| The same signed payment again (same product and address; an omitted `deliver_to` is the payer) | The stored receipt, byte for byte, even after the authorization's window closed and when copies arrive together. Nothing is sent to the chain twice. The signature must still check out: a payer's address alone buys no receipt |
+| The same signed payment for another product or address | `409 payment_already_used` |
+| The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`; the payment is failed and the order canceled. A repeat gets the same `402` |
+
+The shop pays the gas from its wallet and sends its transactions one at a time. A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open: it asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is failed rather than sent. One shop process per wallet: a second would only waste gas.
+
+`GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`): the product comes from the chain, and the image is an SVG of the stamp number and name inlined as a `data:` URI. An unknown or malformed token is 404.
 
 ## The contracts
 
@@ -184,6 +196,8 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_CHAIN_RPC_URL` | empty | The chain's JSON-RPC URL (it may carry an API key, so the shop never prints it). Set, the shop reads the token's name and version from it at start and serves the NFT purchase route; empty, that route is off. Compose sets it to its own Anvil |
 | `SHOP3_TOKEN_ADDRESS` | local MockUSDC | The USDC token the shop is paid in. In Compose it also makes the deploy step skip MockUSDC; that works only when the stack's own Anvil already holds that token (there is no chain-URL override yet) |
 | `SHOP3_WALLET_ADDRESS` | Anvil account 3 | The shop's own wallet, which receives the USDC |
+| `SHOP3_WALLET_KEY` | none | The private key of `SHOP3_WALLET_ADDRESS` (64 hex digits). Required with `SHOP3_CHAIN_RPC_URL`; the shop exits at start if it is not that wallet's key. Never printed. Compose passes Anvil's published account 3 key (`.gitleaks.toml` allows that one value) |
+| `SHOP3_NFT_ADDRESS` | `0x057e...8544` | The ShopNFT contract the shop mints from: where the shop wallet's first deployment lands on a fresh Anvil |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login). Empty leaves them open to any agent |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |

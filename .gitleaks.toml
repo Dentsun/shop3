@@ -1,0 +1,9 @@
+# Anvil's account 3 key is published in Foundry's documentation and is the shop wallet of the local stack (ADR 0024).
+# Compose passes it as SHOP3_WALLET_KEY; gitleaks flags a long hex value on a *_KEY line, so this one value is
+# allowed. Any other key still fails the scan.
+[extend]
+useDefault = true
+
+[[allowlists]]
+description = "Anvil's published account 3 private key"
+regexes = ['''0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6''']

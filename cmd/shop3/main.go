@@ -11,10 +11,13 @@ import (
 	"os"
 	"os/signal"
 	"strconv"
+	"strings"
+	"sync"
 	"syscall"
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
+	"github.com/ethereum/go-ethereum/crypto"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dentsun/shop3/db/migrations"
@@ -26,6 +29,7 @@ import (
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/config"
 	"github.com/Dentsun/shop3/internal/mcp"
+	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/orders"
 	"github.com/Dentsun/shop3/internal/telemetry"
 	"github.com/Dentsun/shop3/internal/x402"
@@ -98,17 +102,14 @@ func run() error {
 		PublicURL: cfg.PublicURL, ShipDelay: cfg.ShipDelay, FingerprintSecret: cfg.AcquirerAPIKey,
 	})
 
-	// Stopped and awaited before the deferred pool.Close runs.
-	reconcileCtx, stopReconciler := context.WithCancel(ctx)
-	reconciled := make(chan struct{})
-	go func() {
-		defer close(reconciled)
-		payments.Run(reconcileCtx, reconcileEvery)
-	}()
+	// Every reconciler is stopped and awaited before the deferred pool.Close runs.
+	reconcileCtx, stopReconcilers := context.WithCancel(ctx)
+	var reconcilers sync.WaitGroup
 	defer func() {
-		stopReconciler()
-		<-reconciled
+		stopReconcilers()
+		reconcilers.Wait()
 	}()
+	reconcilers.Go(func() { payments.Run(reconcileCtx, reconcileEvery) })
 
 	merchant := api.MerchantInfo{
 		Name: cfg.MerchantName, MerchantID: cfg.MerchantID, MCC: cfg.MCC, PaymentProvider: cfg.Acquirer, PublicURL: cfg.PublicURL,
@@ -123,7 +124,19 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, x402.NewStore(pool, clock.System{}), cfg.PublicURL)
+		chain, err := dialChain(ctx, cfg, terms)
+		if err != nil {
+			return err
+		}
+		// The reconcilers use the chain, so they stop before it closes.
+		defer func() {
+			stopReconcilers()
+			reconcilers.Wait()
+			chain.Close()
+		}()
+		sales := nftsale.NewService(pool, clock.System{}, chain, store, nftsale.Config{PublicURL: cfg.PublicURL, PayTo: terms.PayTo})
+		reconcilers.Go(func() { sales.Run(reconcileCtx, reconcileEvery) })
+		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, sales, cfg.PublicURL)
 		merchant.X402 = &api.X402Info{Network: terms.Network(), Asset: terms.Asset.Hex(), PayTo: terms.PayTo.Hex(), DeliverTo: true}
 		slog.Info("x402 terms loaded", "network", terms.Network(), "token", terms.Name, "version", terms.Version)
 	}
@@ -149,6 +162,21 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// dialChain connects the shop wallet to the chain. It refuses a key that is not the wallet's own, so a mismatch stops
+// the start instead of making every settlement fail on chain; the message never includes the key or the RPC URL.
+func dialChain(ctx context.Context, cfg config.Config, terms x402.Terms) (*nftsale.EthChain, error) {
+	key, err := crypto.HexToECDSA(strings.TrimPrefix(cfg.WalletKey, "0x"))
+	if err != nil {
+		return nil, errors.New("SHOP3_WALLET_KEY is not a valid private key")
+	}
+	if crypto.PubkeyToAddress(key.PublicKey) != terms.PayTo {
+		return nil, errors.New("SHOP3_WALLET_KEY does not belong to SHOP3_WALLET_ADDRESS")
+	}
+	dctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	return nftsale.DialChain(dctx, cfg.ChainRPCURL, key, terms.ChainID, terms.Asset, common.HexToAddress(cfg.NFTAddress))
 }
 
 // prepareDatabase migrates the schema and seeds the catalog, returning the number of products in the seed file.
