@@ -31,7 +31,8 @@ func getJSON(t *testing.T, path string, wantStatus int, out any) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	resp, err := http.DefaultClient.Do(req) //nolint:gosec // loopback test target
+	req.Header.Set("API-Version", "2026-04-17") // only the checkout routes read it
+	resp, err := http.DefaultClient.Do(req)     //nolint:gosec // loopback test target
 	if err != nil {
 		t.Fatalf("GET %s: %v", path, err)
 	}

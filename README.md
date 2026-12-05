@@ -2,7 +2,7 @@
 
 A storefront built for AI agents. Any MCP client can browse it and start a checkout, any card can pay for goods through its acquirer, and any x402 wallet can buy its NFTs. It knows nothing about any agent gateway or card issuer: its only outside connections are an acquirer and a chain.
 
-> Status: foundations and the catalog. The server runs with health endpoints and a read-only products API; checkout and payments are not built yet. Testnet only, no real cards or money.
+> Status: foundations, the catalog and checkout sessions. The server runs with health endpoints, a read-only products API and checkout sessions (create, read, update, cancel); paying and orders are not built yet. Testnet only, no real cards or money.
 
 ## What it will sell
 
@@ -32,7 +32,7 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1
 | `make up` | Builds the shop and starts it with Postgres in Docker, and waits until both are healthy |
 | `make down` | Stops the stack and removes its data |
 | `make tools` | Installs `sqlc`, `goose`, `oapi-codegen` and `golangci-lint` into `./bin` |
-| `make gen`, `make check-gen` | Run the code generators (`sqlc` now), or fail if they would change a file |
+| `make gen`, `make check-gen` | Run the code generators (`sqlc` and `oapi-codegen`), or fail if they would change a file |
 | `make lint` | Lints the code |
 | `make test` | Unit tests (`RACE=1` adds the race detector) |
 | `make test-int` | Integration tests, each with its own Postgres container |
@@ -67,6 +67,27 @@ curl 'http://127.0.0.1:8082/v1/products?q=tee&max_price_minor=3500'
 # {"products":[{"id":"tee-black-l","kind":"goods","name":"Black Tee (L)","description":"Plain black cotton tee, large.","category":"tees","price_minor":3500,"currency":"usd"}, ...]}
 ```
 
+## Checkout sessions
+
+Goods are bought through checkout sessions that follow the [Agentic Commerce Protocol](https://github.com/agentic-commerce-protocol/agentic-commerce-protocol) version 2026-04-17 (ADR 0013). The contract is [`internal/api/openapi.yaml`](internal/api/openapi.yaml), a subset of the published schema, and `make gen` generates the server code from it. Paying (`complete`) and orders are not built yet.
+
+| Endpoint | Does |
+| --- | --- |
+| `POST /checkout_sessions` | Creates a session from `line_items: [{id, quantity?}]`. 201 |
+| `GET /checkout_sessions/{id}` | Reads it. A session 15 minutes past its last change reads `canceled` |
+| `POST /checkout_sessions/{id}` | Replaces its items and restarts the 15 minutes. 409 once the session is completed, canceled or expired |
+| `POST /checkout_sessions/{id}/cancel` | Cancels it. Canceling a canceled session is 200; a completed one is 405 |
+
+Every request needs `API-Version: 2026-04-17`. Every `POST` needs an `Idempotency-Key` of 1 to 255 characters (ADR 0021): the same key with the same body replays the first reply (with `Idempotent-Replayed: true`), even when requests arrive together, and the same key with another body is 422. `Authorization: Bearer <key>` is required only when `SHOP3_API_KEYS` is set. A request item's price and name come from the catalog and are copied into the session, so a later catalog change never alters an open session. An unknown product, an NFT or an empty list makes a `not_ready_for_payment` session with a message that says why. Errors on these routes are ACP's `{type, code, message, param?}`.
+
+```sh
+curl -X POST http://127.0.0.1:8082/checkout_sessions \
+  -H 'API-Version: 2026-04-17' -H 'Idempotency-Key: demo-1' \
+  -d '{"line_items":[{"id":"tee-black-m","quantity":2}]}'
+```
+
+ACP parts the shop leaves out: buyer details, fulfillment details, options and groups, discounts and coupons, affiliate attribution, interventions and authentication, marketing consent, quotes, `presentment_currency`, `links` and `continue_url` (the lists that ACP requires are always empty), webhooks and the product feed. The shop adds one thing: an optional `quantity` on a request item. It answers 201 with a message for an unknown product where ACP's example answers 400, and 200 for a second cancel where ACP says 405.
+
 ## Configuration
 
 Configuration is by environment variable; [env.example](env.example) lists them:
@@ -76,6 +97,9 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_DATABASE_URL` | `postgres://shop3:shop3@localhost:5434/shop3?sslmode=disable` | Postgres connection URL |
 | `SHOP3_HTTP_PORT` | `8082` | Port the shop listens on, and the host port Compose publishes |
 | `SHOP3_PG_PORT` | `5434` | Host port Compose publishes Postgres on (Compose only) |
+| `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes. Empty leaves them open to any agent |
+| `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
+| `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider |
 
 The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only when it is set.
 

@@ -79,8 +79,11 @@ func (s *Store) Search(ctx context.Context, f Filter) ([]Product, error) {
 }
 
 // Get returns an active product, or ErrNotFound.
-func (s *Store) Get(ctx context.Context, id string) (Product, error) {
-	row, err := db.New(s.pool).GetActiveProduct(ctx, id)
+func (s *Store) Get(ctx context.Context, id string) (Product, error) { return GetIn(ctx, s.pool, id) }
+
+// GetIn is Get on a given connection, so a caller inside a transaction never takes a second pool connection.
+func GetIn(ctx context.Context, q db.DBTX, id string) (Product, error) {
+	row, err := db.New(q).GetActiveProduct(ctx, id)
 	if errors.Is(err, pgx.ErrNoRows) {
 		return Product{}, ErrNotFound
 	}

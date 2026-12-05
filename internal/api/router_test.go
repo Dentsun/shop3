@@ -31,7 +31,7 @@ func get(h http.Handler, path string) *httptest.ResponseRecorder {
 
 func TestHealthz_ReturnsOK(t *testing.T) {
 	p := &fakePinger{err: errors.New("down")}
-	rec := get(NewRouter(p, nil), "/healthz")
+	rec := get(NewRouter(p, nil, nil), "/healthz")
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
 		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
@@ -41,14 +41,14 @@ func TestHealthz_ReturnsOK(t *testing.T) {
 }
 
 func TestReadyz_OKWhenDatabaseAnswers(t *testing.T) {
-	rec := get(NewRouter(&fakePinger{}, nil), "/readyz")
+	rec := get(NewRouter(&fakePinger{}, nil, nil), "/readyz")
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"status":"ok"}` {
 		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
 }
 
 func TestReadyz_503WhenDatabaseDown(t *testing.T) {
-	rec := get(NewRouter(&fakePinger{err: errors.New("dial tcp: secret-host refused")}, nil), "/readyz")
+	rec := get(NewRouter(&fakePinger{err: errors.New("dial tcp: secret-host refused")}, nil, nil), "/readyz")
 	if rec.Code != http.StatusServiceUnavailable || strings.TrimSpace(rec.Body.String()) != `{"status":"unavailable"}` {
 		t.Fatalf("got %d %q", rec.Code, rec.Body.String())
 	}
@@ -59,7 +59,7 @@ func TestReadyz_503WhenDatabaseDown(t *testing.T) {
 
 func TestReadyz_BoundsThePingWithADeadline(t *testing.T) {
 	p := &fakePinger{}
-	get(NewRouter(p, nil), "/readyz")
+	get(NewRouter(p, nil, nil), "/readyz")
 	if !p.hasDL || time.Until(p.deadline) > 2*time.Second {
 		t.Fatalf("ping deadline missing or over 2s: has=%v", p.hasDL)
 	}

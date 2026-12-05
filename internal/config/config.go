@@ -6,23 +6,51 @@ import (
 	"log/slog"
 	"net/url"
 	"os"
+	"regexp"
 	"strconv"
+	"strings"
 )
 
 const (
 	defaultDatabaseURL = "postgres://shop3:shop3@localhost:5434/shop3?sslmode=disable" //nolint:gosec // local development default, matches Compose
 	defaultHTTPPort    = 8082
+	defaultMerchantID  = "SHOP30000000001"
+	maxMerchantIDLen   = 15 // ISO 8583 field 42
 )
 
-// Config holds the validated settings. Its print forms leave out DatabaseURL, which carries a password.
+// merchantIDPattern is the acquirer contract's MerchantId: no leading or trailing space.
+var merchantIDPattern = regexp.MustCompile(`^\S(.*\S)?$`)
+
+// Config holds the validated settings. Its print forms leave out DatabaseURL, which carries a password,
+// and APIKeys.
 type Config struct {
 	DatabaseURL string
 	HTTPPort    int
+	// APIKeys are the bearer keys the checkout routes accept. Empty means the routes are open.
+	APIKeys []string
+	// MerchantID is the shop's identity as a card merchant.
+	MerchantID string
+	// Acquirer is "mock" or "network-sim"; checkout sessions publish it as the payment provider.
+	Acquirer string
 }
 
-// Load reads and validates the environment. Errors name the variable and never echo the database URL.
+// Load reads and validates the environment. Errors name the variable and never echo the database URL or a key.
 func Load() (Config, error) {
-	cfg := Config{DatabaseURL: envOr("SHOP3_DATABASE_URL", defaultDatabaseURL), HTTPPort: defaultHTTPPort}
+	cfg := Config{
+		DatabaseURL: envOr("SHOP3_DATABASE_URL", defaultDatabaseURL), HTTPPort: defaultHTTPPort,
+		MerchantID: envOr("SHOP3_MERCHANT_ID", defaultMerchantID), Acquirer: envOr("SHOP3_ACQUIRER", "mock"),
+	}
+	for _, key := range strings.Split(os.Getenv("SHOP3_API_KEYS"), ",") {
+		if key = strings.TrimSpace(key); key != "" {
+			cfg.APIKeys = append(cfg.APIKeys, key)
+		}
+	}
+	if len(cfg.MerchantID) > maxMerchantIDLen || !merchantIDPattern.MatchString(cfg.MerchantID) {
+		return Config{}, fmt.Errorf("SHOP3_MERCHANT_ID must be 1 to %d characters with no leading or trailing space", maxMerchantIDLen)
+	}
+	if cfg.Acquirer != "mock" && cfg.Acquirer != "network-sim" {
+		return Config{}, fmt.Errorf("SHOP3_ACQUIRER must be mock or network-sim, got %q", cfg.Acquirer)
+	}
 
 	if raw := os.Getenv("SHOP3_HTTP_PORT"); raw != "" {
 		port, err := strconv.Atoi(raw)

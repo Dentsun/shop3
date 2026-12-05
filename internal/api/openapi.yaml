@@ -1,0 +1,427 @@
+openapi: 3.0.3
+info:
+  title: Shop3 checkout API
+  version: "2026-04-17"
+  description: >
+    The shop's checkout contract, a subset of the Agentic Commerce Protocol version 2026-04-17.
+    Left out: buyer details, fulfillment, discounts, interventions, affiliate attribution and the feed.
+    Added by the shop: an optional `quantity` on a request item. A request may carry other ACP fields
+    (`buyer`, `capabilities`, `fulfillment_details`); they are ignored. An item's name and price always come
+    from the shop's catalog, never from the request. `complete` is not in this file yet.
+security:
+  - bearerAuth: []
+paths:
+  /checkout_sessions:
+    post:
+      operationId: createCheckoutSession
+      summary: Create a checkout session
+      description: >
+        An unknown product, an NFT or an empty item list still makes a session, as not_ready_for_payment,
+        with a message that says why.
+      parameters:
+        - $ref: '#/components/parameters/APIVersion'
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutSessionCreateRequest'
+      responses:
+        '201':
+          $ref: '#/components/responses/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '422':
+          $ref: '#/components/responses/IdempotencyConflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /checkout_sessions/{checkout_session_id}:
+    parameters:
+      - $ref: '#/components/parameters/CheckoutSessionID'
+      - $ref: '#/components/parameters/APIVersion'
+    get:
+      operationId: getCheckoutSession
+      summary: Read a checkout session
+      description: A session past its expires_at reads canceled.
+      responses:
+        '200':
+          $ref: '#/components/responses/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '500':
+          $ref: '#/components/responses/ServerError'
+    post:
+      operationId: updateCheckoutSession
+      summary: Replace a session's items
+      description: Restarts the 15 minutes. A completed, canceled or expired session answers 409.
+      parameters:
+        - $ref: '#/components/parameters/IdempotencyKey'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutSessionUpdateRequest'
+      responses:
+        '200':
+          $ref: '#/components/responses/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The session is completed, canceled or expired (code session_not_open).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/IdempotencyConflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+  /checkout_sessions/{checkout_session_id}/cancel:
+    parameters:
+      - $ref: '#/components/parameters/CheckoutSessionID'
+      - $ref: '#/components/parameters/APIVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      operationId: cancelCheckoutSession
+      summary: Cancel a session
+      description: >
+        Canceling a canceled or expired session answers 200 with the canceled session (ACP says 405).
+        A completed session answers 405.
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: true
+      responses:
+        '200':
+          $ref: '#/components/responses/Session'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '405':
+          description: The session has completed (code not_cancelable).
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '422':
+          $ref: '#/components/responses/IdempotencyConflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: API Key
+      description: Checked only when SHOP3_API_KEYS is set.
+  parameters:
+    APIVersion:
+      name: API-Version
+      in: header
+      required: true
+      description: Must be 2026-04-17.
+      schema:
+        type: string
+        example: '2026-04-17'
+    IdempotencyKey:
+      name: Idempotency-Key
+      in: header
+      required: true
+      description: 1 to 255 characters. Scoped to the caller and the request path.
+      schema:
+        type: string
+        minLength: 1
+        maxLength: 255
+    CheckoutSessionID:
+      name: checkout_session_id
+      in: path
+      required: true
+      schema:
+        type: string
+  headers:
+    IdempotentReplayed:
+      description: "true when the reply is a stored replay of an earlier request with the same Idempotency-Key."
+      schema:
+        type: string
+        enum: ['true']
+  responses:
+    Session:
+      description: The whole session.
+      headers:
+        Idempotent-Replayed:
+          $ref: '#/components/headers/IdempotentReplayed'
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/CheckoutSession'
+    BadRequest:
+      description: >
+        Malformed request, a missing or wrong API-Version (code unsupported_api_version or missing_api_version,
+        with supported_versions) or a missing Idempotency-Key (code idempotency_key_required).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    Unauthorized:
+      description: SHOP3_API_KEYS is set and the bearer key is missing or wrong (code unauthorized).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    NotFound:
+      description: No such session (code not_found).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    IdempotencyConflict:
+      description: The Idempotency-Key was already used with a different request body (code idempotency_conflict).
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+    ServerError:
+      description: The shop could not answer. The reply is not stored, so retrying with the same key is safe.
+      content:
+        application/json:
+          schema:
+            $ref: '#/components/schemas/Error'
+  schemas:
+    CheckoutItemRequest:
+      type: object
+      required: [id]
+      properties:
+        id:
+          type: string
+          description: A catalog product ID, for example tee-black-m.
+        quantity:
+          type: integer
+          minimum: 1
+          maximum: 100
+          default: 1
+    CheckoutSessionCreateRequest:
+      type: object
+      required: [line_items]
+      properties:
+        line_items:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/CheckoutItemRequest'
+        currency:
+          type: string
+          description: Only usd is sold. Anything else is 400.
+    CheckoutSessionUpdateRequest:
+      type: object
+      required: [line_items]
+      properties:
+        line_items:
+          type: array
+          maxItems: 20
+          items:
+            $ref: '#/components/schemas/CheckoutItemRequest'
+    CheckoutSession:
+      type: object
+      required: [id, protocol, capabilities, status, currency, line_items, totals, fulfillment_options, messages, links, created_at, updated_at, expires_at]
+      properties:
+        id:
+          type: string
+          example: cs_0193a5d2c3e07b4f8a1d2e3f4a5b6c7d
+        protocol:
+          $ref: '#/components/schemas/ProtocolVersion'
+        capabilities:
+          $ref: '#/components/schemas/Capabilities'
+        status:
+          type: string
+          enum: [not_ready_for_payment, ready_for_payment, completed, canceled]
+        currency:
+          type: string
+          example: usd
+        line_items:
+          type: array
+          items:
+            $ref: '#/components/schemas/LineItem'
+        totals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Total'
+        fulfillment_options:
+          type: array
+          description: Always empty. The shop ships nothing to an address.
+          items:
+            type: object
+        messages:
+          type: array
+          items:
+            $ref: '#/components/schemas/MessageError'
+        links:
+          type: array
+          description: Always empty.
+          items:
+            type: object
+        created_at:
+          type: string
+          format: date-time
+        updated_at:
+          type: string
+          format: date-time
+        expires_at:
+          type: string
+          format: date-time
+          description: 15 minutes after the last change.
+    ProtocolVersion:
+      type: object
+      required: [version]
+      properties:
+        version:
+          type: string
+          example: '2026-04-17'
+    Capabilities:
+      type: object
+      required: [payment]
+      properties:
+        payment:
+          type: object
+          required: [handlers]
+          properties:
+            handlers:
+              type: array
+              items:
+                $ref: '#/components/schemas/PaymentHandler'
+    PaymentHandler:
+      type: object
+      required: [id, name, version, spec, requires_delegate_payment, requires_pci_compliance, psp, config_schema, instrument_schemas, config]
+      properties:
+        id:
+          type: string
+          description: The handler_id a payer sends to complete the session.
+          example: card_tokenized
+        name:
+          type: string
+        version:
+          type: string
+        spec:
+          type: string
+          format: uri
+        requires_delegate_payment:
+          type: boolean
+        requires_pci_compliance:
+          type: boolean
+        psp:
+          type: string
+          description: The payment provider, mock or network-sim. A payer looks its URL up itself.
+        config_schema:
+          type: string
+          format: uri
+        instrument_schemas:
+          type: array
+          items:
+            type: string
+            format: uri
+        config:
+          type: object
+          required: [merchant_id, psp]
+          properties:
+            merchant_id:
+              type: string
+            psp:
+              type: string
+    LineItem:
+      type: object
+      required: [id, item, quantity, name, unit_amount, totals]
+      properties:
+        id:
+          type: string
+          example: li_1
+        item:
+          $ref: '#/components/schemas/Item'
+        quantity:
+          type: integer
+        name:
+          type: string
+        unit_amount:
+          type: integer
+          format: int64
+          description: Cents.
+        totals:
+          type: array
+          items:
+            $ref: '#/components/schemas/Total'
+    Item:
+      type: object
+      required: [id, name, unit_amount]
+      properties:
+        id:
+          type: string
+        name:
+          type: string
+        unit_amount:
+          type: integer
+          format: int64
+          description: Cents.
+    Total:
+      type: object
+      required: [type, display_text, amount]
+      properties:
+        type:
+          type: string
+          enum: [subtotal, total]
+        display_text:
+          type: string
+        amount:
+          type: integer
+          format: int64
+          description: Cents.
+    MessageError:
+      type: object
+      required: [type, code, content_type, content]
+      properties:
+        type:
+          type: string
+          enum: [error]
+        code:
+          type: string
+          enum: [missing, not_found, unsupported]
+        content_type:
+          type: string
+          enum: [plain]
+        content:
+          type: string
+        param:
+          type: string
+          description: RFC 9535 JSONPath of the item at fault.
+    Error:
+      type: object
+      required: [type, code, message]
+      properties:
+        type:
+          type: string
+          enum: [invalid_request, processing_error, service_unavailable]
+        code:
+          type: string
+        message:
+          type: string
+        param:
+          type: string
+        supported_versions:
+          type: array
+          items:
+            type: string

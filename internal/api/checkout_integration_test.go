@@ -1,0 +1,390 @@
+//go:build integration
+
+package api
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"sync"
+	"sync/atomic"
+	"testing"
+	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Dentsun/shop3/internal/catalog"
+	"github.com/Dentsun/shop3/internal/checkout"
+	"github.com/Dentsun/shop3/internal/clock"
+	"github.com/Dentsun/shop3/internal/dbtest"
+)
+
+type shop struct {
+	t      *testing.T
+	pool   *pgxpool.Pool
+	clock  *clock.Fake
+	router http.Handler
+}
+
+type session struct {
+	ID        string `json:"id"`
+	Status    string `json:"status"`
+	ExpiresAt string `json:"expires_at"`
+	LineItems []struct {
+		Quantity   int   `json:"quantity"`
+		UnitAmount int64 `json:"unit_amount"`
+	} `json:"line_items"`
+	Totals []struct {
+		Type   string `json:"type"`
+		Amount int64  `json:"amount"`
+	} `json:"totals"`
+	Messages []struct {
+		Code  string `json:"code"`
+		Param string `json:"param"`
+	} `json:"messages"`
+}
+
+func (s session) total() int64 { return s.Totals[len(s.Totals)-1].Amount }
+
+func newShop(t *testing.T, apiKeys ...string) *shop {
+	t.Helper()
+	pool := dbtest.New(t)
+	sh := &shop{t: t, pool: pool, clock: clock.NewFake(time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))}
+	sh.router = sh.routerOn(pool, apiKeys...)
+	sh.seed(3500)
+	return sh
+}
+
+func (sh *shop) routerOn(pool *pgxpool.Pool, apiKeys ...string) http.Handler {
+	svc := checkout.NewService(sh.clock, "SHOP30000000001", "mock")
+	return NewRouter(pool, nil, NewCheckout(svc, pool, apiKeys))
+}
+
+func (sh *shop) seed(teePrice int64) {
+	sh.t.Helper()
+	p := func(v int64) *int64 { return &v }
+	err := catalog.NewStore(sh.pool).Seed(context.Background(), []catalog.Product{
+		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "tee", Category: "tees", PriceMinor: p(teePrice)},
+		{ID: "cap-red", Kind: catalog.KindGoods, Name: "Red Cap", Description: "cap", Category: "caps", PriceMinor: p(1500)},
+		{ID: "stamp-01", Kind: catalog.KindNFT, Name: "Stamp", Description: "stamp", Category: "stamps", PriceBase: p(1_000_000)},
+	})
+	if err != nil {
+		sh.t.Fatal(err)
+	}
+}
+
+func (sh *shop) call(h http.Handler, method, path, key, body string, extra ...string) *httptest.ResponseRecorder {
+	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	req.Header.Set("API-Version", "2026-04-17")
+	if key != "" {
+		req.Header.Set("Idempotency-Key", key)
+	}
+	for i := 0; i+1 < len(extra); i += 2 {
+		req.Header.Set(extra[i], extra[i+1])
+	}
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, req)
+	return rec
+}
+
+func (sh *shop) do(method, path, key, body string, extra ...string) *httptest.ResponseRecorder {
+	return sh.call(sh.router, method, path, key, body, extra...)
+}
+
+func (sh *shop) decode(rec *httptest.ResponseRecorder, wantStatus int) session {
+	sh.t.Helper()
+	if rec.Code != wantStatus {
+		sh.t.Fatalf("status %d, want %d: %s", rec.Code, wantStatus, rec.Body)
+	}
+	var s session
+	if err := json.Unmarshal(rec.Body.Bytes(), &s); err != nil {
+		sh.t.Fatal(err)
+	}
+	return s
+}
+
+func (sh *shop) count(table string) (n int) {
+	sh.t.Helper()
+	if err := sh.pool.QueryRow(context.Background(), "select count(*) from "+table).Scan(&n); err != nil { //nolint:gosec // table names are test literals
+		sh.t.Fatal(err)
+	}
+	return n
+}
+
+const oneTee = `{"line_items":[{"id":"tee-black-m","quantity":2}],"currency":"usd","capabilities":{}}`
+
+func TestCheckoutSessions(t *testing.T) {
+	sh := newShop(t)
+
+	t.Run("create, read, update, cancel", func(t *testing.T) {
+		rec := sh.do("POST", "/checkout_sessions", "flow-1", oneTee)
+		s := sh.decode(rec, 201)
+		if s.Status != "ready_for_payment" || s.total() != 7000 || s.LineItems[0].Quantity != 2 || !strings.HasPrefix(s.ID, "cs_") {
+			t.Fatalf("%+v", s)
+		}
+		if rec.Header().Get("Idempotent-Replayed") != "" || rec.Header().Get("Idempotency-Key") != "flow-1" {
+			t.Fatalf("headers %v", rec.Header())
+		}
+		if got := sh.decode(sh.do("GET", "/checkout_sessions/"+s.ID, "", ""), 200); got.ID != s.ID || got.total() != 7000 {
+			t.Fatalf("%+v", got)
+		}
+		up := sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID, "flow-2", `{"line_items":[{"id":"cap-red"}]}`), 200)
+		if up.total() != 1500 || up.LineItems[0].Quantity != 1 {
+			t.Fatalf("quantity defaults to 1: %+v", up)
+		}
+		if c := sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "flow-3", ""), 200); c.Status != "canceled" {
+			t.Fatalf("%+v", c)
+		}
+	})
+
+	t.Run("unknown product, NFT and empty list make a not-ready session with a message", func(t *testing.T) {
+		for i, body := range []string{
+			`{"line_items":[{"id":"nope"}]}`, `{"line_items":[{"id":"stamp-01"}]}`, `{"line_items":[]}`, `{}`,
+		} {
+			s := sh.decode(sh.do("POST", "/checkout_sessions", fmt.Sprintf("nr-%d", i), body), 201)
+			if s.Status != "not_ready_for_payment" || len(s.Messages) != 1 || s.total() != 0 {
+				t.Errorf("%s: %+v", body, s)
+			}
+		}
+	})
+
+	t.Run("a request cannot set a price or a name", func(t *testing.T) {
+		s := sh.decode(sh.do("POST", "/checkout_sessions", "price-1",
+			`{"line_items":[{"id":"tee-black-m","unit_amount":1,"name":"Free tee"}]}`), 201)
+		if s.total() != 3500 || s.LineItems[0].UnitAmount != 3500 {
+			t.Fatalf("%+v", s)
+		}
+	})
+
+	t.Run("bad quantities are 400 and store nothing", func(t *testing.T) {
+		before := sh.count("idempotency")
+		for _, body := range []string{
+			`{"line_items":[{"id":"cap-red","quantity":0}]}`, `{"line_items":[{"id":"cap-red","quantity":101}]}`, `{"line_items":[{"id":""}]}`,
+		} {
+			if rec := sh.do("POST", "/checkout_sessions", "bad-q", body); rec.Code != 400 {
+				t.Errorf("%s: %d %s", body, rec.Code, rec.Body)
+			}
+		}
+		if n := sh.count("idempotency"); n != before {
+			t.Errorf("refused requests left %d idempotency rows", n-before)
+		}
+	})
+
+	t.Run("P5: a later catalog change does not alter an open session", func(t *testing.T) {
+		s := sh.decode(sh.do("POST", "/checkout_sessions", "p5", oneTee), 201)
+		sh.seed(9900)
+		defer sh.seed(3500)
+		got := sh.decode(sh.do("GET", "/checkout_sessions/"+s.ID, "", ""), 200)
+		if got.total() != 7000 || got.LineItems[0].UnitAmount != 3500 {
+			t.Fatalf("session followed the catalog: %+v", got)
+		}
+	})
+
+	t.Run("an expired session reads canceled and cannot be updated, and cancel still answers 200", func(t *testing.T) {
+		s := sh.decode(sh.do("POST", "/checkout_sessions", "exp-1", oneTee), 201)
+		sh.clock.Advance(checkout.SessionTTL)
+		if got := sh.decode(sh.do("GET", "/checkout_sessions/"+s.ID, "", ""), 200); got.Status != "canceled" {
+			t.Fatalf("%+v", got)
+		}
+		rec := sh.do("POST", "/checkout_sessions/"+s.ID, "exp-2", `{"line_items":[]}`)
+		if rec.Code != 409 || !strings.Contains(rec.Body.String(), "session_not_open") {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+		if c := sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "exp-3", ""), 200); c.Status != "canceled" {
+			t.Fatalf("%+v", c)
+		}
+	})
+
+	t.Run("cancel twice is 200 both times; a completed session is 405", func(t *testing.T) {
+		s := sh.decode(sh.do("POST", "/checkout_sessions", "cc-1", oneTee), 201)
+		sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "cc-2", ""), 200)
+		sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "cc-3", ""), 200)
+
+		done := sh.decode(sh.do("POST", "/checkout_sessions", "cc-4", oneTee), 201)
+		if _, err := sh.pool.Exec(context.Background(), `update checkout_sessions set status = 'completed' where id = $1`, done.ID); err != nil {
+			t.Fatal(err)
+		}
+		rec := sh.do("POST", "/checkout_sessions/"+done.ID+"/cancel", "cc-5", "")
+		if rec.Code != 405 || rec.Header().Get("Allow") != "GET" || !strings.Contains(rec.Body.String(), "not_cancelable") {
+			t.Fatalf("%d %v %s", rec.Code, rec.Header(), rec.Body)
+		}
+	})
+
+	t.Run("an unknown session is 404, and a refused request stores nothing", func(t *testing.T) {
+		before := sh.count("idempotency")
+		const missing = "/checkout_sessions/cs_00000000000000000000000000000000"
+		for range 2 {
+			if rec := sh.do("POST", missing, "gone", `{"line_items":[]}`); rec.Code != 404 {
+				t.Fatalf("%d %s", rec.Code, rec.Body)
+			}
+		}
+		if rec := sh.do("GET", missing, "", ""); rec.Code != 404 {
+			t.Fatalf("%d", rec.Code)
+		}
+		if sh.count("idempotency") != before {
+			t.Fatal("a 404 was stored")
+		}
+	})
+}
+
+func TestCheckoutIdempotency(t *testing.T) {
+	sh := newShop(t)
+
+	t.Run("a duplicate create replays the same reply and makes one session", func(t *testing.T) {
+		before := sh.count("checkout_sessions")
+		first := sh.do("POST", "/checkout_sessions", "dup-1", oneTee)
+		second := sh.do("POST", "/checkout_sessions", "dup-1", oneTee)
+		if first.Code != 201 || second.Code != 201 || first.Body.String() != second.Body.String() {
+			t.Fatalf("first %d %s second %d %s", first.Code, first.Body, second.Code, second.Body)
+		}
+		if second.Header().Get("Idempotent-Replayed") != "true" || first.Header().Get("Idempotent-Replayed") != "" {
+			t.Fatalf("replay headers: %v / %v", first.Header(), second.Header())
+		}
+		if got := sh.count("checkout_sessions") - before; got != 1 {
+			t.Fatalf("%d sessions made", got)
+		}
+	})
+
+	t.Run("a replay after the session changed still returns the stored reply", func(t *testing.T) {
+		s := sh.decode(sh.do("POST", "/checkout_sessions", "stale-1", oneTee), 201)
+		sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "stale-2", ""), 200)
+		if again := sh.decode(sh.do("POST", "/checkout_sessions", "stale-1", oneTee), 201); again.Status != "ready_for_payment" {
+			t.Fatalf("%+v", again)
+		}
+	})
+
+	t.Run("the same key with another body is 422", func(t *testing.T) {
+		sh.decode(sh.do("POST", "/checkout_sessions", "conf-1", oneTee), 201)
+		rec := sh.do("POST", "/checkout_sessions", "conf-1", `{"line_items":[{"id":"cap-red"}]}`)
+		if rec.Code != 422 || !strings.Contains(rec.Body.String(), `"idempotency_conflict"`) {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	})
+
+	t.Run("the same key and body on two sessions is not mistaken for a replay", func(t *testing.T) {
+		a := sh.decode(sh.do("POST", "/checkout_sessions", "path-a", oneTee), 201)
+		b := sh.decode(sh.do("POST", "/checkout_sessions", "path-b", oneTee), 201)
+		body := `{"line_items":[{"id":"cap-red","quantity":3}]}`
+		ua := sh.decode(sh.do("POST", "/checkout_sessions/"+a.ID, "shared", body), 200)
+		ub := sh.decode(sh.do("POST", "/checkout_sessions/"+b.ID, "shared", body), 200)
+		if ua.ID != a.ID || ub.ID != b.ID || ub.total() != 4500 {
+			t.Fatalf("a: %+v b: %+v", ua, ub)
+		}
+	})
+
+	t.Run("twenty concurrent creates with one key make one session", func(t *testing.T) {
+		assertOneSession(t, sh, sh.router, "conc-1")
+	})
+
+	t.Run("the same on a two-connection pool does not deadlock", func(t *testing.T) {
+		cfg := sh.pool.Config().Copy()
+		cfg.MaxConns = 2
+		small, err := pgxpool.NewWithConfig(context.Background(), cfg)
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(small.Close)
+		assertOneSession(t, sh, sh.routerOn(small), "conc-small")
+	})
+
+	t.Run("twenty concurrent updates with one key apply once", func(t *testing.T) {
+		s := sh.decode(sh.do("POST", "/checkout_sessions", "upd-c0", oneTee), 201)
+		var wg sync.WaitGroup
+		codes := make([]int, 20)
+		for i := range 20 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				codes[i] = sh.do("POST", "/checkout_sessions/"+s.ID, "upd-c1", `{"line_items":[{"id":"cap-red","quantity":4}]}`).Code
+			}()
+		}
+		wg.Wait()
+		for _, c := range codes {
+			if c != 200 {
+				t.Fatalf("codes %v", codes)
+			}
+		}
+		var version int
+		if err := sh.pool.QueryRow(context.Background(), `select version from checkout_sessions where id = $1`, s.ID).Scan(&version); err != nil || version != 2 {
+			t.Fatalf("version %d err %v", version, err)
+		}
+	})
+
+	t.Run("twenty concurrent cancels with one key cancel once", func(t *testing.T) {
+		s := sh.decode(sh.do("POST", "/checkout_sessions", "can-c0", oneTee), 201)
+		var wg sync.WaitGroup
+		var bad atomic.Int32
+		for range 20 {
+			wg.Add(1)
+			go func() {
+				defer wg.Done()
+				if sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "can-c1", "").Code != 200 {
+					bad.Add(1)
+				}
+			}()
+		}
+		wg.Wait()
+		var version int
+		if err := sh.pool.QueryRow(context.Background(), `select version from checkout_sessions where id = $1`, s.ID).Scan(&version); err != nil || bad.Load() != 0 || version != 2 {
+			t.Fatalf("version %d, %d failed, err %v", version, bad.Load(), err)
+		}
+	})
+}
+
+func assertOneSession(t *testing.T, sh *shop, h http.Handler, key string) {
+	t.Helper()
+	before := sh.count("checkout_sessions")
+	const n = 20
+	recs := make([]*httptest.ResponseRecorder, n)
+	var wg sync.WaitGroup
+	for i := range n {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			recs[i] = sh.call(h, "POST", "/checkout_sessions", key, oneTee)
+		}()
+	}
+	wg.Wait()
+	replays := 0
+	for i, rec := range recs {
+		if rec.Code != 201 || rec.Body.String() != recs[0].Body.String() {
+			t.Fatalf("request %d: %d %s", i, rec.Code, rec.Body)
+		}
+		if rec.Header().Get("Idempotent-Replayed") == "true" {
+			replays++
+		}
+	}
+	if got := sh.count("checkout_sessions") - before; got != 1 || replays != n-1 {
+		t.Fatalf("%d sessions made, %d replays, want 1 and %d", got, replays, n-1)
+	}
+}
+
+func TestCheckoutAuth(t *testing.T) {
+	sh := newShop(t, "key-a", "key-b")
+
+	t.Run("a missing or wrong key is 401 and creates nothing", func(t *testing.T) {
+		for _, auth := range []string{"", "Bearer wrong"} {
+			if rec := sh.do("POST", "/checkout_sessions", "auth-1", oneTee, "Authorization", auth); rec.Code != 401 {
+				t.Fatalf("%q: %d", auth, rec.Code)
+			}
+		}
+		if sh.count("checkout_sessions") != 0 {
+			t.Fatal("a session was made without a key")
+		}
+	})
+
+	t.Run("either key works, and the same Idempotency-Key from two callers is two requests", func(t *testing.T) {
+		a := sh.decode(sh.do("POST", "/checkout_sessions", "shared-key", oneTee, "Authorization", "Bearer key-a"), 201)
+		b := sh.decode(sh.do("POST", "/checkout_sessions", "shared-key", oneTee, "Authorization", "Bearer key-b"), 201)
+		if a.ID == b.ID {
+			t.Fatal("two callers shared one reply")
+		}
+		var raw int
+		if err := sh.pool.QueryRow(context.Background(), `select count(*) from idempotency where caller like '%key-%'`).Scan(&raw); err != nil || raw != 0 {
+			t.Fatalf("an API key is stored in the idempotency table: %d %v", raw, err)
+		}
+	})
+}

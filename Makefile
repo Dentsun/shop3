@@ -33,6 +33,7 @@ tools:
 gen:
 	@ran=0; \
 	if [ -e sqlc.yaml ]; then sqlc generate; ran=1; fi; \
+	if [ -e internal/api/oapi-codegen.yaml ]; then oapi-codegen -config internal/api/oapi-codegen.yaml internal/api/openapi.yaml; ran=1; fi; \
 	if [ $$ran = 0 ]; then echo "gen: no generator configs yet, nothing to do"; fi
 
 # Fails when generating changes any file.

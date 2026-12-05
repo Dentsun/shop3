@@ -26,7 +26,7 @@ func TestUp_Integration_SecondRunIsANoOp(t *testing.T) {
 func TestUp_Integration_ConcurrentStartsApplyEachMigrationOnce(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.New(t)
-	if _, err := pool.Exec(ctx, `drop table products; drop table goose_db_version`); err != nil {
+	if _, err := pool.Exec(ctx, `drop table idempotency; drop table checkout_sessions; drop table products; drop table goose_db_version`); err != nil {
 		t.Fatal(err)
 	}
 	const shops = 12
@@ -60,11 +60,11 @@ func TestUp_Integration_ConcurrentStartsApplyEachMigrationOnce(t *testing.T) {
 		}
 	}
 	var applied int
-	if err := pool.QueryRow(ctx, `select count(*) from goose_db_version where version_id = 1 and is_applied`).Scan(&applied); err != nil {
+	if err := pool.QueryRow(ctx, `select count(*) from goose_db_version where version_id in (1, 2) and is_applied`).Scan(&applied); err != nil {
 		t.Fatal(err)
 	}
-	if applied != 1 {
-		t.Fatalf("version 1 applied %d times, want 1", applied)
+	if applied != 2 {
+		t.Fatalf("versions 1 and 2 have %d applied rows, want 2 (each once)", applied)
 	}
 	if _, err := pool.Exec(ctx, `select 1 from products limit 1`); err != nil {
 		t.Fatalf("products table: %v", err)
