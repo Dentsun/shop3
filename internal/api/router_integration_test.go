@@ -31,7 +31,7 @@ func TestReadyz_Integration_FollowsPostgres(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(pool.Close)
-	router := NewRouter(pool)
+	router := NewRouter(pool, nil)
 
 	if rec := get(router, "/readyz"); rec.Code != http.StatusOK {
 		t.Fatalf("with Postgres up: status %d, want 200", rec.Code)

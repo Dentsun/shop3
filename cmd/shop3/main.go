@@ -16,7 +16,9 @@ import (
 
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Dentsun/shop3/db/migrations"
 	"github.com/Dentsun/shop3/internal/api"
+	"github.com/Dentsun/shop3/internal/catalog"
 	"github.com/Dentsun/shop3/internal/config"
 	"github.com/Dentsun/shop3/internal/telemetry"
 )
@@ -24,6 +26,7 @@ import (
 const (
 	shutdownTimeout          = 10 * time.Second
 	telemetryShutdownTimeout = 5 * time.Second
+	startupTimeout           = 30 * time.Second
 )
 
 func main() {
@@ -52,16 +55,23 @@ func run() error {
 		_ = shutdownTelemetry(c)
 	}()
 
-	// pgxpool.New does not dial, so a down database shows in /readyz instead of failing the start.
+	// pgxpool.New does not dial; the migration below is the first connection, so a down database fails the start.
 	pool, err := pgxpool.New(ctx, cfg.DatabaseURL)
 	if err != nil {
 		return errors.New("database pool: invalid SHOP3_DATABASE_URL")
 	}
 	defer pool.Close()
 
+	store := catalog.NewStore(pool)
+	seeded, err := prepareDatabase(ctx, pool, store)
+	if err != nil {
+		return err
+	}
+	slog.Info("catalog seeded", "products", seeded)
+
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
-		Handler:           api.NewRouter(pool, telemetry.Middleware),
+		Handler:           api.NewRouter(pool, store, telemetry.Middleware),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)
@@ -78,4 +88,21 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// prepareDatabase migrates the schema and seeds the catalog, returning the number of products in the seed file.
+func prepareDatabase(ctx context.Context, pool *pgxpool.Pool, store *catalog.Store) (int, error) {
+	ctx, cancel := context.WithTimeout(ctx, startupTimeout)
+	defer cancel()
+	if err := migrations.Up(ctx, pool); err != nil {
+		return 0, err
+	}
+	products, err := catalog.Embedded()
+	if err != nil {
+		return 0, err
+	}
+	if err := store.Seed(ctx, products); err != nil {
+		return 0, err
+	}
+	return len(products), nil
 }
