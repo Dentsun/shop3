@@ -296,7 +296,8 @@ func TestCreate_TwentyConcurrentCallsWithOneKeyMakeOneSession(t *testing.T) {
 			t.Errorf("call %d: %s", i, text(res))
 			return
 		}
-		ids[i] = res.StructuredContent.(map[string]any)["id"].(string)
+		body, _ := res.StructuredContent.(map[string]any)
+		ids[i], _ = body["id"].(string)
 	})
 	for _, id := range ids {
 		if id == "" || id != ids[0] {

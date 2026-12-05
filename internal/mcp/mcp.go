@@ -175,6 +175,7 @@ func (t *tools) update(ctx context.Context, _ *sdk.CallToolRequest, in updateArg
 // change runs fn in a transaction and returns the session body. With a key it runs once per (route, key) however
 // often and however concurrently it is called, on the same claim the REST routes use (ADR 0021); without one it
 // runs on every call. fingerprint identifies the normalized request, so a key reused with other items is refused.
+// shortcut: no rate limit or purge on /mcp, add a per-address limit or a purge of expired sessions and old idempotency rows before exposure beyond a demo
 func (t *tools) change(ctx context.Context, tool, route, key string, fingerprint any, fn func(pgx.Tx) (checkout.Session, error)) (json.RawMessage, error) {
 	run := func(tx pgx.Tx) (idempotency.Reply, error) {
 		s, err := fn(tx)
