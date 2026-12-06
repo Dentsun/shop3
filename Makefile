@@ -19,6 +19,9 @@ COMPOSE_E2E := $(COMPOSE) -p shop3-e2e
 
 RACE ?=
 
+# Per test binary. Go's default is 10m, the same as the agent shell's cap, so a hang was cut off before Go could print where it hung.
+TEST_TIMEOUT ?= 5m
+
 .PHONY: help tools gen check-gen lint test test-contracts test-int up down demo test-e2e smoke-testnet
 
 help:
@@ -55,7 +58,7 @@ lint:
 
 # -race needs cgo, so it is off by default and on in CI: RACE=1 make test
 test:
-	go test $(if $(filter 1,$(RACE)),-race) ./...
+	go test -timeout $(TEST_TIMEOUT) $(if $(filter 1,$(RACE)),-race) ./...
 
 # forge-std and OpenZeppelin are submodules (ADR 0016); these rules check them out on a fresh clone.
 CONTRACT_LIBS := contracts/lib/forge-std/src/Test.sol contracts/lib/openzeppelin-contracts/contracts/token/ERC721/ERC721.sol
@@ -72,7 +75,7 @@ test-contracts: $(CONTRACT_LIBS)
 	docker run --rm shop3-contracts-test
 
 test-int: test-contracts
-	go test -tags integration -count=1 ./...
+	go test -timeout $(TEST_TIMEOUT) -tags integration -count=1 ./...
 
 # The deploy log's summary line (token and ShopNFT addresses) is printed even when `up --wait` fails, and the exit status is kept.
 up: $(CONTRACT_LIBS)
