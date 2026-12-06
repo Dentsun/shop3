@@ -17,13 +17,13 @@ import (
 	"time"
 
 	"github.com/ethereum/go-ethereum/common"
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dentsun/shop3/internal/catalog"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/db"
+	"github.com/Dentsun/shop3/internal/ids"
 	"github.com/Dentsun/shop3/internal/orders"
 	"github.com/Dentsun/shop3/internal/x402"
 )
@@ -178,11 +178,11 @@ func (s *Service) repeat(ctx context.Context, in Input) (Result, error) {
 // record is the single point where a payment is accepted: the payment and its order commit together, or the
 // (payer, nonce) was recorded before and nothing is written.
 func (s *Service) record(ctx context.Context, in Input) (id string, created bool, err error) {
-	id, err = newID("pay_")
+	id, err = ids.New("pay_")
 	if err != nil {
 		return "", false, err
 	}
-	orderID, err := newID("ord_")
+	orderID, err := ids.New("ord_")
 	if err != nil {
 		return "", false, err
 	}
@@ -613,14 +613,6 @@ func productNumber(slug string) (uint64, error) {
 	}
 	n, _ := strconv.ParseUint(m[1], 10, 64)
 	return n, nil
-}
-
-func newID(prefix string) (string, error) {
-	u, err := uuid.NewV7()
-	if err != nil {
-		return "", fmt.Errorf("%sid: %w", prefix, err)
-	}
-	return prefix + hex.EncodeToString(u[:]), nil
 }
 
 func deref(s *string) string {

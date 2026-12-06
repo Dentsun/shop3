@@ -41,6 +41,7 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0026 The Base Sepolia smoke script, and bounded log lookups
 - 0028 Hazards: what each test switch does
 - 0031 Hazards: the switches API and how they are wired
+- 0033 The page sits in front of the router, and the checkout contract test shares the rig's validator
 
 ## Sprint 2 decisions
 

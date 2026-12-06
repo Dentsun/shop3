@@ -1,0 +1,9 @@
+body { font: 16px/1.5 system-ui, sans-serif; margin: 0; color: #1b1b1f; background: #fafafa; }
+header { padding: .75rem 1.5rem; background: #1b1b1f; color: #fff; font-weight: 600; }
+main { max-width: 56rem; margin: 1.5rem auto; padding: 0 1.5rem; }
+h1 { font-size: 1.5rem; }
+h2 { font-size: 1.15rem; margin-top: 2rem; }
+table { border-collapse: collapse; width: 100%; background: #fff; border: 1px solid #d8d8de; border-radius: 6px; }
+th, td { text-align: left; padding: .5rem .75rem; border-bottom: 1px solid #e8e8ee; vertical-align: top; }
+code { background: #eee; padding: .1rem .3rem; border-radius: 3px; word-break: break-all; }
+.hint { color: #5a5a66; font-size: .9rem; }

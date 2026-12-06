@@ -7,7 +7,6 @@ import (
 	"context"
 	"crypto/hmac"
 	"crypto/sha256"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,7 +14,6 @@ import (
 	"regexp"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
@@ -23,6 +21,7 @@ import (
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/db"
+	"github.com/Dentsun/shop3/internal/ids"
 )
 
 const (
@@ -220,7 +219,7 @@ func (s *Service) Complete(ctx context.Context, tx pgx.Tx, in CompleteInput) (Re
 // hold every other connection (they are not behind the gate), so the wait for a connection is bounded: a timeout
 // rolls back and frees the row.
 func (s *Service) recordIntent(ctx context.Context, sess checkout.Session, key, token string) (db.Payment, error) {
-	id, err := newID("pay_")
+	id, err := ids.New("pay_")
 	if err != nil {
 		return db.Payment{}, err
 	}
@@ -286,7 +285,7 @@ func (s *Service) approve(ctx context.Context, tx pgx.Tx, sess checkout.Session,
 		return s.settle(ctx, tx, sess, pay, paymentReversed, res.ResponseCode, Refused, PaymentResult{TokenRejected: true, Reversed: true})
 	}
 
-	orderID, err := newID("ord_")
+	orderID, err := ids.New("ord_")
 	if err != nil {
 		return Result{}, err
 	}
@@ -538,13 +537,4 @@ func derefInt(n *int64) int64 {
 		return 0
 	}
 	return *n
-}
-
-// newID returns prefix and a UUIDv7 in 32 hex digits.
-func newID(prefix string) (string, error) {
-	u, err := uuid.NewV7()
-	if err != nil {
-		return "", fmt.Errorf("%sid: %w", prefix, err)
-	}
-	return prefix + hex.EncodeToString(u[:]), nil
 }

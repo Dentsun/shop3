@@ -42,3 +42,7 @@ update orders set status = 'canceled', updated_at = @now where id = @id and kind
 
 -- name: DeliverNFTOrder :execrows
 update orders set status = 'delivered', token_id = @token_id, updated_at = @now where id = @id and kind = 'nft' and status = 'paid';
+
+-- name: ListRecentOrders :many
+-- Explicit columns: the page that shows these rows must never be able to read deliver_to or the card fields.
+select id, kind, status, total_minor, total_base, created_at from orders order by created_at desc, id desc limit @max_rows::int;
