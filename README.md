@@ -2,7 +2,7 @@
 
 A storefront built for AI agents. Any MCP client can browse it and start a checkout, any card can pay for goods through its acquirer, and any x402 wallet can buy its NFTs. It knows nothing about any agent gateway or card issuer: its only outside connections are an acquirer and a chain.
 
-> Status: foundations, the catalog, checkout sessions, the built-in mock acquirer, paying and orders for goods, and the MCP server. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel, complete), orders (read, ship), the MCP tools at `/mcp`, the merchant descriptor and the mock acquirer under `/mock-acquirer`. The NFT purchase route answers 402, verifies a signed payment, settles it on the chain and mints the token, and `GET /v1/nfts/metadata/{tokenId}` serves the token's metadata; the `network-sim` adapter is not built yet. Testnet only, no real cards or money.
+> Status: foundations, the catalog, checkout sessions, the built-in mock acquirer, paying and orders for goods, and the MCP server. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel, complete), orders (read, ship), the MCP tools at `/mcp`, the merchant descriptor and the mock acquirer under `/mock-acquirer`. The NFT purchase route answers 402, verifies a signed payment, settles it on the chain and mints the token, and `GET /v1/nfts/metadata/{tokenId}` serves the token's metadata; with `SHOP3_ACQUIRER=network-sim` the same HTTP client calls Drizzle's simulated network instead of the mock. Testnet only, no real cards or money.
 
 ## What it will sell
 
@@ -189,6 +189,27 @@ Test cards, one per rule. A decline is `200` with `approved: false`; a refused t
 
 Any other card number is `422 invalid_card`. The mock keeps no card number. The token table holds only a hash of the token; the stored reply used for repeats holds the token until it expires, and the next token request deletes it.
 
+## Against network-sim
+
+`SHOP3_ACQUIRER=network-sim` points the shop at Drizzle's simulated card network instead of the mock (ADR 0034). It is the same HTTP client, so the shop builds no mock and serves no `/mock-acquirer`; a payer gets a token from `network-sim` itself, at `SHOP3_ACQUIRER_URL` plus `/v1/acquirer/payment_tokens`. The merchant is `SHOP30000000001` and the default `SHOP3_ACQUIRER_API_KEY` is `network-sim`'s default key for it.
+
+```sh
+SHOP3_ACQUIRER=network-sim SHOP3_ACQUIRER_URL=http://127.0.0.1:8091 go run ./cmd/shop3
+```
+
+A `503` or a lost reply from `network-sim` is `acquirer_unavailable`: nothing is stored under the key, and the reconciler resends the same request under the same key. A refusal such as `422 token_rejected` or `404 not_found` is the acquirer's answer and is not retried by the client.
+
+The live check runs the acquirer contract suite and one card checkout against a running Drizzle stack (ADR 0030). In the `drizzle-and-pour` repository start the services, make a funded card, and run the integration tests here with the two variables set:
+
+```sh
+make up STACKS="postgres kafka temporal services"          # in drizzle-and-pour
+export SHOP3_ACQUIRER_CONTRACT_URL=http://127.0.0.1:8091   # network-sim's address
+export SHOP3_LIVE_CARD=$(DRIZZLECTL=/path/to/drizzlectl bash scripts/live-card.sh)   # PAN:YYMM, funded 1000.00
+go test -tags integration -count=1 ./test/contracts/ -run 'TestLive|TestNetworksim'
+```
+
+Without `SHOP3_ACQUIRER_CONTRACT_URL` those tests skip, so `make test-int` passes with nothing running. They change `network-sim`'s state (holds, a capture and a refund), so use a throwaway stack.
+
 ## Buying an NFT over x402
 
 Each NFT's `purchase_url` is `POST /v1/nfts/{id}/purchase`, protected by x402 version 2 with the exact scheme. It takes no `Idempotency-Key`: a signed payment is its own key. An optional body `{"deliver_to": "0x..."}` names who receives the NFT (the payer by default).
@@ -251,8 +272,9 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |
 | `SHOP3_MCC` | `5651` | The merchant category code, four digits, published by `GET /v1/merchant` |
-| `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider. `network-sim` is not built yet: the shop exits at start with it |
-| `SHOP3_ACQUIRER_API_KEY` | a development value | The shop's merchant API key at the acquirer. The mock accepts it. Never logged |
+| `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider. `network-sim` makes the shop call Drizzle's simulated network at `SHOP3_ACQUIRER_URL` and mount no `/mock-acquirer` ([how](#against-network-sim), ADR 0034) |
+| `SHOP3_ACQUIRER_URL` | none | `network-sim`'s base URL, before `/v1/acquirer` (for example `http://127.0.0.1:8091`). Required with `SHOP3_ACQUIRER=network-sim`, http or https; ignored for the mock. Never logged |
+| `SHOP3_ACQUIRER_API_KEY` | a development value | The shop's merchant API key at the acquirer. The mock accepts it, and so does `network-sim`'s default setup (merchant `SHOP30000000001`). Never logged |
 | `SHOP3_ADMIN_KEY` | none | Bearer key for the ship and refund routes and the test hazard routes. Empty: they answer 401 to everyone. Never logged |
 | `SHOP3_SHIP_DELAY` | `10` | Whole seconds a paid goods order waits before the shop ships it |
 | `SHOP3_PUBLIC_URL` | `http://localhost:8082` | The shop's own address as a payer sees it (http or https, no trailing slash); order permalinks, NFT purchase URLs and the descriptor start with it |
