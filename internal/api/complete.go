@@ -74,13 +74,13 @@ func (c *Checkout) completeReply(res orders.Result, err error) (idempotency.Repl
 	}
 	switch res.Outcome {
 	case orders.NotReady:
-		return jsonReply(http.StatusConflict, toWire(res.Session))
+		return jsonReply(http.StatusConflict, SessionBody(res.Session))
 	case orders.Unavailable:
 		return jsonReply(http.StatusServiceUnavailable, Error{
 			Type: ServiceUnavailable, Code: "acquirer_unavailable", Message: "the card acquirer did not answer; repeat the request with the same Idempotency-Key",
 		})
 	}
-	out := completeBody{CheckoutSession: toWire(res.Session)}
+	out := completeBody{CheckoutSession: SessionBody(res.Session)}
 	pr := res.Payment
 	out.PaymentResult.Approved = pr.Approved
 	out.PaymentResult.ResponseCode = optional(pr.ResponseCode)

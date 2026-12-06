@@ -51,7 +51,7 @@ func sampleProducts() []catalog.Product {
 
 func TestListProducts_PassesFilterToCatalog(t *testing.T) {
 	fake := &fakeCatalog{products: sampleProducts()}
-	rec := get(NewRouter(&fakePinger{}, fake, nil, nil, nil), "/v1/products?q=black+tee&kind=goods&max_price_minor=3000&ignored=1")
+	rec := get(NewRouter(&fakePinger{}, fake, nil, nil, nil, nil, nil), "/v1/products?q=black+tee&kind=goods&max_price_minor=3000&ignored=1")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
 	}
@@ -90,7 +90,7 @@ func TestListProducts_PassesFilterToCatalog(t *testing.T) {
 }
 
 func TestListProducts_EmptyResultIsEmptyArray(t *testing.T) {
-	rec := get(NewRouter(&fakePinger{}, &fakeCatalog{}, nil, nil, nil), "/v1/products")
+	rec := get(NewRouter(&fakePinger{}, &fakeCatalog{}, nil, nil, nil, nil, nil), "/v1/products")
 	if rec.Code != http.StatusOK || strings.TrimSpace(rec.Body.String()) != `{"products":[]}` {
 		t.Fatalf("got %d %q", rec.Code, rec.Body)
 	}
@@ -105,7 +105,7 @@ func TestListProducts_400OnBadQuery(t *testing.T) {
 	}
 	for _, query := range cases {
 		t.Run(query, func(t *testing.T) {
-			rec := get(NewRouter(&fakePinger{}, &fakeCatalog{products: sampleProducts()}, nil, nil, nil), "/v1/products?"+query)
+			rec := get(NewRouter(&fakePinger{}, &fakeCatalog{products: sampleProducts()}, nil, nil, nil, nil, nil), "/v1/products?"+query)
 			if rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), `"error":"invalid_request"`) {
 				t.Fatalf("got %d %s", rec.Code, rec.Body)
 			}
@@ -118,14 +118,14 @@ func TestListProducts_400OnBadQuery(t *testing.T) {
 
 func TestListProducts_EmptyParameterCountsAsAbsent(t *testing.T) {
 	fake := &fakeCatalog{}
-	rec := get(NewRouter(&fakePinger{}, fake, nil, nil, nil), "/v1/products?q=&kind=&max_price_minor=&max_price_base=")
+	rec := get(NewRouter(&fakePinger{}, fake, nil, nil, nil, nil, nil), "/v1/products?q=&kind=&max_price_minor=&max_price_base=")
 	if rec.Code != http.StatusOK || !reflect.DeepEqual(fake.filter, catalog.Filter{}) {
 		t.Fatalf("got %d, filter %+v", rec.Code, fake.filter)
 	}
 }
 
 func TestGetProduct_200And404(t *testing.T) {
-	router := NewRouter(&fakePinger{}, &fakeCatalog{products: sampleProducts()}, nil, nil, nil)
+	router := NewRouter(&fakePinger{}, &fakeCatalog{products: sampleProducts()}, nil, nil, nil, nil, nil)
 	rec := get(router, "/v1/products/tee-black-m")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status %d: %s", rec.Code, rec.Body)
@@ -141,7 +141,7 @@ func TestGetProduct_200And404(t *testing.T) {
 }
 
 func TestProducts_500HidesTheError(t *testing.T) {
-	router := NewRouter(&fakePinger{}, &fakeCatalog{err: errors.New("dial tcp: secret-host refused")}, nil, nil, nil)
+	router := NewRouter(&fakePinger{}, &fakeCatalog{err: errors.New("dial tcp: secret-host refused")}, nil, nil, nil, nil, nil)
 	for _, path := range []string{"/v1/products", "/v1/products/tee-black-m"} {
 		rec := get(router, path)
 		if rec.Code != http.StatusInternalServerError || !strings.Contains(rec.Body.String(), `"error":"internal_error"`) {

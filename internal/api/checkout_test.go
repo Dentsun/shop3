@@ -15,7 +15,7 @@ import (
 // These tests cover what the checkout routes decide before they touch the database, so the pool is nil.
 func checkoutRouter(apiKeys ...string) http.Handler {
 	svc := checkout.NewService(clock.System{}, "SHOP30000000001", "mock")
-	return NewRouter(&fakePinger{}, nil, NewCheckout(svc, nil, nil, apiKeys), nil, nil)
+	return NewRouter(&fakePinger{}, nil, NewCheckout(svc, nil, nil, apiKeys), nil, nil, nil, nil)
 }
 
 type acpError struct {
@@ -134,7 +134,7 @@ func TestToWire_HasEveryRequiredKeyAndNoNulls(t *testing.T) {
 	full.Messages = []checkout.Message{{Code: "not_found", Content: "no product x", Param: "$.line_items[1]"}}
 
 	for name, s := range map[string]checkout.Session{"empty": empty, "full": full} {
-		raw, err := json.Marshal(toWire(s))
+		raw, err := json.Marshal(SessionBody(s))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -172,7 +172,7 @@ func TestToWire_HasEveryRequiredKeyAndNoNulls(t *testing.T) {
 			Amount int64  `json:"amount"`
 		} `json:"totals"`
 	}
-	raw, _ := json.Marshal(toWire(full))
+	raw, _ := json.Marshal(SessionBody(full))
 	_ = json.Unmarshal(raw, &doc)
 	if doc.Totals[len(doc.Totals)-1].Type != "total" || doc.Totals[len(doc.Totals)-1].Amount != 7000 ||
 		doc.LineItems[0].Quantity != 2 || doc.LineItems[0].Totals[1].Amount != 7000 {

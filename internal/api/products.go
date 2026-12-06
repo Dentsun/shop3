@@ -20,7 +20,8 @@ type Catalog interface {
 	Get(ctx context.Context, id string) (catalog.Product, error)
 }
 
-type productJSON struct {
+// ProductJSON is the product body REST and MCP both return.
+type ProductJSON struct {
 	ID          string `json:"id"`
 	Kind        string `json:"kind"`
 	Name        string `json:"name"`
@@ -32,8 +33,9 @@ type productJSON struct {
 	Image       string `json:"image,omitempty"`
 }
 
-func toJSON(p catalog.Product) productJSON {
-	return productJSON{
+// ProductBody maps a product to its body.
+func ProductBody(p catalog.Product) ProductJSON {
+	return ProductJSON{
 		ID: p.ID, Kind: p.Kind, Name: p.Name, Description: p.Description, Category: p.Category,
 		PriceMinor: p.PriceMinor, PriceBase: p.PriceBase, Currency: p.Currency(), Image: p.Image,
 	}
@@ -51,11 +53,11 @@ func mountProducts(r chi.Router, products Catalog) {
 			writeCatalogError(w, req, err)
 			return
 		}
-		out := make([]productJSON, 0, len(found))
+		out := make([]ProductJSON, 0, len(found))
 		for _, p := range found {
-			out = append(out, toJSON(p))
+			out = append(out, ProductBody(p))
 		}
-		writeJSON(w, http.StatusOK, map[string][]productJSON{"products": out})
+		writeJSON(w, http.StatusOK, map[string][]ProductJSON{"products": out})
 	})
 	r.Get("/v1/products/{id}", func(w http.ResponseWriter, req *http.Request) {
 		p, err := products.Get(req.Context(), chi.URLParam(req, "id"))
@@ -63,7 +65,7 @@ func mountProducts(r chi.Router, products Catalog) {
 			writeCatalogError(w, req, err)
 			return
 		}
-		writeJSON(w, http.StatusOK, toJSON(p))
+		writeJSON(w, http.StatusOK, ProductBody(p))
 	})
 }
 

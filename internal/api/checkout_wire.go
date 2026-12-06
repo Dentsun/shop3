@@ -17,8 +17,8 @@ const (
 	handlerCardURL   = "https://acp.dev/schemas/handlers/tokenized.card/instrument.json"
 )
 
-// toWire maps a session to the ACP body. Slices are never nil, so empty lists serialize as [] and not null.
-func toWire(s checkout.Session) CheckoutSession {
+// SessionBody maps a session to the ACP body, the one REST and MCP both return. Slices are never nil, so empty lists serialize as [] and not null.
+func SessionBody(s checkout.Session) CheckoutSession {
 	lines := make([]LineItem, 0, len(s.Items))
 	for _, it := range s.Items {
 		lineTotal := it.UnitAmount * int64(it.Quantity)

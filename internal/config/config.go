@@ -11,21 +11,28 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
+	"unicode/utf8"
 )
 
 const (
-	defaultDatabaseURL = "postgres://shop3:shop3@localhost:5434/shop3?sslmode=disable" //nolint:gosec // local development default, matches Compose
-	defaultHTTPPort    = 8082
-	defaultMerchantID  = "SHOP30000000001"
-	defaultAcquirerKey = "dev-acquirer-key-not-a-secret-0000" //nolint:gosec // local development default; env.example and the e2e test use it
-	maxMerchantIDLen   = 15                                   // ISO 8583 field 42
-	defaultShipDelay   = 10 * time.Second
-	maxShipDelay       = 24 * time.Hour
-	defaultPublicURL   = "http://localhost:8082"
+	defaultDatabaseURL  = "postgres://shop3:shop3@localhost:5434/shop3?sslmode=disable" //nolint:gosec // local development default, matches Compose
+	defaultHTTPPort     = 8082
+	defaultMerchantID   = "SHOP30000000001"
+	defaultAcquirerKey  = "dev-acquirer-key-not-a-secret-0000" //nolint:gosec // local development default; env.example and the e2e test use it
+	maxMerchantIDLen    = 15                                   // ISO 8583 field 42
+	defaultShipDelay    = 10 * time.Second
+	maxShipDelay        = 24 * time.Hour
+	defaultPublicURL    = "http://localhost:8082"
+	defaultMerchantName = "Shop3"
+	defaultMCC          = "5651" // clothing stores
+	maxMerchantNameLen  = 100
 )
 
 // merchantIDPattern is the acquirer contract's MerchantId: no leading or trailing space.
 var merchantIDPattern = regexp.MustCompile(`^\S(.*\S)?$`)
+
+var mccPattern = regexp.MustCompile(`^[0-9]{4}$`)
 
 // Config holds the validated settings. Its print forms leave out DatabaseURL, which carries a password,
 // APIKeys, AcquirerAPIKey and AdminKey.
@@ -47,6 +54,9 @@ type Config struct {
 	AdminKey string
 	// PublicURL is the shop's address as a payer sees it, without a trailing slash; order permalinks start with it.
 	PublicURL string
+	// MerchantName and MCC (the four-digit merchant category code) are published by GET /v1/merchant.
+	MerchantName string
+	MCC          string
 }
 
 // Load reads and validates the environment. Errors name the variable and never echo the database URL or a key.
@@ -56,6 +66,7 @@ func Load() (Config, error) {
 		MerchantID: envOr("SHOP3_MERCHANT_ID", defaultMerchantID), Acquirer: envOr("SHOP3_ACQUIRER", "mock"),
 		AcquirerAPIKey: envOr("SHOP3_ACQUIRER_API_KEY", defaultAcquirerKey),
 		ShipDelay:      defaultShipDelay, AdminKey: os.Getenv("SHOP3_ADMIN_KEY"),
+		MerchantName: envOr("SHOP3_MERCHANT_NAME", defaultMerchantName), MCC: envOr("SHOP3_MCC", defaultMCC),
 	}
 	for _, key := range strings.Split(os.Getenv("SHOP3_API_KEYS"), ",") {
 		if key = strings.TrimSpace(key); key != "" {
@@ -64,6 +75,13 @@ func Load() (Config, error) {
 	}
 	if len(cfg.MerchantID) > maxMerchantIDLen || !merchantIDPattern.MatchString(cfg.MerchantID) {
 		return Config{}, fmt.Errorf("SHOP3_MERCHANT_ID must be 1 to %d characters with no leading or trailing space", maxMerchantIDLen)
+	}
+	cfg.MerchantName = strings.TrimSpace(cfg.MerchantName)
+	if name := cfg.MerchantName; name == "" || utf8.RuneCountInString(name) > maxMerchantNameLen || strings.IndexFunc(name, unicode.IsControl) >= 0 {
+		return Config{}, fmt.Errorf("SHOP3_MERCHANT_NAME must be 1 to %d characters with no control characters", maxMerchantNameLen)
+	}
+	if !mccPattern.MatchString(cfg.MCC) {
+		return Config{}, errors.New("SHOP3_MCC must be four digits")
 	}
 	if cfg.Acquirer != "mock" && cfg.Acquirer != "network-sim" {
 		return Config{}, fmt.Errorf("SHOP3_ACQUIRER must be mock or network-sim, got %q", cfg.Acquirer)

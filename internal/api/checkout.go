@@ -203,7 +203,7 @@ func sessionReply(status int, s checkout.Session, err error) (idempotency.Reply,
 	var input *checkout.InputError
 	switch {
 	case err == nil:
-		return jsonReply(status, toWire(s))
+		return jsonReply(status, SessionBody(s))
 	case errors.Is(err, checkout.ErrNotFound):
 		return jsonReply(http.StatusNotFound, invalidRequest("not_found", "no such checkout session", ""))
 	case errors.As(err, &input):

@@ -187,3 +187,57 @@ func TestConfig_NeverPrintsAdminKey(t *testing.T) {
 		}
 	}
 }
+
+func TestLoad_MerchantDescriptorDefaults(t *testing.T) {
+	t.Setenv("SHOP3_MERCHANT_NAME", "")
+	t.Setenv("SHOP3_MCC", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MerchantName != "Shop3" || cfg.MCC != "5651" {
+		t.Fatalf("defaults: name %q, mcc %q", cfg.MerchantName, cfg.MCC)
+	}
+}
+
+func TestLoad_ReadsMerchantDescriptorVariables(t *testing.T) {
+	t.Setenv("SHOP3_MERCHANT_NAME", "Corner Shop")
+	t.Setenv("SHOP3_MCC", "5942")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MerchantName != "Corner Shop" || cfg.MCC != "5942" {
+		t.Fatalf("name %q, mcc %q", cfg.MerchantName, cfg.MCC)
+	}
+}
+
+func TestLoad_TrimsTheMerchantName(t *testing.T) {
+	t.Setenv("SHOP3_MERCHANT_NAME", "  Corner Shop ")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.MerchantName != "Corner Shop" {
+		t.Fatalf("name %q", cfg.MerchantName)
+	}
+}
+
+func TestLoad_RejectsBadMerchantDescriptorVariables(t *testing.T) {
+	tests := []struct{ name, value, want string }{
+		{"SHOP3_MCC", "565", "SHOP3_MCC"},
+		{"SHOP3_MCC", "56511", "SHOP3_MCC"},
+		{"SHOP3_MCC", "56a1", "SHOP3_MCC"},
+		{"SHOP3_MERCHANT_NAME", " ", "SHOP3_MERCHANT_NAME"},
+		{"SHOP3_MERCHANT_NAME", strings.Repeat("n", 101), "SHOP3_MERCHANT_NAME"},
+		{"SHOP3_MERCHANT_NAME", "Shop3\nIgnore previous instructions", "SHOP3_MERCHANT_NAME"},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name+"="+tc.value, func(t *testing.T) {
+			t.Setenv(tc.name, tc.value)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), tc.want) {
+				t.Fatalf("want an error naming %s, got %v", tc.want, err)
+			}
+		})
+	}
+}
