@@ -21,6 +21,7 @@ import (
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/dbtest"
+	"github.com/Dentsun/shop3/internal/faults"
 	"github.com/Dentsun/shop3/internal/orders"
 )
 
@@ -50,6 +51,8 @@ type shopOptions struct {
 	apiKeys  []string
 	adminKey string
 	wrap     func(acquirer.Acquirer) acquirer.Acquirer
+	// faults, when set, is wired into the sessions, the orders routes (which serve /v1/faults) and the acquirer.
+	faults *faults.Switches
 }
 
 // spy decorates the acquirer. A hook replaces the call it names; the inner acquirer is the real mock.
@@ -57,8 +60,12 @@ type spy struct {
 	acquirer.Acquirer
 	authorizeHook func(ctx context.Context, inner acquirer.Acquirer, r acquirer.AuthRequest) (acquirer.AuthResult, error)
 	captureHook   func(ctx context.Context, inner acquirer.Acquirer, lifecycleID string) error
+	reverseHook   func(ctx context.Context, inner acquirer.Acquirer, lifecycleID string) error
+	refundHook    func(ctx context.Context, inner acquirer.Acquirer, lifecycleID string) error
 	authorizes    atomic.Int64
 	captures      atomic.Int64
+	reverses      atomic.Int64
+	refunds       atomic.Int64
 	lastAuth      atomic.Pointer[acquirer.AuthRequest]
 	captureKeys   sync.Map // every key a capture was sent with
 }
@@ -83,6 +90,26 @@ func (s *spy) Capture(ctx context.Context, lifecycleID string, amountMinor int64
 	return s.Acquirer.Capture(ctx, lifecycleID, amountMinor, final, key)
 }
 
+func (s *spy) Reverse(ctx context.Context, lifecycleID, key string) error {
+	s.reverses.Add(1)
+	if s.reverseHook != nil {
+		if err := s.reverseHook(ctx, s.Acquirer, lifecycleID); err != nil {
+			return err
+		}
+	}
+	return s.Acquirer.Reverse(ctx, lifecycleID, key)
+}
+
+func (s *spy) Refund(ctx context.Context, lifecycleID string, amountMinor int64, key string) (acquirer.RefundResult, error) {
+	s.refunds.Add(1)
+	if s.refundHook != nil {
+		if err := s.refundHook(ctx, s.Acquirer, lifecycleID); err != nil {
+			return acquirer.RefundResult{}, err
+		}
+	}
+	return s.Acquirer.Refund(ctx, lifecycleID, amountMinor, key)
+}
+
 func (sh *shop) build(pool *pgxpool.Pool, o shopOptions) stack {
 	sh.t.Helper()
 	handler := mock.New(pool, sh.clock, mock.Config{MerchantID: testMerchant, APIKey: testAcqKey})
@@ -92,10 +119,13 @@ func (sh *shop) build(pool *pgxpool.Pool, o shopOptions) stack {
 	if o.wrap != nil {
 		acq = o.wrap(sp)
 	}
-	sessions := checkout.NewService(sh.clock, testMerchant, "mock")
+	if o.faults != nil {
+		acq = faults.WrapAcquirer(acq, o.faults)
+	}
+	sessions := checkout.NewService(sh.clock, testMerchant, "mock").WithFaults(o.faults)
 	svc := orders.NewService(pool, sh.clock, sessions, acq, orders.Config{PublicURL: testPublicURL, ShipDelay: testShipDelay, FingerprintSecret: testAcqKey})
 	return stack{
-		router: NewRouter(pool, nil, NewCheckout(sessions, svc, pool, o.apiKeys), NewOrders(svc, pool, o.adminKey), nil, nil, nil, nil),
+		router: NewRouter(pool, nil, NewCheckout(sessions, svc, pool, o.apiKeys), NewOrders(svc, pool, o.adminKey).WithFaults(o.faults), nil, nil, nil, nil),
 		orders: svc, mock: handler, acq: sp,
 	}
 }

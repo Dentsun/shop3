@@ -164,11 +164,13 @@ paths:
         '404':
           $ref: '#/components/responses/NotFound'
         '409':
-          description: The session is not ready_for_payment (completed, canceled, expired or not ready). The body is the session.
+          description: >
+            The session is not ready_for_payment (completed, canceled, expired or not ready). The body is the session,
+            with its order when it has completed, so a buyer that lost the first answer learns the order.
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/CheckoutSession'
+                $ref: '#/components/schemas/CheckoutSessionWithOrder'
         '422':
           $ref: '#/components/responses/IdempotencyConflict'
         '500':
@@ -375,6 +377,13 @@ components:
                       minLength: 1
                       maxLength: 512
                       description: A one-time payment token from the payment provider. Never a card number.
+    CheckoutSessionWithOrder:
+      allOf:
+        - $ref: '#/components/schemas/CheckoutSession'
+        - type: object
+          properties:
+            order:
+              $ref: '#/components/schemas/OrderRef'
     CompletedCheckoutSession:
       allOf:
         - $ref: '#/components/schemas/CheckoutSession'

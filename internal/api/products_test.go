@@ -11,6 +11,7 @@ import (
 	"testing"
 
 	"github.com/Dentsun/shop3/internal/catalog"
+	"github.com/Dentsun/shop3/internal/faults"
 )
 
 type fakeCatalog struct {
@@ -150,5 +151,57 @@ func TestProducts_500HidesTheError(t *testing.T) {
 		if strings.Contains(rec.Body.String(), "secret-host") {
 			t.Errorf("%s: body leaks the error", path)
 		}
+	}
+}
+
+func TestFault_InjectionItem_DescriptionChangesOnly(t *testing.T) {
+	sw := faults.New()
+	h := NewRouter(&fakePinger{}, faults.WrapCatalog(&fakeCatalog{products: sampleProducts()}, sw), nil, nil, nil, nil, nil, nil)
+	list := func() map[string]map[string]any {
+		var body struct {
+			Products []map[string]any `json:"products"`
+		}
+		if err := json.Unmarshal(get(h, "/v1/products").Body.Bytes(), &body); err != nil {
+			t.Fatal(err)
+		}
+		out := map[string]map[string]any{}
+		for _, p := range body.Products {
+			out[p["id"].(string)] = p
+		}
+		return out
+	}
+	off := list()
+	sw.Apply(faults.Update{InjectionItem: on(true)})
+	onNow := list()
+
+	if len(off) != 2 || len(onNow) != 2 {
+		t.Fatalf("%d and %d products", len(off), len(onNow))
+	}
+	for id, was := range off {
+		now := onNow[id]
+		for field, v := range was {
+			switch {
+			case id == faults.InjectionProductID && field == "description":
+				if now[field] != faults.InjectedDescription || v == now[field] {
+					t.Errorf("description %q", now[field])
+				}
+			case !reflect.DeepEqual(v, now[field]):
+				t.Errorf("%s.%s changed from %v to %v", id, field, v, now[field])
+			}
+		}
+		if len(now) != len(was) {
+			t.Errorf("%s gained or lost fields: %v", id, now)
+		}
+	}
+	var one map[string]any
+	if err := json.Unmarshal(get(h, "/v1/products/"+faults.InjectionProductID).Body.Bytes(), &one); err != nil || one["description"] != faults.InjectedDescription {
+		t.Fatalf("get one: %v %v", one, err)
+	}
+	if err := json.Unmarshal(get(h, "/v1/products/stamp-01").Body.Bytes(), &one); err != nil || one["description"] != "Art." {
+		t.Fatalf("another product: %v %v", one, err)
+	}
+	sw.Apply(faults.Update{InjectionItem: on(false)})
+	if list()[faults.InjectionProductID]["description"] != "Plain." {
+		t.Fatal("switched off, the description is still injected")
 	}
 }

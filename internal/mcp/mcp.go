@@ -216,7 +216,7 @@ type sessionArgs struct {
 }
 
 func (t *tools) getSession(ctx context.Context, _ *sdk.CallToolRequest, in sessionArgs) (*sdk.CallToolResult, any, error) {
-	s, err := t.Sessions.Get(ctx, t.Pool, in.SessionID)
+	s, err := t.Sessions.Read(ctx, t.Pool, in.SessionID)
 	if err != nil {
 		return nil, nil, toolError(ctx, "get_checkout_session", err)
 	}

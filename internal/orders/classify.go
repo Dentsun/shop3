@@ -42,3 +42,16 @@ func classify(res acquirer.AuthResult, err error) outcome {
 // authKey is the dedupe key sent with an authorization: repeats of one attempt dedupe at the acquirer, and a new
 // attempt after a decline gets a fresh authorization (ADR 0007).
 func authKey(sessionID string, attempt int) string { return fmt.Sprintf("%s:%d", sessionID, attempt) }
+
+// acquirerCode names the acquirer failure in err, if it is one. Only these count toward the retry cap (ADR 0030):
+// a database error or anything else says nothing about the acquirer.
+func acquirerCode(err error) (code string, ok bool) {
+	var refusal *acquirer.Error
+	switch {
+	case errors.Is(err, ErrAcquirerUnavailable):
+		return acquirer.CodeUnavailable, true
+	case errors.As(err, &refusal):
+		return refusal.Code, true
+	}
+	return "", false
+}

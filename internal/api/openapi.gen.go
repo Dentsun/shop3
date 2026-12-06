@@ -36,6 +36,30 @@ func (e CheckoutSessionStatus) Valid() bool {
 	}
 }
 
+// Defines values for CheckoutSessionWithOrderStatus.
+const (
+	CheckoutSessionWithOrderStatusCanceled           CheckoutSessionWithOrderStatus = "canceled"
+	CheckoutSessionWithOrderStatusCompleted          CheckoutSessionWithOrderStatus = "completed"
+	CheckoutSessionWithOrderStatusNotReadyForPayment CheckoutSessionWithOrderStatus = "not_ready_for_payment"
+	CheckoutSessionWithOrderStatusReadyForPayment    CheckoutSessionWithOrderStatus = "ready_for_payment"
+)
+
+// Valid indicates whether the value is a known member of the CheckoutSessionWithOrderStatus enum.
+func (e CheckoutSessionWithOrderStatus) Valid() bool {
+	switch e {
+	case CheckoutSessionWithOrderStatusCanceled:
+		return true
+	case CheckoutSessionWithOrderStatusCompleted:
+		return true
+	case CheckoutSessionWithOrderStatusNotReadyForPayment:
+		return true
+	case CheckoutSessionWithOrderStatusReadyForPayment:
+		return true
+	default:
+		return false
+	}
+}
+
 // Defines values for CompletedCheckoutSessionStatus.
 const (
 	CompletedCheckoutSessionStatusCanceled           CompletedCheckoutSessionStatus = "canceled"
@@ -241,6 +265,37 @@ type CheckoutSessionCreateRequest struct {
 type CheckoutSessionUpdateRequest struct {
 	LineItems []CheckoutItemRequest `json:"line_items"`
 }
+
+// CheckoutSessionWithOrder defines model for CheckoutSessionWithOrder.
+type CheckoutSessionWithOrder struct {
+	Capabilities Capabilities `json:"capabilities"`
+	CreatedAt    time.Time    `json:"created_at"`
+
+	// Currency Example: usd
+	Currency string `json:"currency"`
+
+	// ExpiresAt 15 minutes after the last change.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// FulfillmentOptions Always empty. The shop ships nothing to an address.
+	FulfillmentOptions []map[string]any `json:"fulfillment_options"`
+
+	// Id Example: cs_0193a5d2c3e07b4f8a1d2e3f4a5b6c7d
+	Id        string     `json:"id"`
+	LineItems []LineItem `json:"line_items"`
+
+	// Links Always empty.
+	Links     []map[string]any               `json:"links"`
+	Messages  []MessageError                 `json:"messages"`
+	Order     *OrderRef                      `json:"order,omitempty"`
+	Protocol  ProtocolVersion                `json:"protocol"`
+	Status    CheckoutSessionWithOrderStatus `json:"status"`
+	Totals    []Total                        `json:"totals"`
+	UpdatedAt time.Time                      `json:"updated_at"`
+}
+
+// CheckoutSessionWithOrderStatus defines model for CheckoutSessionWithOrder.Status.
+type CheckoutSessionWithOrderStatus string
 
 // CompletedCheckoutSession defines model for CompletedCheckoutSession.
 type CompletedCheckoutSession struct {

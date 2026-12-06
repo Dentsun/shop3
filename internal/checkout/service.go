@@ -2,19 +2,19 @@ package checkout
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Dentsun/shop3/internal/catalog"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/db"
+	"github.com/Dentsun/shop3/internal/faults"
+	"github.com/Dentsun/shop3/internal/ids"
 )
 
 // SessionTTL is how long a session stays open after its last change.
@@ -55,11 +55,18 @@ type Service struct {
 	clock      clock.Clock
 	merchantID string
 	provider   string
+	faults     *faults.Switches
 }
 
 // NewService returns a Service. merchantID and provider (the acquirer's name) are copied into each new session.
 func NewService(c clock.Clock, merchantID, provider string) *Service {
 	return &Service{clock: c, merchantID: merchantID, provider: provider}
+}
+
+// WithFaults gives the service the test hazard switches; price_bump acts in Read. A nil set leaves every switch off.
+func (s *Service) WithFaults(sw *faults.Switches) *Service {
+	s.faults = sw
+	return s
 }
 
 // Create makes a session from the requested items.
@@ -72,7 +79,7 @@ func (s *Service) Create(ctx context.Context, q db.DBTX, in []ItemInput) (Sessio
 	if err != nil {
 		return Session{}, err
 	}
-	id, err := newID()
+	id, err := ids.New("cs_")
 	if err != nil {
 		return Session{}, err
 	}
@@ -146,6 +153,21 @@ func (s *Service) Get(ctx context.Context, q db.DBTX, id string) (Session, error
 	}
 	row, err := db.New(q).GetCheckoutSession(ctx, id)
 	return s.fromRow(row, err)
+}
+
+// Read is Get for a buyer asking about its session, over REST or MCP. It is the one read the price_bump hazard
+// acts on (ADR 0028): the first read of an open session writes a total 100 cents higher, and every later read and
+// the payment use it. Create, Update and Cancel answer with Get, so their replies never show the bump. A session a
+// payment is holding is not bumped by this read, and the next read bumps it; the bump never waits for a lock.
+func (s *Service) Read(ctx context.Context, q db.DBTX, id string) (Session, error) {
+	if s.faults.PriceBump() && idPattern.MatchString(id) {
+		if err := db.New(q).BumpCheckoutSessionTotal(ctx, db.BumpCheckoutSessionTotalParams{
+			ID: id, Amount: faults.PriceBumpMinor, Now: s.clock.Now(),
+		}); err != nil {
+			return Session{}, fmt.Errorf("price bump: %w", err)
+		}
+	}
+	return s.Get(ctx, q, id)
 }
 
 // Lock reads the session under a row lock, with its status already effective. That one reading of the clock is
@@ -223,13 +245,4 @@ func marshal(items []Item, msgs []Message) (itemsJSON, msgsJSON []byte, err erro
 	}
 	msgsJSON, err = json.Marshal(msgs)
 	return itemsJSON, msgsJSON, err
-}
-
-// newID returns "cs_" and a UUIDv7 in 32 hex digits.
-func newID() (string, error) {
-	u, err := uuid.NewV7()
-	if err != nil {
-		return "", fmt.Errorf("session id: %w", err)
-	}
-	return "cs_" + hex.EncodeToString(u[:]), nil
 }

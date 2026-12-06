@@ -7,6 +7,8 @@ SQLC_VERSION          := v1.31.1
 GOOSE_VERSION         := v3.30.2
 OAPI_CODEGEN_VERSION  := v2.9.0
 GOLANGCI_LINT_VERSION := 2.15.0
+# Must equal the github.com/a-h/templ version in go.mod (ADR 0029).
+TEMPL_VERSION         := v0.3.1020
 
 BIN := $(CURDIR)/bin
 export PATH := $(BIN):$(PATH)
@@ -16,6 +18,9 @@ COMPOSE := docker compose -f deploy/compose/compose.yml
 COMPOSE_E2E := $(COMPOSE) -p shop3-e2e
 
 RACE ?=
+
+# Per test binary. Go's default is 10m, the same as the agent shell's cap, so a hang was cut off before Go could print where it hung.
+TEST_TIMEOUT ?= 5m
 
 .PHONY: help tools gen check-gen lint test test-contracts test-int up down demo test-e2e smoke-testnet
 
@@ -27,6 +32,7 @@ tools:
 	GOBIN="$(BIN)" go install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
 	GOBIN="$(BIN)" go install github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION)
 	GOBIN="$(BIN)" go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
+	GOBIN="$(BIN)" go install github.com/a-h/templ/cmd/templ@$(TEMPL_VERSION)
 	bash scripts/install-golangci-lint.sh $(GOLANGCI_LINT_VERSION) "$(BIN)"
 
 # Each generator runs only once its config exists; later tasks add the configs.
@@ -34,6 +40,7 @@ gen:
 	@ran=0; \
 	if [ -e sqlc.yaml ]; then sqlc generate; ran=1; fi; \
 	if [ -e internal/api/oapi-codegen.yaml ]; then oapi-codegen -config internal/api/oapi-codegen.yaml internal/api/openapi.yaml; ran=1; fi; \
+	if [ -d internal/web ]; then templ generate -path internal/web; ran=1; fi; \
 	if [ $$ran = 0 ]; then echo "gen: no generator configs yet, nothing to do"; fi
 
 # Fails when generating changes any file.
@@ -51,7 +58,7 @@ lint:
 
 # -race needs cgo, so it is off by default and on in CI: RACE=1 make test
 test:
-	go test $(if $(filter 1,$(RACE)),-race) ./...
+	go test -timeout $(TEST_TIMEOUT) $(if $(filter 1,$(RACE)),-race) ./...
 
 # forge-std and OpenZeppelin are submodules (ADR 0016); these rules check them out on a fresh clone.
 CONTRACT_LIBS := contracts/lib/forge-std/src/Test.sol contracts/lib/openzeppelin-contracts/contracts/token/ERC721/ERC721.sol
@@ -68,7 +75,7 @@ test-contracts: $(CONTRACT_LIBS)
 	docker run --rm shop3-contracts-test
 
 test-int: test-contracts
-	go test -tags integration -count=1 ./...
+	go test -timeout $(TEST_TIMEOUT) -tags integration -count=1 ./...
 
 # The deploy log's summary line (token and ShopNFT addresses) is printed even when `up --wait` fails, and the exit status is kept.
 up: $(CONTRACT_LIBS)

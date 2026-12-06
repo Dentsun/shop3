@@ -23,6 +23,7 @@ type CheckoutSession struct {
 	Version         int32
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	PriceBumped     bool
 }
 
 type Idempotency struct {
@@ -76,6 +77,7 @@ type Order struct {
 	TotalBase         *int64
 	DeliverTo         *string
 	TokenID           *int64
+	AcquirerFailures  int32
 }
 
 type Payment struct {

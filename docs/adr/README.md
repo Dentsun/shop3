@@ -11,6 +11,7 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0005 Acceptance scenario and safety property IDs are public
 - 0006 CI runs only on release pull requests
 - 0027 Search before writing a helper, and mark generated code
+- 0035 Agent loop speed: Docker once per stream, no minor-only fix cycles, opt-in task briefs (drizzle ADR 0068)
 
 ## Build, services and contracts
 
@@ -31,9 +32,22 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0021 Idempotency keys
 - 0022 Checkout session storage and expiry
 - 0023 Complete, the payment intent and the reconciler
+- 0030 The `network-sim` adapter's done-when, and capped reconciler retries
+- 0032 Refunds: the refunding intent, one money call, and how retries are counted
+- 0034 The `network-sim` adapter is the existing HTTP client, and the contract suite gets a live mode
+
+## Chain and contracts
+
 - 0024 Settle, mint and the reconciler
 - 0025 The sample buyer, `make demo` and the log scan
 - 0026 The Base Sepolia smoke script, and bounded log lookups
+- 0028 Hazards: what each test switch does
+- 0031 Hazards: the switches API and how they are wired
+- 0033 The page sits in front of the router, and the checkout contract test shares the rig's validator
+
+## Sprint 2 decisions
+
+- 0029 The page: templ and htmx, bare bones, polling every 2 seconds
 
 ## Adding one
 

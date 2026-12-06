@@ -28,10 +28,12 @@ import (
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/config"
+	"github.com/Dentsun/shop3/internal/faults"
 	"github.com/Dentsun/shop3/internal/mcp"
 	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/orders"
 	"github.com/Dentsun/shop3/internal/telemetry"
+	"github.com/Dentsun/shop3/internal/web"
 	"github.com/Dentsun/shop3/internal/x402"
 )
 
@@ -88,16 +90,12 @@ func run() error {
 	}
 
 	if cfg.AdminKey == "" {
-		slog.Warn("SHOP3_ADMIN_KEY is empty: the ship route refuses every request")
+		slog.Warn("SHOP3_ADMIN_KEY is empty: the ship and faults routes refuse every request")
 	}
-	if cfg.Acquirer != "mock" {
-		return errors.New("SHOP3_ACQUIRER=network-sim is not available yet; use mock")
-	}
-	mockHandler := mock.New(pool, clock.System{}, mock.Config{MerchantID: cfg.MerchantID, APIKey: cfg.AcquirerAPIKey})
-	// The shop reaches its built-in mock through the handler itself, not a socket, so the reconciler works before
-	// the listener is up and a payment cannot run out of connections to itself.
-	acq := acquirer.NewHTTP(cfg.Acquirer, "http://mock-acquirer.invalid", cfg.AcquirerAPIKey, &http.Client{Transport: acquirer.InProcess(mockHandler)})
-	sessions := checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer)
+	acq, mockHandler := newAcquirer(cfg, pool)
+	hazards := faults.New() // every test hazard starts off (ADR 0028)
+	acq = faults.WrapAcquirer(acq, hazards)
+	sessions := checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer).WithFaults(hazards)
 	payments := orders.NewService(pool, clock.System{}, sessions, acq, orders.Config{
 		PublicURL: cfg.PublicURL, ShipDelay: cfg.ShipDelay, FingerprintSecret: cfg.AcquirerAPIKey,
 	})
@@ -136,16 +134,19 @@ func run() error {
 		}()
 		sales := nftsale.NewService(pool, clock.System{}, chain, store, nftsale.Config{PublicURL: cfg.PublicURL, PayTo: terms.PayTo})
 		reconcilers.Go(func() { sales.Run(reconcileCtx, reconcileEvery) })
-		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, sales, cfg.PublicURL)
+		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, sales, cfg.PublicURL).WithFaults(hazards)
 		merchant.X402 = &api.X402Info{Network: terms.Network(), Asset: terms.Asset.Hex(), PayTo: terms.PayTo.Hex(), DeliverTo: true}
 		slog.Info("x402 terms loaded", "network", terms.Network(), "token", terms.Name, "version", terms.Version)
 	}
 
+	products := faults.WrapCatalog(store, hazards)
+	router := api.NewRouter(pool, products, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey).WithFaults(hazards),
+		mockHandler, api.NewMerchant(merchant), mcp.NewHandler(mcp.Shop{Catalog: products, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
+		nfts, telemetry.Middleware)
 	srv := &http.Server{
 		Addr: net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
-		Handler: api.NewRouter(pool, store, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey),
-			mockHandler, api.NewMerchant(merchant), mcp.NewHandler(mcp.Shop{Catalog: store, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
-			nfts, telemetry.Middleware),
+		// The page sits in front of the router, so NewRouter keeps its signature (ADR 0033).
+		Handler:           web.New(web.Deps{API: router, Catalog: products, DB: pool}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)
@@ -194,4 +195,16 @@ func prepareDatabase(ctx context.Context, pool *pgxpool.Pool, store *catalog.Sto
 		return 0, err
 	}
 	return len(products), nil
+}
+
+// newAcquirer returns the shop's acquirer client and, for the built-in mock, the handler to mount at /mock-acquirer.
+// With network-sim it returns no handler, so the shop serves no acquirer of its own.
+func newAcquirer(cfg config.Config, pool *pgxpool.Pool) (acquirer.Acquirer, http.Handler) {
+	if cfg.Acquirer == "network-sim" {
+		return acquirer.NewHTTP(cfg.Acquirer, cfg.AcquirerURL, cfg.AcquirerAPIKey, &http.Client{}), nil
+	}
+	// The shop reaches its built-in mock through the handler itself, not a socket, so the reconciler works before
+	// the listener is up and a payment cannot run out of connections to itself.
+	mockHandler := mock.New(pool, clock.System{}, mock.Config{MerchantID: cfg.MerchantID, APIKey: cfg.AcquirerAPIKey})
+	return acquirer.NewHTTP(cfg.Acquirer, "http://mock-acquirer.invalid", cfg.AcquirerAPIKey, &http.Client{Transport: acquirer.InProcess(mockHandler)}), mockHandler
 }

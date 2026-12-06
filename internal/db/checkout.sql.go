@@ -10,6 +10,31 @@ import (
 	"time"
 )
 
+const bumpCheckoutSessionTotal = `-- name: BumpCheckoutSessionTotal :exec
+update checkout_sessions
+set total_minor = checkout_sessions.total_minor + $1, price_bumped = true,
+    version = checkout_sessions.version + 1, updated_at = $2
+where id = (
+  select s.id from checkout_sessions s
+  where s.id = $3 and not s.price_bumped and s.status in ('not_ready_for_payment', 'ready_for_payment') and s.expires_at > $2
+  for update skip locked
+)
+`
+
+type BumpCheckoutSessionTotalParams struct {
+	Amount int64
+	Now    time.Time
+	ID     string
+}
+
+// The test hazard price_bump. skip locked: a session a payment holds is left alone, so a read never queues behind
+// the acquirer call; it is bumped by a later read. Only an open session is bumped, so a completed one keeps its
+// order's total.
+func (q *Queries) BumpCheckoutSessionTotal(ctx context.Context, arg BumpCheckoutSessionTotalParams) error {
+	_, err := q.db.Exec(ctx, bumpCheckoutSessionTotal, arg.Amount, arg.Now, arg.ID)
+	return err
+}
+
 const bumpPaymentAttempt = `-- name: BumpPaymentAttempt :exec
 update checkout_sessions
 set payment_attempt = payment_attempt + 1, version = version + 1, updated_at = $1
@@ -60,7 +85,7 @@ func (q *Queries) CompleteCheckoutSession(ctx context.Context, arg CompleteCheck
 }
 
 const getCheckoutSession = `-- name: GetCheckoutSession :one
-select id, status, currency, line_items, messages, total_minor, merchant_id, payment_provider, payment_attempt, expires_at, order_id, version, created_at, updated_at from checkout_sessions where id = $1
+select id, status, currency, line_items, messages, total_minor, merchant_id, payment_provider, payment_attempt, expires_at, order_id, version, created_at, updated_at, price_bumped from checkout_sessions where id = $1
 `
 
 func (q *Queries) GetCheckoutSession(ctx context.Context, id string) (CheckoutSession, error) {
@@ -81,6 +106,7 @@ func (q *Queries) GetCheckoutSession(ctx context.Context, id string) (CheckoutSe
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceBumped,
 	)
 	return i, err
 }
@@ -120,7 +146,7 @@ func (q *Queries) InsertCheckoutSession(ctx context.Context, arg InsertCheckoutS
 }
 
 const lockCheckoutSession = `-- name: LockCheckoutSession :one
-select id, status, currency, line_items, messages, total_minor, merchant_id, payment_provider, payment_attempt, expires_at, order_id, version, created_at, updated_at from checkout_sessions where id = $1 for update
+select id, status, currency, line_items, messages, total_minor, merchant_id, payment_provider, payment_attempt, expires_at, order_id, version, created_at, updated_at, price_bumped from checkout_sessions where id = $1 for update
 `
 
 func (q *Queries) LockCheckoutSession(ctx context.Context, id string) (CheckoutSession, error) {
@@ -141,6 +167,7 @@ func (q *Queries) LockCheckoutSession(ctx context.Context, id string) (CheckoutS
 		&i.Version,
 		&i.CreatedAt,
 		&i.UpdatedAt,
+		&i.PriceBumped,
 	)
 	return i, err
 }

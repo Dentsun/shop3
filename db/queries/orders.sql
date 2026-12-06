@@ -18,8 +18,31 @@ update orders set status = 'shipped', capture_id = @capture_id, shipped_at = @no
 -- name: ListDueGoodsOrders :many
 select id from orders where kind = 'goods' and status = 'paid' and created_at <= @due_before order by created_at, id;
 
+-- name: MarkOrderRefunding :exec
+update orders set status = 'refunding', acquirer_failures = 0, updated_at = @now
+where id = @id and kind = 'goods' and status in ('paid', 'shipped');
+
+-- name: MarkOrderRefunded :execrows
+update orders set status = 'refunded', capture_id = coalesce(sqlc.narg('capture_id')::text, capture_id), updated_at = @now
+where id = @id and status = 'refunding';
+
+-- name: ListRefundingOrders :many
+select id from orders where kind = 'goods' and status = 'refunding' order by updated_at, id;
+
+-- name: CountAcquirerFailure :one
+-- The right-hand sides read the old values, so the failure that reaches the cap flips the status exactly once.
+update orders set acquirer_failures = acquirer_failures + 1,
+  status = case when acquirer_failures + 1 >= @max_failures::int then @terminal_status::text else status end,
+  updated_at = @now
+where id = @id and status = @expected_status::text
+returning status;
+
 -- name: CancelNFTOrder :execrows
 update orders set status = 'canceled', updated_at = @now where id = @id and kind = 'nft' and status = 'paid';
 
 -- name: DeliverNFTOrder :execrows
 update orders set status = 'delivered', token_id = @token_id, updated_at = @now where id = @id and kind = 'nft' and status = 'paid';
+
+-- name: ListRecentOrders :many
+-- Explicit columns: the page that shows these rows must never be able to read deliver_to or the card fields.
+select id, kind, status, total_minor, total_base, created_at from orders order by created_at desc, id desc limit @max_rows::int;

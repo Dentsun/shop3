@@ -27,6 +27,36 @@ func (q *Queries) CancelNFTOrder(ctx context.Context, arg CancelNFTOrderParams) 
 	return result.RowsAffected(), nil
 }
 
+const countAcquirerFailure = `-- name: CountAcquirerFailure :one
+update orders set acquirer_failures = acquirer_failures + 1,
+  status = case when acquirer_failures + 1 >= $1::int then $2::text else status end,
+  updated_at = $3
+where id = $4 and status = $5::text
+returning status
+`
+
+type CountAcquirerFailureParams struct {
+	MaxFailures    int32
+	TerminalStatus string
+	Now            time.Time
+	ID             string
+	ExpectedStatus string
+}
+
+// The right-hand sides read the old values, so the failure that reaches the cap flips the status exactly once.
+func (q *Queries) CountAcquirerFailure(ctx context.Context, arg CountAcquirerFailureParams) (string, error) {
+	row := q.db.QueryRow(ctx, countAcquirerFailure,
+		arg.MaxFailures,
+		arg.TerminalStatus,
+		arg.Now,
+		arg.ID,
+		arg.ExpectedStatus,
+	)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const deliverNFTOrder = `-- name: DeliverNFTOrder :execrows
 update orders set status = 'delivered', token_id = $1, updated_at = $2 where id = $3 and kind = 'nft' and status = 'paid'
 `
@@ -46,7 +76,7 @@ func (q *Queries) DeliverNFTOrder(ctx context.Context, arg DeliverNFTOrderParams
 }
 
 const getOrder = `-- name: GetOrder :one
-select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id from orders where id = $1
+select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures from orders where id = $1
 `
 
 func (q *Queries) GetOrder(ctx context.Context, id string) (Order, error) {
@@ -68,6 +98,7 @@ func (q *Queries) GetOrder(ctx context.Context, id string) (Order, error) {
 		&i.TotalBase,
 		&i.DeliverTo,
 		&i.TokenID,
+		&i.AcquirerFailures,
 	)
 	return i, err
 }
@@ -150,8 +181,73 @@ func (q *Queries) ListDueGoodsOrders(ctx context.Context, dueBefore time.Time) (
 	return items, nil
 }
 
+const listRecentOrders = `-- name: ListRecentOrders :many
+select id, kind, status, total_minor, total_base, created_at from orders order by created_at desc, id desc limit $1::int
+`
+
+type ListRecentOrdersRow struct {
+	ID         string
+	Kind       string
+	Status     string
+	TotalMinor *int64
+	TotalBase  *int64
+	CreatedAt  time.Time
+}
+
+// Explicit columns: the page that shows these rows must never be able to read deliver_to or the card fields.
+func (q *Queries) ListRecentOrders(ctx context.Context, maxRows int32) ([]ListRecentOrdersRow, error) {
+	rows, err := q.db.Query(ctx, listRecentOrders, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecentOrdersRow
+	for rows.Next() {
+		var i ListRecentOrdersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Status,
+			&i.TotalMinor,
+			&i.TotalBase,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listRefundingOrders = `-- name: ListRefundingOrders :many
+select id from orders where kind = 'goods' and status = 'refunding' order by updated_at, id
+`
+
+func (q *Queries) ListRefundingOrders(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listRefundingOrders)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockOrder = `-- name: LockOrder :one
-select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id from orders where id = $1 for update
+select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures from orders where id = $1 for update
 `
 
 func (q *Queries) LockOrder(ctx context.Context, id string) (Order, error) {
@@ -173,8 +269,43 @@ func (q *Queries) LockOrder(ctx context.Context, id string) (Order, error) {
 		&i.TotalBase,
 		&i.DeliverTo,
 		&i.TokenID,
+		&i.AcquirerFailures,
 	)
 	return i, err
+}
+
+const markOrderRefunded = `-- name: MarkOrderRefunded :execrows
+update orders set status = 'refunded', capture_id = coalesce($1::text, capture_id), updated_at = $2
+where id = $3 and status = 'refunding'
+`
+
+type MarkOrderRefundedParams struct {
+	CaptureID *string
+	Now       time.Time
+	ID        string
+}
+
+func (q *Queries) MarkOrderRefunded(ctx context.Context, arg MarkOrderRefundedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markOrderRefunded, arg.CaptureID, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const markOrderRefunding = `-- name: MarkOrderRefunding :exec
+update orders set status = 'refunding', acquirer_failures = 0, updated_at = $1
+where id = $2 and kind = 'goods' and status in ('paid', 'shipped')
+`
+
+type MarkOrderRefundingParams struct {
+	Now time.Time
+	ID  string
+}
+
+func (q *Queries) MarkOrderRefunding(ctx context.Context, arg MarkOrderRefundingParams) error {
+	_, err := q.db.Exec(ctx, markOrderRefunding, arg.Now, arg.ID)
+	return err
 }
 
 const markOrderShipped = `-- name: MarkOrderShipped :exec

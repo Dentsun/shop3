@@ -65,3 +65,19 @@ func TestAuthKey_SessionColonAttempt(t *testing.T) {
 		t.Fatal("a new attempt must give a new key")
 	}
 }
+
+func TestAcquirerCode(t *testing.T) {
+	for name, c := range map[string]struct {
+		err    error
+		code   string
+		counts bool
+	}{
+		"unavailable":       {ErrAcquirerUnavailable, acquirer.CodeUnavailable, true},
+		"wrapped refusal":   {fmt.Errorf("capture order x: %w", &acquirer.Error{Code: acquirer.CodeNotFound}), acquirer.CodeNotFound, true},
+		"database or other": {errors.New("connection reset"), "", false},
+	} {
+		if code, ok := acquirerCode(c.err); code != c.code || ok != c.counts {
+			t.Errorf("%s: got %q %v", name, code, ok)
+		}
+	}
+}

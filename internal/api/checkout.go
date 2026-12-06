@@ -120,7 +120,7 @@ func (c *Checkout) CancelCheckoutSession(w http.ResponseWriter, r *http.Request,
 
 // GetCheckoutSession implements ServerInterface.
 func (c *Checkout) GetCheckoutSession(w http.ResponseWriter, r *http.Request, id CheckoutSessionID, _ GetCheckoutSessionParams) {
-	s, err := c.sessions.Get(r.Context(), c.db, id)
+	s, err := c.sessions.Read(r.Context(), c.db, id)
 	reply, err := sessionReply(http.StatusOK, s, err)
 	if err != nil {
 		serverError(w, r, err)
@@ -185,6 +185,15 @@ func caller(r *http.Request) string {
 // runOnce claims the key, runs fn and writes its reply, stored or replayed. fingerprint identifies the request.
 func runOnce(w http.ResponseWriter, r *http.Request, keys *idempotency.Store, caller, key string, fingerprint []byte,
 	fn func(pgx.Tx) (idempotency.Reply, error), rf refusals) {
+	if reply, replayed, ok := claimOnce(w, r, keys, caller, key, fingerprint, fn, rf); ok {
+		writeReply(w, reply, replayed)
+	}
+}
+
+// claimOnce is runOnce up to the write: it answers a conflict or a failure itself and reports false, and
+// otherwise returns the reply, sparing the caller a step that must happen after the commit and before the reply.
+func claimOnce(w http.ResponseWriter, r *http.Request, keys *idempotency.Store, caller, key string, fingerprint []byte,
+	fn func(pgx.Tx) (idempotency.Reply, error), rf refusals) (reply idempotency.Reply, replayed, ok bool) {
 	reply, replayed, err := keys.Run(r.Context(), caller, r.Method+" "+r.URL.Path, key, fingerprint, fn)
 	switch {
 	case errors.Is(err, idempotency.ErrConflict):
@@ -193,8 +202,9 @@ func runOnce(w http.ResponseWriter, r *http.Request, keys *idempotency.Store, ca
 		rf.fail(w, r, err)
 	default:
 		w.Header().Set("Idempotency-Key", key)
-		writeReply(w, reply, replayed)
+		return reply, replayed, true
 	}
+	return idempotency.Reply{}, false, false
 }
 
 // sessionReply turns a service result into a reply. A client error becomes a non-2xx reply, which the idempotency

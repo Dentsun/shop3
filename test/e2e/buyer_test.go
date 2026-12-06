@@ -118,8 +118,8 @@ func TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder(t *testing
 		t.Fatalf("the same payment sent again: %+v %v", twice, err)
 	}
 
-	if other, err := c.Complete(ctx, s.ID, goodToken, uuid.NewString()); err != nil || other.HTTPStatus != http.StatusConflict || other.Order != nil {
-		t.Fatalf("the completed session paid again under a new key: %+v %v", other, err)
+	if other, err := c.Complete(ctx, s.ID, goodToken, uuid.NewString()); err != nil || other.HTTPStatus != http.StatusConflict || other.Order == nil || other.Order.ID != first.Order.ID {
+		t.Fatalf("the completed session paid again under a new key must answer 409 with the order: %+v %v", other, err)
 	}
 
 	var order map[string]any

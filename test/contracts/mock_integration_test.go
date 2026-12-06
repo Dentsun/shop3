@@ -22,13 +22,12 @@ import (
 
 	"github.com/Dentsun/shop3/internal/acquirer/mock"
 	"github.com/Dentsun/shop3/internal/api"
-	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/dbtest"
 )
 
 const (
-	mountPrefix = "/mock-acquirer"
+	mockPrefix  = "/mock-acquirer"
 	tokensPath  = "/v1/acquirer/payment_tokens" //nolint:gosec // a URL path, not a credential
 	authPath    = "/v1/acquirer/authorizations"
 	reversePath = "/v1/acquirer/reversals"
@@ -43,10 +42,14 @@ var t0 = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
 // rig serves the mock behind the shop's router, as in production, and checks every reply against the contract.
 type rig struct {
-	doc  *openapi3.T
-	h    http.Handler
-	clk  *clock.Fake
-	keys atomic.Int64
+	doc *openapi3.T
+	// prefix is where the acquirer is mounted on h, and apiKey the merchant key it accepts.
+	prefix, apiKey string
+	h              http.Handler
+	clk            clock.Clock
+	expiry         string // the test card's expiry, YYMM
+	nonce          string // keeps keys unique across runs against a network-sim that remembers them
+	keys           atomic.Int64
 }
 
 type reply struct {
@@ -83,7 +86,7 @@ type authReply struct {
 func newRig(t *testing.T, pool *pgxpool.Pool, clk *clock.Fake) *rig {
 	t.Helper()
 	h := mock.New(pool, clk, mock.Config{MerchantID: testMerchant, APIKey: testAPIKey})
-	return &rig{doc: loadAcquirerContract(t), h: api.NewRouter(pool, nil, nil, nil, h, nil, nil, nil), clk: clk}
+	return &rig{doc: loadAcquirerContract(t), h: api.NewRouter(pool, nil, nil, nil, h, nil, nil, nil), clk: clk, prefix: mockPrefix, apiKey: testAPIKey, expiry: "2812"}
 }
 
 // req is one call. A zero bearer sends the right key and "-" sends none; skipCheck is for requests the contract
@@ -93,20 +96,22 @@ type req struct {
 	skipCheck               bool
 }
 
-func (g *rig) key(prefix string) string { return fmt.Sprintf("%s-%d", prefix, g.keys.Add(1)) }
+func (g *rig) key(prefix string) string {
+	return fmt.Sprintf("%s-%s%d", prefix, g.nonce, g.keys.Add(1))
+}
 
 func (g *rig) newRequest(t *testing.T, r req) *http.Request {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	hr := httptest.NewRequest(http.MethodPost, mountPrefix+r.path, strings.NewReader(r.body)).WithContext(ctx)
+	hr := httptest.NewRequest(http.MethodPost, g.prefix+r.path, strings.NewReader(r.body)).WithContext(ctx)
 	hr.Header.Set("Content-Type", "application/json")
 	if r.key != "" {
 		hr.Header.Set("Idempotency-Key", r.key)
 	}
 	switch r.bearer {
 	case "":
-		hr.Header.Set("Authorization", "Bearer "+testAPIKey)
+		hr.Header.Set("Authorization", "Bearer "+g.apiKey)
 	case "-":
 	default:
 		hr.Header.Set("Authorization", "Bearer "+r.bearer)
@@ -114,31 +119,41 @@ func (g *rig) newRequest(t *testing.T, r req) *http.Request {
 	return hr
 }
 
-// exchange makes the call and returns an error if the request or the reply is outside the contract. A request
-// that is not marked skipCheck must also match the contract. It never fails the test itself, so goroutines may use it.
-func (g *rig) exchange(t *testing.T, r req) (reply, error) {
-	t.Helper()
-	path := r.path
-	item := g.doc.Paths.Value(path)
-	route := &routers.Route{Spec: g.doc, Path: path, PathItem: item, Method: http.MethodPost, Operation: item.Post}
+// serveChecked sends the request newRequest builds through h and returns what h answered. It returns an error if the
+// request (unless skipRequest) or the reply is outside the contract for route. It is called twice per exchange
+// because validating a request reads its body. It never fails a test, so goroutines may use it.
+func serveChecked(h http.Handler, route *routers.Route, params map[string]string, newRequest func() *http.Request, skipRequest bool) (*httptest.ResponseRecorder, error) {
 	in := &openapi3filter.RequestValidationInput{
-		Request: g.newRequest(t, r), Route: route,
+		Request: newRequest(), PathParams: params, Route: route,
 		Options: &openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},
 	}
-	if !r.skipCheck {
+	if !skipRequest {
 		if err := openapi3filter.ValidateRequest(context.Background(), in); err != nil {
-			return reply{}, fmt.Errorf("request to %s is outside the contract: %w", path, err)
+			return nil, fmt.Errorf("request to %s is outside the contract: %w", route.Path, err)
 		}
 	}
 	rec := httptest.NewRecorder()
-	g.h.ServeHTTP(rec, g.newRequest(t, r))
+	h.ServeHTTP(rec, newRequest())
 	out := &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: in, Status: rec.Code, Header: rec.Header(),
 		Options: &openapi3filter.Options{IncludeResponseStatus: true},
 	}
 	out.SetBodyBytes(rec.Body.Bytes())
 	if err := openapi3filter.ValidateResponse(context.Background(), out); err != nil {
-		return reply{}, fmt.Errorf("reply %d to %s is outside the contract: %w: %s", rec.Code, path, err, rec.Body)
+		return nil, fmt.Errorf("reply %d to %s is outside the contract: %w: %s", rec.Code, route.Path, err, rec.Body)
+	}
+	return rec, nil
+}
+
+// exchange makes the call and returns an error if the request or the reply is outside the contract. A request
+// that is not marked skipCheck must also match the contract.
+func (g *rig) exchange(t *testing.T, r req) (reply, error) {
+	t.Helper()
+	item := g.doc.Paths.Value(r.path)
+	route := &routers.Route{Spec: g.doc, Path: r.path, PathItem: item, Method: http.MethodPost, Operation: item.Post}
+	rec, err := serveChecked(g.h, route, nil, func() *http.Request { return g.newRequest(t, r) }, r.skipCheck)
+	if err != nil {
+		return reply{}, err
 	}
 	return reply{Status: rec.Code, Body: bytes.Clone(rec.Body.Bytes())}, nil
 }
@@ -174,7 +189,7 @@ func mustJSON(v any) string {
 
 func (g *rig) tokenBody(card, session string, max int64, expires time.Time) string {
 	return mustJSON(map[string]any{
-		"card": map[string]any{"number": card, "expiry": "2812"},
+		"card": map[string]any{"number": card, "expiry": g.expiry},
 		"allowance": map[string]any{
 			"merchant_id": testMerchant, "checkout_session_id": session, "max_amount_minor": max,
 			"currency": "USD", "expires_at": expires.Format(time.RFC3339),
@@ -776,7 +791,7 @@ func TestP3_NoCardNumberIsStored(t *testing.T) {
 		g.authorize(t, g.key("auth"), g.newToken(t, card, session, 5000), session, 100)
 	}
 	// Also a card sent to the shop's own checkout API, which has no field for it.
-	shopRouter := api.NewRouter(pool, nil, api.NewCheckout(checkout.NewService(clk, testMerchant, "mock"), nil, pool, nil), nil, nil, nil, nil, nil)
+	shopRouter, _ := newShopStack(t, pool, clk, nil)
 	rec := httptest.NewRecorder()
 	body := `{"line_items":[{"id":"nope"}],"card":{"number":"` + mock.CardApproved + `"},"payment_data":{"number":"` + mock.CardApproved + `"}}`
 	hr := httptest.NewRequest(http.MethodPost, "/checkout_sessions", strings.NewReader(body))

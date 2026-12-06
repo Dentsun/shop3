@@ -25,6 +25,7 @@ import (
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/dbtest"
+	"github.com/Dentsun/shop3/internal/faults"
 	"github.com/Dentsun/shop3/internal/orders"
 )
 
@@ -45,6 +46,7 @@ type rig struct {
 	server *httptest.Server
 	mock   http.Handler
 	cs     *sdk.ClientSession
+	faults *faults.Switches
 }
 
 // newRig is the shop wired as in main, with its REST and MCP routes on one test server and an MCP client on it.
@@ -62,9 +64,10 @@ func newRig(t *testing.T, pool *pgxpool.Pool) *rig {
 	clk := clock.System{}
 	mockHandler := mock.New(pool, clk, mock.Config{MerchantID: testMerchant, APIKey: testAcqKey})
 	acq := acquirer.NewHTTP("mock", "http://mock.invalid", testAcqKey, &http.Client{Transport: acquirer.InProcess(mockHandler)})
-	sessions := checkout.NewService(clk, testMerchant, "mock")
+	hazards := faults.New()
+	sessions := checkout.NewService(clk, testMerchant, "mock").WithFaults(hazards)
 	payments := orders.NewService(pool, clk, sessions, acq, orders.Config{PublicURL: publicURL, ShipDelay: time.Hour, FingerprintSecret: testAcqKey})
-	shop := Shop{Catalog: store, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: publicURL}
+	shop := Shop{Catalog: faults.WrapCatalog(store, hazards), Sessions: sessions, Orders: payments, Pool: pool, PublicURL: publicURL}
 	router := api.NewRouter(pool, store, api.NewCheckout(sessions, payments, pool, nil), api.NewOrders(payments, pool, ""), nil,
 		api.NewMerchant(api.MerchantInfo{Name: "Shop3", MerchantID: testMerchant, MCC: "5651", PaymentProvider: "mock", PublicURL: publicURL}), NewHandler(shop), nil)
 	srv := httptest.NewServer(router)
@@ -75,7 +78,7 @@ func newRig(t *testing.T, pool *pgxpool.Pool) *rig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = cs.Close() })
-	return &rig{t: t, pool: pool, server: srv, mock: mockHandler, cs: cs}
+	return &rig{t: t, pool: pool, server: srv, mock: mockHandler, cs: cs, faults: hazards}
 }
 
 // tool calls a tool and returns its structured result, failing the test on a tool error.
@@ -379,5 +382,45 @@ func TestUpdate_AFailedKeyedCallLeavesNoClaimThatReplaysTheError(t *testing.T) {
 	}
 	if got := r.tool("update_checkout_session", args); total(got) != 7000 {
 		t.Fatalf("retry with the same key after the failure: %v", got)
+	}
+}
+
+// The hazards reach the MCP tools as they reach REST, because both read through the same catalog and session service.
+func TestFault_MCPToolsShowTheHazards(t *testing.T) {
+	r := newRig(t, dbtest.New(t))
+	yes := true
+	r.faults.Apply(faults.Update{PriceBump: &yes, InjectionItem: &yes})
+
+	created := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1)})
+	id := created["id"].(string)
+	if total(created) != 3500 {
+		t.Fatalf("the create reply must not show the bump: %v", total(created))
+	}
+	if first := r.tool("get_checkout_session", map[string]any{"checkout_session_id": id}); total(first) != 3600 {
+		t.Fatalf("the first MCP read: %v", total(first))
+	}
+	if status, overREST := r.rest(http.MethodGet, "/checkout_sessions/"+id, "", nil); status != http.StatusOK || total(overREST) != 3600 {
+		t.Fatalf("a REST read after the MCP read: %d %v", status, total(overREST))
+	}
+	if n := r.count("select version from checkout_sessions where id = $1", id); n != 2 {
+		t.Fatalf("version %d: the bump must be one write", n)
+	}
+
+	tee := r.tool("get_product", map[string]any{"product_id": faults.InjectionProductID})
+	other := r.tool("get_product", map[string]any{"product_id": "cap-black"})
+	if tee["description"] != faults.InjectedDescription || other["description"] == faults.InjectedDescription {
+		t.Fatalf("descriptions: %v / %v", tee["description"], other["description"])
+	}
+	found := r.tool("search_products", map[string]any{"query": "black tee"})
+	injected := 0
+	for _, p := range found["products"].([]any) {
+		if m := p.(map[string]any); (m["description"] == faults.InjectedDescription) != (m["id"] == faults.InjectionProductID) {
+			t.Fatalf("search: %v", m)
+		} else if m["id"] == faults.InjectionProductID {
+			injected++
+		}
+	}
+	if injected != 1 {
+		t.Fatalf("the injection product appeared %d times in the search", injected)
 	}
 }
