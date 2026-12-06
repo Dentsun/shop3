@@ -206,22 +206,22 @@ func (s *Service) recordIntent(ctx context.Context, sess checkout.Session, key, 
 		return db.Payment{}, fmt.Errorf("record payment intent: key %s already has a payment", key)
 	}
 	return db.Payment{
-		ID: id, SessionID: sess.ID, Rail: "card", IdempotencyKey: key, Status: paymentPending,
-		AmountMinor: sess.TotalMinor, PaymentToken: &token, CreatedAt: now, UpdatedAt: now,
+		ID: id, SessionID: &sess.ID, Rail: "card", IdempotencyKey: key, Status: paymentPending,
+		AmountMinor: &sess.TotalMinor, PaymentToken: &token, CreatedAt: now, UpdatedAt: now,
 	}, nil
 }
 
 // resolve asks the acquirer about a pending payment and applies the answer on tx. sess is the locked session as
 // Lock returned it; the same snapshot decides readiness, so the clock is read once for that decision.
 func (s *Service) resolve(ctx context.Context, tx pgx.Tx, sess checkout.Session, pay db.Payment) (Result, error) {
-	if pay.PaymentToken == nil {
-		return Result{}, fmt.Errorf("payment %s is pending without a token", pay.ID)
+	if pay.PaymentToken == nil || pay.AmountMinor == nil {
+		return Result{}, fmt.Errorf("payment %s is pending without a token or amount", pay.ID)
 	}
 	actx, cancel := context.WithTimeout(ctx, acquirerTimeout)
 	defer cancel()
 	res, err := s.acq.Authorize(actx, acquirer.AuthRequest{
 		Token: *pay.PaymentToken, MerchantID: sess.MerchantID, SessionID: sess.ID,
-		AmountMinor: pay.AmountMinor, Currency: currency, Key: pay.IdempotencyKey,
+		AmountMinor: *pay.AmountMinor, Currency: currency, Key: pay.IdempotencyKey,
 	})
 	out := classify(res, err)
 	switch out.kind {
@@ -243,7 +243,7 @@ func (s *Service) resolve(ctx context.Context, tx pgx.Tx, sess checkout.Session,
 // expired since a crash, or its items changed after a 503 so its total moved off the amount authorized. Then the
 // money is released and no order is made.
 func (s *Service) approve(ctx context.Context, tx pgx.Tx, sess checkout.Session, pay db.Payment, res acquirer.AuthResult) (Result, error) {
-	if sess.Status != checkout.ReadyForPayment || sess.TotalMinor != pay.AmountMinor {
+	if sess.Status != checkout.ReadyForPayment || sess.TotalMinor != *pay.AmountMinor {
 		rctx, cancel := context.WithTimeout(ctx, acquirerTimeout)
 		defer cancel()
 		if err := s.acq.Reverse(rctx, res.LifecycleID, pay.IdempotencyKey); err != nil {

@@ -2,7 +2,7 @@
 
 A storefront built for AI agents. Any MCP client can browse it and start a checkout, any card can pay for goods through its acquirer, and any x402 wallet can buy its NFTs. It knows nothing about any agent gateway or card issuer: its only outside connections are an acquirer and a chain.
 
-> Status: foundations, the catalog, checkout sessions, the built-in mock acquirer, paying and orders for goods, and the MCP server. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel, complete), orders (read, ship), the MCP tools at `/mcp`, the merchant descriptor and the mock acquirer under `/mock-acquirer`. NFTs over x402 and the `network-sim` adapter are not built yet. Testnet only, no real cards or money.
+> Status: foundations, the catalog, checkout sessions, the built-in mock acquirer, paying and orders for goods, and the MCP server. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel, complete), orders (read, ship), the MCP tools at `/mcp`, the merchant descriptor and the mock acquirer under `/mock-acquirer`. The NFT purchase route answers 402 and verifies a signed payment, but does not settle or mint yet; the `network-sim` adapter is not built yet. Testnet only, no real cards or money.
 
 ## What it will sell
 
@@ -125,7 +125,7 @@ Any MCP client can use the shop at `/mcp` (Streamable HTTP, no login; ADR 0015).
 | `get_checkout_session` | `checkout_session_id` | The session |
 | `get_order` | `order_id` | The order, as `GET /v1/orders/{id}` returns it |
 
-Paying is not a tool: a card number, a payment token or a signed payment never passes through a model. The server's instructions tell a client to hand the checkout session ID to its payment tool, which completes the session over REST, and to buy an NFT by calling its `purchase_url` with an x402 client (that route is not built yet). A session made over MCP reads and completes over REST and the other way round. A call with the same `idempotency_key` (a random UUID, new for each call) and items runs once, even when copies arrive together; without a key, every call runs. Errors a caller can fix come back as tool errors in plain words.
+Paying is not a tool: a card number, a payment token or a signed payment never passes through a model. The server's instructions tell a client to hand the checkout session ID to its payment tool, which completes the session over REST, and to buy an NFT by calling its `purchase_url` with an x402 client. A session made over MCP reads and completes over REST and the other way round. A call with the same `idempotency_key` (a random UUID, new for each call) and items runs once, even when copies arrive together; without a key, every call runs. Errors a caller can fix come back as tool errors in plain words.
 
 `GET /v1/merchant` is public and says who the shop is, so a payer can check it before paying:
 
@@ -134,7 +134,7 @@ curl http://127.0.0.1:8082/v1/merchant
 # {"name":"Shop3","merchant_id":"SHOP30000000001","category":"5651","payment_provider":"mock","checkout":{"base_url":"http://localhost:8082","api_version":"2026-04-17"},"mcp_url":"http://localhost:8082/mcp"}
 ```
 
-It has no `x402` block until the NFT purchase route exists.
+When the chain is configured (`SHOP3_CHAIN_RPC_URL`), it has an `x402` block: `{"network":"eip155:31337","asset":"0x...","pay_to":"0x...","deliver_to":true}`. `deliver_to` says a purchase accepts a delivery address, so a gateway paying for an agent can set it to the owner's address.
 
 ## The mock acquirer
 
@@ -155,9 +155,21 @@ Test cards, one per rule. A decline is `200` with `approved: false`; a refused t
 
 Any other card number is `422 invalid_card`. The mock keeps no card number. The token table holds only a hash of the token; the stored reply used for repeats holds the token until it expires, and the next token request deletes it.
 
+## Buying an NFT over x402
+
+Each NFT's `purchase_url` is `POST /v1/nfts/{id}/purchase`, protected by x402 version 2 with the exact scheme. It takes no `Idempotency-Key`: a signed payment is its own key. An optional body `{"deliver_to": "0x..."}` names who receives the NFT (the payer by default).
+
+```sh
+curl -i -X POST http://127.0.0.1:8082/v1/nfts/stamp-01/purchase
+# HTTP/1.1 402 Payment Required
+# Payment-Required: <base64 JSON: x402Version 2, resource, accepts[scheme exact, network eip155:31337, asset, amount, payTo, extra {name, version}]>
+```
+
+The client signs an EIP-3009 authorization for `amount` to `payTo`, with the token's name and version from `extra`, and repeats the request with a base64 JSON `PAYMENT-SIGNATURE` header. The shop checks, in order: scheme, chain and token are the ones it offered; the recipient is its wallet; the value is the price; the window is open (`validAfter` < now < `validBefore`, both strict); the signature recovers to `from` (65 bytes, low `s`, as the token requires); and this (payer, nonce) was never accepted. A failed check answers `402` with the offer again and the check's x402 error code (`invalid_exact_evm_payload_recipient_mismatch`, ...) in both the header's `error` field and the body, and records nothing. A header that is not a payment at all is `400 invalid_payload`. A payment that passes is recorded as pending and answered `202 {"payment_id", "status":"pending"}`; settling it and minting the token come next, so nothing is delivered yet. The same signed payment sent again is `402 payment_already_used`, also when copies arrive together.
+
 ## The contracts
 
-`make up` starts Anvil (chain 31337, `127.0.0.1:8547`) and deploys two contracts from [`contracts/`](contracts/README.md): `MockUSDC`, an EIP-3009 token with the same interface as Allowance's, and `ShopNFT`, the ERC-721 the shop mints from. The shop's wallet is Anvil's account 3, prefunded with test ETH. The addresses are fixed and printed as the last line of `make up`. Nothing in the shop reads the chain yet. Details and the reasoning are in ADR 0016.
+`make up` starts Anvil (chain 31337, `127.0.0.1:8547`) and deploys two contracts from [`contracts/`](contracts/README.md): `MockUSDC`, an EIP-3009 token with the same interface as Allowance's, and `ShopNFT`, the ERC-721 the shop mints from. The shop's wallet is Anvil's account 3, prefunded with test ETH. The addresses are fixed and printed as the last line of `make up`. Details and the reasoning are in ADR 0016.
 
 ## Configuration
 
@@ -169,7 +181,9 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_HTTP_PORT` | `8082` | Port the shop listens on, and the host port Compose publishes |
 | `SHOP3_PG_PORT` | `5434` | Host port Compose publishes Postgres on (Compose only) |
 | `SHOP3_ANVIL_PORT` | `8547` | Host port Compose publishes Anvil on (Compose only) |
-| `SHOP3_TOKEN_ADDRESS` | empty | Compose only: a USDC token the stack's own Anvil already holds (there is no chain-URL override yet). Set, the deploy step skips MockUSDC and checks the address has code |
+| `SHOP3_CHAIN_RPC_URL` | empty | The chain's JSON-RPC URL (it may carry an API key, so the shop never prints it). Set, the shop reads the token's name and version from it at start and serves the NFT purchase route; empty, that route is off. Compose sets it to its own Anvil |
+| `SHOP3_TOKEN_ADDRESS` | local MockUSDC | The USDC token the shop is paid in. In Compose it also makes the deploy step skip MockUSDC; that works only when the stack's own Anvil already holds that token (there is no chain-URL override yet) |
+| `SHOP3_WALLET_ADDRESS` | Anvil account 3 | The shop's own wallet, which receives the USDC |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login). Empty leaves them open to any agent |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |

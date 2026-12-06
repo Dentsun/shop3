@@ -83,7 +83,7 @@ type authReply struct {
 func newRig(t *testing.T, pool *pgxpool.Pool, clk *clock.Fake) *rig {
 	t.Helper()
 	h := mock.New(pool, clk, mock.Config{MerchantID: testMerchant, APIKey: testAPIKey})
-	return &rig{doc: loadAcquirerContract(t), h: api.NewRouter(pool, nil, nil, nil, h, nil, nil), clk: clk}
+	return &rig{doc: loadAcquirerContract(t), h: api.NewRouter(pool, nil, nil, nil, h, nil, nil, nil), clk: clk}
 }
 
 // req is one call. A zero bearer sends the right key and "-" sends none; skipCheck is for requests the contract
@@ -776,7 +776,7 @@ func TestP3_NoCardNumberIsStored(t *testing.T) {
 		g.authorize(t, g.key("auth"), g.newToken(t, card, session, 5000), session, 100)
 	}
 	// Also a card sent to the shop's own checkout API, which has no field for it.
-	shopRouter := api.NewRouter(pool, nil, api.NewCheckout(checkout.NewService(clk, testMerchant, "mock"), nil, pool, nil), nil, nil, nil, nil)
+	shopRouter := api.NewRouter(pool, nil, api.NewCheckout(checkout.NewService(clk, testMerchant, "mock"), nil, pool, nil), nil, nil, nil, nil, nil)
 	rec := httptest.NewRecorder()
 	body := `{"line_items":[{"id":"nope"}],"card":{"number":"` + mock.CardApproved + `"},"payment_data":{"number":"` + mock.CardApproved + `"}}`
 	hr := httptest.NewRequest(http.MethodPost, "/checkout_sessions", strings.NewReader(body))

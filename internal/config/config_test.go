@@ -241,3 +241,64 @@ func TestLoad_RejectsBadMerchantDescriptorVariables(t *testing.T) {
 		})
 	}
 }
+
+const (
+	usdc   = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
+	wallet = "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+)
+
+func TestLoad_ChainDefaults(t *testing.T) {
+	for _, name := range []string{"SHOP3_CHAIN_RPC_URL", "SHOP3_TOKEN_ADDRESS", "SHOP3_WALLET_ADDRESS"} {
+		t.Setenv(name, "")
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ChainRPCURL != "" || cfg.TokenAddress != usdc || cfg.WalletAddress != wallet {
+		t.Fatalf("unexpected defaults: %q %q %q", cfg.ChainRPCURL, cfg.TokenAddress, cfg.WalletAddress)
+	}
+}
+
+func TestLoad_ReadsChainVariables(t *testing.T) {
+	t.Setenv("SHOP3_CHAIN_RPC_URL", "http://anvil:8545")
+	t.Setenv("SHOP3_TOKEN_ADDRESS", wallet)
+	t.Setenv("SHOP3_WALLET_ADDRESS", usdc)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ChainRPCURL != "http://anvil:8545" || cfg.TokenAddress != wallet || cfg.WalletAddress != usdc {
+		t.Fatalf("variables not read: %q %q %q", cfg.ChainRPCURL, cfg.TokenAddress, cfg.WalletAddress)
+	}
+}
+
+func TestLoad_RejectsBadChainVariables(t *testing.T) {
+	cases := map[string]string{
+		"SHOP3_CHAIN_RPC_URL":  "ftp://hunter2@host",
+		"SHOP3_TOKEN_ADDRESS":  "0x1234",
+		"SHOP3_WALLET_ADDRESS": "90F79bf6EB2c4f870365E785982E1f101E93b906",
+	}
+	for name, bad := range cases {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, bad)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "hunter2") {
+				t.Fatalf("want an error naming %s without the value, got %v", name, err)
+			}
+		})
+	}
+}
+
+func TestConfig_NeverPrintsTheChainURL(t *testing.T) {
+	t.Setenv("SHOP3_CHAIN_RPC_URL", "https://rpc.example/v2/hunter2")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("cfg", "config", cfg)
+	if out := fmt.Sprintf("%v %+v %#v %s", cfg, cfg, cfg, buf.String()); strings.Contains(out, "hunter2") {
+		t.Fatalf("chain URL leaked: %s", out)
+	}
+}

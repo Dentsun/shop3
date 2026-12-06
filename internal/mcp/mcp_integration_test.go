@@ -66,7 +66,7 @@ func newRig(t *testing.T, pool *pgxpool.Pool) *rig {
 	payments := orders.NewService(pool, clk, sessions, acq, orders.Config{PublicURL: publicURL, ShipDelay: time.Hour, FingerprintSecret: testAcqKey})
 	shop := Shop{Catalog: store, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: publicURL}
 	router := api.NewRouter(pool, store, api.NewCheckout(sessions, payments, pool, nil), api.NewOrders(payments, pool, ""), nil,
-		api.NewMerchant(api.MerchantInfo{Name: "Shop3", MerchantID: testMerchant, MCC: "5651", PaymentProvider: "mock", PublicURL: publicURL}), NewHandler(shop))
+		api.NewMerchant(api.MerchantInfo{Name: "Shop3", MerchantID: testMerchant, MCC: "5651", PaymentProvider: "mock", PublicURL: publicURL}), NewHandler(shop), nil)
 	srv := httptest.NewServer(router)
 	t.Cleanup(srv.Close)
 	client := sdk.NewClient(&sdk.Implementation{Name: "test-client", Version: "v0"}, nil)
