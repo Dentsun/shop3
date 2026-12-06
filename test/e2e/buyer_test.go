@@ -6,6 +6,7 @@ import (
 	"context"
 	"net/http"
 	"os"
+	"reflect"
 	"slices"
 	"strconv"
 	"strings"
@@ -206,5 +207,36 @@ func TestB3_PlainX402WalletBuysAnNFTWithNoGateway(t *testing.T) {
 	}
 	if got := usdcBalance(t, chainShop) - shopBefore; got != price {
 		t.Fatalf("a repeat moved USDC again: the shop gained %d, want %d", got, price)
+	}
+}
+
+// TestB1_SampleBuyerSearchesAndCreatesACheckoutThatReadsBackOverREST is B1 through the sample buyer; the raw MCP
+// client test beside it stays as the any-client check.
+func TestB1_SampleBuyerSearchesAndCreatesACheckoutThatReadsBackOverREST(t *testing.T) {
+	c, ctx := connectBuyer(t)
+	if n, err := c.ToolCount(ctx); err != nil || n != 6 {
+		t.Fatalf("%d tools: %v", n, err)
+	}
+	ceiling := int64(3500)
+	if tees, err := c.Search(ctx, buyer.SearchArgs{Query: "tee", Kind: "goods", MaxPriceMinor: &ceiling}); err != nil || len(tees) == 0 {
+		t.Fatalf("%d tees: %v", len(tees), err)
+	}
+	created, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: "tee-black-m", Quantity: 2})
+	if total, terr := created.Total(); err != nil || terr != nil || created.Status != "ready_for_payment" || total != 7000 {
+		t.Fatalf("%+v %v %v", created, err, terr)
+	}
+	var overREST buyer.Session
+	getJSON(t, "/checkout_sessions/"+created.ID, http.StatusOK, &overREST)
+	if !reflect.DeepEqual(overREST, created) {
+		t.Fatalf("REST read differs from the MCP create:\n%+v\n%+v", overREST, created)
+	}
+	var merchant struct {
+		MerchantID      string `json:"merchant_id"`
+		PaymentProvider string `json:"payment_provider"`
+	}
+	getJSON(t, "/v1/merchant", http.StatusOK, &merchant)
+	handler := created.Capabilities.Payment.Handlers[0]
+	if merchant.MerchantID != handler.Config.MerchantID || merchant.PaymentProvider != handler.PSP {
+		t.Fatalf("descriptor %+v does not match the session's merchant and provider", merchant)
 	}
 }

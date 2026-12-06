@@ -15,7 +15,7 @@ Scenarios B2 and B3 and property P4 need a client that drives the running shop, 
 - **It is careful with what it signs.** It refuses an offer whose chain, token or payee differs from the shop's published descriptor, or whose amount is not the catalog price, and it asks the payment provider for a token that allows exactly the session total. It knows the `mock` provider and refuses any other name (`network-sim` arrives with the Drizzle tasks).
 - **The buyer gets its card token from the provider itself** (`/mock-acquirer/v1/acquirer/payment_tokens`), never through the shop, so the card number never reaches the shop.
 - **`make demo` is `make up` plus the buyer, and leaves the stack running** so the two orders can be read; `make down` ends it. The buyer funds a fresh wallet with MockUSDC through Anvil's unlocked first account (`-faucet-rpc`, off by default, development chains only).
-- **P4 is scanned by the last end-to-end test, over the Compose logs of the run.** Each test registers the secrets it used (payment tokens, signed headers and their signatures, the buyer wallet's key); the scan adds the shop's fixed development keys and the test card numbers, reads `docker compose logs` of every service, and fails if any appears, naming what leaked and never printing it. It fails too when it cannot see the shop's log or when the payment tests did not run, so it cannot pass by looking at nothing. It runs only under `make test-e2e`, which sets `SHOP3_E2E_COMPOSE_PROJECT`.
+- **P4 is scanned by the last end-to-end test, over the Compose logs of the run.** Each test registers the secrets it used (payment tokens, signed headers and their signatures, the buyer wallet's key); the scan adds the shop's fixed development keys and the test card numbers, reads `docker compose logs` of the shop, Postgres and the deploy step, and fails if any appears, naming what leaked and never printing it. It fails too when it cannot see the shop's log or when the payment tests did not run, so it cannot pass by looking at nothing. It runs only under `make test-e2e`, which sets `SHOP3_E2E_COMPOSE_PROJECT`.
 
 ## Options considered
 
@@ -27,5 +27,6 @@ Scenarios B2 and B3 and property P4 need a client that drives the running shop, 
 ## Consequences
 
 - A change to the shop's wire formats that the buyer does not follow fails B2, B3 or the demo, which is the point.
+- Anvil's log is not scanned: it prints its own published development keys, the shop wallet's among them, at every start.
 - The scan covers the strings the tests know. A secret the tests never generate cannot be found by it.
 - The sample buyer does not exercise the hazards (a 402 with another payee, a rising total) beyond refusing a wrong payee and signing only the session total; the hazard switches arrive in a later task.

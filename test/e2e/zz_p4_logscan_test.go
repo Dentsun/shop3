@@ -86,14 +86,15 @@ func TestP4_ScannerFindsASecretAndNamesItWithoutPrintingIt(t *testing.T) {
 	}
 }
 
-// TestP4_NoPaymentTokenSignatureOrKeyInTheComposeLogs scans every service's log of the run. `make test-e2e` sets
+// TestP4_NoPaymentTokenSignatureOrKeyInTheComposeLogs scans the logs of the shop, Postgres and the deploy step. Anvil's
+// are left out: it prints its own published development keys at start, by design. `make test-e2e` sets
 // SHOP3_E2E_COMPOSE_PROJECT; a run against another stack skips it.
 func TestP4_NoPaymentTokenSignatureOrKeyInTheComposeLogs(t *testing.T) {
 	project := os.Getenv("SHOP3_E2E_COMPOSE_PROJECT")
 	if project == "" {
 		t.Skip("SHOP3_E2E_COMPOSE_PROJECT is not set: run the scan through make test-e2e")
 	}
-	out, err := exec.Command("docker", "compose", "-f", "../../deploy/compose/compose.yml", "-p", project, "logs", "--no-color").CombinedOutput() //nolint:gosec // fixed arguments; the project name is the Makefile's
+	out, err := exec.Command("docker", "compose", "-f", "../../deploy/compose/compose.yml", "-p", project, "logs", "--no-color", "shop", "postgres", "contracts-deploy").CombinedOutput() //nolint:gosec // fixed arguments; the project name is the Makefile's
 	if err != nil {
 		t.Fatalf("read the Compose logs: %v: %s", err, out)
 	}
@@ -103,8 +104,17 @@ func TestP4_NoPaymentTokenSignatureOrKeyInTheComposeLogs(t *testing.T) {
 	}
 	tracked.Lock()
 	defer tracked.Unlock()
-	if len(tracked.secrets) < 8 {
-		t.Fatalf("only %d secrets tracked: the tests that make payments did not run", len(tracked.secrets))
+	var tokens, signatures int
+	for _, what := range tracked.secrets {
+		if strings.Contains(what, "payment token") {
+			tokens++
+		}
+		if strings.Contains(what, "payment signature") {
+			signatures++
+		}
+	}
+	if tokens == 0 || signatures == 0 {
+		t.Fatalf("%d payment tokens and %d payment signatures tracked: the tests that make payments did not run", tokens, signatures)
 	}
 	if found := leaks(logs, tracked.secrets); len(found) != 0 {
 		t.Fatalf("these appear in the logs of the run: %s", strings.Join(found, ", "))

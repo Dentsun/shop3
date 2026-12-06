@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	sdk "github.com/modelcontextprotocol/go-sdk/mcp"
 )
 
@@ -211,7 +212,7 @@ func (c *Client) Tokenize(ctx context.Context, s Session, cardNumber string) (st
 		return "", err
 	}
 	r, err := c.do(ctx, http.MethodPost, base+"/v1/acquirer/payment_tokens", string(body), map[string]string{
-		"Authorization": "Bearer " + c.AcquirerKey, "Idempotency-Key": s.ID + ":token:" + cardNumber, "Content-Type": "application/json",
+		"Authorization": "Bearer " + c.AcquirerKey, "Idempotency-Key": uuid.NewString(), "Content-Type": "application/json",
 	})
 	if err != nil {
 		return "", err

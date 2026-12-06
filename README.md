@@ -190,7 +190,7 @@ The shop pays the gas from its wallet and sends its transactions one at a time. 
 
 The command is `go run ./examples/buyer -shop http://127.0.0.1:8082 -faucet-rpc http://127.0.0.1:8547`. `-faucet-rpc` mints test USDC through a development chain's unlocked first account and works on Anvil with MockUSDC only; leave it out to pay from a wallet that already holds USDC (its key in `BUYER_WALLET_KEY`, 64 hex digits). Without that variable a fresh wallet is made for each run.
 
-The package `examples/buyer/buyer` is what scenarios B2 and B3 in `make test-e2e` drive. The last test of that run, the P4 scan, reads the Compose logs of every service and fails if a payment token, a signed payment, a signature, a wallet or API key or a test card number appears in them.
+The package `examples/buyer/buyer` is what scenarios B2 and B3 in `make test-e2e` drive. The last test of that run, the P4 scan, reads the Compose logs of the shop, Postgres and the deploy step (not Anvil, which prints its own published development keys at start) and fails if a payment token, a signed payment, a signature, a wallet or API key or a test card number appears in them.
 
 ## The contracts
 
