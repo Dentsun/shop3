@@ -214,6 +214,7 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_WALLET_ADDRESS` | Anvil account 3 | The shop's own wallet, which receives the USDC |
 | `SHOP3_WALLET_KEY` | none | The private key of `SHOP3_WALLET_ADDRESS` (64 hex digits). Required with `SHOP3_CHAIN_RPC_URL`; the shop exits at start if it is not that wallet's key. Never printed. Compose passes Anvil's published account 3 key (`.gitleaks.toml` allows that one value) |
 | `SHOP3_NFT_ADDRESS` | `0x057e...8544` | The ShopNFT contract the shop mints from: where the shop wallet's first deployment lands on a fresh Anvil |
+| `SHOP3_CHAIN_LOG_RANGE` | `100` | The most blocks one `eth_getLogs` call spans (1 to 100000); public RPCs limit it (Base's public RPC allows 200); ADR 0026 |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login). Empty leaves them open to any agent |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |

@@ -101,7 +101,7 @@ go run ./examples/buyer -shop "http://127.0.0.1:$SHOP_PORT" -nft-only | tee "$wo
 
 echo "== Evidence"
 price=$(sed -n 's/.* costs \([0-9][0-9]*\) base units.*/\1/p' "$work/buyer.out")
-read -r token_id minted_to < <(sed -n 's/^   token \([0-9][0-9]*\) minted to \(0x[0-9a-fA-F]*\),.*/\1 \2/p' "$work/buyer.out")
+read -r token_id minted_to < <(sed -n 's/^   token \([0-9][0-9]*\) minted to \(0x[0-9a-fA-F]*\),.*/\1 \2/p' "$work/buyer.out") || true
 [ -n "$price" ] && [ -n "${token_id:-}" ] || fail "could not read the price and token from the buyer's output"
 after=$(cast call "$SHOP3_TOKEN_ADDRESS" 'balanceOf(address)(uint256)' "$shop" | uint)
 owner=$(cast call "$nft" 'ownerOf(uint256)(address)' "$token_id")

@@ -138,6 +138,9 @@ const logLookback = 10_000
 
 // DialChain connects to the chain at rpcURL. Errors never include the URL, which may carry an API key.
 func DialChain(ctx context.Context, rpcURL string, key *ecdsa.PrivateKey, chainID int64, token, nft common.Address, logRange uint64) (*EthChain, error) {
+	if logRange == 0 {
+		return nil, errors.New("nftsale: log range must be at least 1")
+	}
 	client, err := ethclient.DialContext(ctx, rpcURL)
 	if err != nil {
 		return nil, errors.New("nftsale: chain RPC URL is not usable")

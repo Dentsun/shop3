@@ -20,5 +20,5 @@ Keys for the test wallets come from the local environment and are never committe
 
 ## Consequences
 
-- One more pull request; the task changes no code path, only configuration and a script.
+- One more pull request; the task changes no code path, only configuration and a script. Amended by ADR 0026: the task also bounds the reconciler's log lookups and adds `-nft-only` and 202 resends to the buyer.
 - A failed run can be a faucet or RPC problem, not a bug; the script says which call failed.

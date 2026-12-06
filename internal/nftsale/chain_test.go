@@ -160,3 +160,10 @@ func TestLogTx_FindsALogInAnOlderWindowWithBoundedRanges(t *testing.T) {
 		t.Fatalf("asked the node for %d blocks at once", widest)
 	}
 }
+
+func TestDialChain_RefusesAZeroLogRange(t *testing.T) {
+	key, _ := crypto.GenerateKey()
+	if _, err := DialChain(context.Background(), "http://127.0.0.1:1", key, 84532, common.Address{1}, common.Address{2}, 0); err == nil {
+		t.Fatal("a zero log range was accepted")
+	}
+}

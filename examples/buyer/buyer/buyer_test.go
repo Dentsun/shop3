@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -157,9 +158,12 @@ func TestTokenize_GoesToTheProviderTheSessionNamesForExactlyTheTotal(t *testing.
 // the stored receipt once the sale is done.
 func TestPurchaseUntilDone_ResendsTheSamePaymentWhileTheShopAnswers202(t *testing.T) {
 	var calls atomic.Int32
+	var mu sync.Mutex
 	var seen []string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
 		seen = append(seen, r.Header.Get("PAYMENT-SIGNATURE"))
+		mu.Unlock()
 		if calls.Add(1) < 3 {
 			w.WriteHeader(http.StatusAccepted)
 			return
@@ -172,6 +176,8 @@ func TestPurchaseUntilDone_ResendsTheSamePaymentWhileTheShopAnswers202(t *testin
 	if err != nil || r.Status != http.StatusOK || calls.Load() != 3 {
 		t.Fatalf("%+v after %d calls: %v", r, calls.Load(), err)
 	}
+	mu.Lock()
+	defer mu.Unlock()
 	for _, h := range seen {
 		if h != "signed" {
 			t.Fatalf("a resend carried %q", h)
