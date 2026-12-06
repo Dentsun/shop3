@@ -26,6 +26,8 @@ const (
 	defaultPublicURL    = "http://localhost:8082"
 	defaultMerchantName = "Shop3"
 	defaultMCC          = "5651" // clothing stores
+	defaultLogRange     = 100
+	maxLogRange         = 100_000
 	maxMerchantNameLen  = 100
 	// The local chain's deterministic addresses (ADR 0016): MockUSDC is the first transaction of Anvil account 0, and
 	// the shop wallet is Anvil account 3.
@@ -69,6 +71,8 @@ type Config struct {
 	MCC          string
 	// ChainRPCURL is the chain's JSON-RPC endpoint. Empty leaves the NFT purchase route out. It may carry an API key.
 	ChainRPCURL string
+	// ChainLogRange is the most blocks one eth_getLogs call spans: public nodes refuse wide ranges (Base's allows 200).
+	ChainLogRange uint64
 	// TokenAddress is the USDC contract the shop is paid in, and WalletAddress the shop's own wallet that receives it.
 	TokenAddress  string
 	WalletAddress string
@@ -127,6 +131,15 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("SHOP3_HTTP_PORT must be a port from 1 to 65535, got %q", raw)
 		}
 		cfg.HTTPPort = port
+	}
+
+	cfg.ChainLogRange = defaultLogRange
+	if raw := os.Getenv("SHOP3_CHAIN_LOG_RANGE"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || n < 1 || n > maxLogRange {
+			return Config{}, fmt.Errorf("SHOP3_CHAIN_LOG_RANGE must be a block count from 1 to %d, got %q", maxLogRange, raw)
+		}
+		cfg.ChainLogRange = n
 	}
 
 	if raw := os.Getenv("SHOP3_SHIP_DELAY"); raw != "" {

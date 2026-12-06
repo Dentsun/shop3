@@ -128,17 +128,26 @@ type EthChain struct {
 	token   common.Address
 	nft     common.Address
 	seq     chan struct{}
+	// logRange is the most blocks one eth_getLogs call may span; public nodes refuse wide ranges.
+	logRange uint64
 }
 
+// logLookback is how far back the reconciler looks for a payment's or a mint's log: about five and a half hours on
+// Base Sepolia (ADR 0026).
+const logLookback = 10_000
+
 // DialChain connects to the chain at rpcURL. Errors never include the URL, which may carry an API key.
-func DialChain(ctx context.Context, rpcURL string, key *ecdsa.PrivateKey, chainID int64, token, nft common.Address) (*EthChain, error) {
+func DialChain(ctx context.Context, rpcURL string, key *ecdsa.PrivateKey, chainID int64, token, nft common.Address, logRange uint64) (*EthChain, error) {
+	if logRange == 0 {
+		return nil, errors.New("nftsale: log range must be at least 1")
+	}
 	client, err := ethclient.DialContext(ctx, rpcURL)
 	if err != nil {
 		return nil, errors.New("nftsale: chain RPC URL is not usable")
 	}
 	return &EthChain{
 		client: client, key: key, wallet: crypto.PubkeyToAddress(key.PublicKey), chainID: big.NewInt(chainID),
-		token: token, nft: nft, seq: make(chan struct{}, 1),
+		token: token, nft: nft, seq: make(chan struct{}, 1), logRange: logRange,
 	}, nil
 }
 
@@ -201,18 +210,45 @@ func (c *EthChain) WalletIdle(ctx context.Context) (bool, error) {
 	return pending == mined, nil
 }
 
-// logTx returns the transaction of the one log that matches the query.
-// shortcut: filters from block 0, which Anvil serves at once but a public RPC node limits to a block range; S2.5
-// must bound the range (the deploy block, or the head minus a window) before the shop runs on Base Sepolia.
+// logWindows splits the last lookback blocks up to head into windows of at most size blocks, newest first.
+func logWindows(head, lookback, size uint64) [][2]uint64 {
+	var floor uint64
+	if head > lookback {
+		floor = head - lookback
+	}
+	var out [][2]uint64
+	for to := head; ; {
+		from := floor
+		if to-floor+1 > size {
+			from = to - size + 1
+		}
+		out = append(out, [2]uint64{from, to})
+		if from == floor {
+			return out
+		}
+		to = from - 1
+	}
+}
+
+// logTx returns the transaction of the newest log that matches the query, looking back logLookback blocks in
+// windows the node accepts. A miss is an error the reconciler retries; it never fails a payment.
 func (c *EthChain) logTx(ctx context.Context, op string, addr common.Address, topics [][]common.Hash) (common.Hash, error) {
-	logs, err := c.client.FilterLogs(ctx, ethereum.FilterQuery{FromBlock: big.NewInt(0), Addresses: []common.Address{addr}, Topics: topics})
+	head, err := c.client.BlockNumber(ctx)
 	if err != nil {
 		return common.Hash{}, scrub(op, err)
 	}
-	if len(logs) == 0 {
-		return common.Hash{}, fmt.Errorf("%s: no matching log", op)
+	for _, w := range logWindows(head, logLookback, c.logRange) {
+		logs, err := c.client.FilterLogs(ctx, ethereum.FilterQuery{
+			FromBlock: new(big.Int).SetUint64(w[0]), ToBlock: new(big.Int).SetUint64(w[1]), Addresses: []common.Address{addr}, Topics: topics,
+		})
+		if err != nil {
+			return common.Hash{}, scrub(op, err)
+		}
+		if len(logs) > 0 {
+			return logs[len(logs)-1].TxHash, nil
+		}
 	}
-	return logs[0].TxHash, nil
+	return common.Hash{}, fmt.Errorf("%s: no matching log", op)
 }
 
 // AuthorizationTx implements Chain.

@@ -176,7 +176,7 @@ func dialChain(ctx context.Context, cfg config.Config, terms x402.Terms) (*nftsa
 	}
 	dctx, cancel := context.WithTimeout(ctx, startupTimeout)
 	defer cancel()
-	return nftsale.DialChain(dctx, cfg.ChainRPCURL, key, terms.ChainID, terms.Asset, common.HexToAddress(cfg.NFTAddress))
+	return nftsale.DialChain(dctx, cfg.ChainRPCURL, key, terms.ChainID, terms.Asset, common.HexToAddress(cfg.NFTAddress), cfg.ChainLogRange)
 }
 
 // prepareDatabase migrates the schema and seeds the catalog, returning the number of products in the seed file.

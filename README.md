@@ -32,6 +32,7 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1
 | `make up` | Builds the shop and starts it with Postgres and Anvil in Docker, deploys the contracts (the deploy log's summary line is printed), and waits until all are healthy |
 | `make down` | Stops the stack and removes its data |
 | `make demo` | Runs `make up`, then the [sample buyer](#the-sample-buyer-and-the-demo) against it, and leaves the stack running; `make down` ends it |
+| `make smoke-testnet` | By hand only: deploys `ShopNFT` to Base Sepolia, runs the shop against Circle's testnet USDC and has the sample buyer buy one NFT; needs funded wallets and keys in the environment ([how](contracts/README.md#base-sepolia)) |
 | `make tools` | Installs `sqlc`, `goose`, `oapi-codegen` and `golangci-lint` into `./bin` |
 | `make gen`, `make check-gen` | Run the code generators (`sqlc` and `oapi-codegen`), or fail if they would change a file |
 | `make lint` | Lints the code |
@@ -190,6 +191,8 @@ The shop pays the gas from its wallet and sends its transactions one at a time. 
 
 The command is `go run ./examples/buyer -shop http://127.0.0.1:8082 -faucet-rpc http://127.0.0.1:8547`. `-faucet-rpc` mints test USDC through a development chain's unlocked first account and works on Anvil with MockUSDC only; leave it out to pay from a wallet that already holds USDC (its key in `BUYER_WALLET_KEY`, 64 hex digits). Without that variable a fresh wallet is made for each run.
 
+`-nft-only` skips the card half, and the buyer resends the same payment while the shop answers 202 (a public chain can outlast the shop's 20 second budget); `make smoke-testnet` uses both (ADR 0026).
+
 The package `examples/buyer/buyer` is what scenarios B2 and B3 in `make test-e2e` drive. The last test of that run, the P4 scan, reads the Compose logs of the shop, Postgres and the deploy step (not Anvil, which prints its own published development keys at start) and fails if a payment token, a signed payment, a signature, a wallet or API key or a test card number appears in them.
 
 ## The contracts
@@ -211,6 +214,7 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_WALLET_ADDRESS` | Anvil account 3 | The shop's own wallet, which receives the USDC |
 | `SHOP3_WALLET_KEY` | none | The private key of `SHOP3_WALLET_ADDRESS` (64 hex digits). Required with `SHOP3_CHAIN_RPC_URL`; the shop exits at start if it is not that wallet's key. Never printed. Compose passes Anvil's published account 3 key (`.gitleaks.toml` allows that one value) |
 | `SHOP3_NFT_ADDRESS` | `0x057e...8544` | The ShopNFT contract the shop mints from: where the shop wallet's first deployment lands on a fresh Anvil |
+| `SHOP3_CHAIN_LOG_RANGE` | `100` | The most blocks one `eth_getLogs` call spans (1 to 100000); public RPCs limit it (Base's public RPC allows 200); ADR 0026 |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login). Empty leaves them open to any agent |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |

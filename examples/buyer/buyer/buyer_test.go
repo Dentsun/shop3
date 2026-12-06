@@ -7,6 +7,8 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
+	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -149,5 +151,46 @@ func TestTokenize_GoesToTheProviderTheSessionNamesForExactlyTheTotal(t *testing.
 	s.Capabilities.Payment.Handlers[0].PSP = "network-sim"
 	if _, err := c.Tokenize(context.Background(), s, "4000000000000002"); err == nil {
 		t.Fatal("a provider the buyer does not know was used")
+	}
+}
+
+// A public chain can take longer than the shop's 20 second budget, which answers 202; the same payment then returns
+// the stored receipt once the sale is done.
+func TestPurchaseUntilDone_ResendsTheSamePaymentWhileTheShopAnswers202(t *testing.T) {
+	var calls atomic.Int32
+	var mu sync.Mutex
+	var seen []string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seen = append(seen, r.Header.Get("PAYMENT-SIGNATURE"))
+		mu.Unlock()
+		if calls.Add(1) < 3 {
+			w.WriteHeader(http.StatusAccepted)
+			return
+		}
+		_, _ = w.Write([]byte(`{"token_id":"1"}`))
+	}))
+	defer srv.Close()
+	c := &Client{URL: srv.URL, HTTP: srv.Client()}
+	r, err := c.PurchaseUntilDone(context.Background(), "stamp-01", "", "signed", time.Millisecond)
+	if err != nil || r.Status != http.StatusOK || calls.Load() != 3 {
+		t.Fatalf("%+v after %d calls: %v", r, calls.Load(), err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	for _, h := range seen {
+		if h != "signed" {
+			t.Fatalf("a resend carried %q", h)
+		}
+	}
+}
+
+func TestPurchaseUntilDone_GivesUpWhenTheContextEnds(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusAccepted) }))
+	defer srv.Close()
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	if _, err := (&Client{URL: srv.URL, HTTP: srv.Client()}).PurchaseUntilDone(ctx, "stamp-01", "", "signed", time.Millisecond); err == nil {
+		t.Fatal("no error after the context ended")
 	}
 }
