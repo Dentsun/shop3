@@ -12,7 +12,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Dentsun/shop3/internal/acquirer"
 	"github.com/Dentsun/shop3/internal/dbtest"
 	"github.com/Dentsun/shop3/internal/faults"
 )
@@ -114,10 +113,10 @@ func TestFaults_DuplicatePutAppliesOnce(t *testing.T) {
 	if faultsState(t, first) != (faults.State{AcquirerTimeout: true}) || !sw.State().AcquirerTimeout {
 		t.Fatalf("first: %s", first.Body)
 	}
-	// The next card payment uses the switch up.
-	inner := &stubAcquirer{}
-	if _, err := faults.WrapAcquirer(inner, sw).Authorize(context.Background(), acquirer.AuthRequest{}); !acquirer.IsCode(err, acquirer.CodeUnavailable) {
-		t.Fatalf("%v", err)
+	// The next card payment meets the timeout and uses the switch up.
+	pay := sh.newSession(oneTeeBody)
+	if rec := sh.complete(sh.router, pay.ID, "pay", sh.token(cardApproved, pay.ID, 3500)); rec.Code != 503 || sw.State().AcquirerTimeout {
+		t.Fatalf("%d, switch %+v", rec.Code, sw.State())
 	}
 	again := sh.putFaults("dup", `{"acquirer_timeout":true}`, admin...)
 	if again.Code != 200 || again.Body.String() != first.Body.String() || again.Header().Get("Idempotent-Replayed") != "true" {
@@ -129,12 +128,6 @@ func TestFaults_DuplicatePutAppliesOnce(t *testing.T) {
 	if rec := sh.putFaults("dup", `{"acquirer_timeout":false}`, admin...); rec.Code != 422 {
 		t.Fatalf("the same key with another body: %d %s", rec.Code, rec.Body)
 	}
-}
-
-type stubAcquirer struct{ acquirer.Acquirer }
-
-func (stubAcquirer) Authorize(context.Context, acquirer.AuthRequest) (acquirer.AuthResult, error) {
-	return acquirer.AuthResult{Approved: true}, nil
 }
 
 func TestFaults_ConcurrentPuts(t *testing.T) {

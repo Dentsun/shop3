@@ -89,7 +89,7 @@ func run() error {
 	}
 
 	if cfg.AdminKey == "" {
-		slog.Warn("SHOP3_ADMIN_KEY is empty: the ship route refuses every request")
+		slog.Warn("SHOP3_ADMIN_KEY is empty: the ship and faults routes refuse every request")
 	}
 	if cfg.Acquirer != "mock" {
 		return errors.New("SHOP3_ACQUIRER=network-sim is not available yet; use mock")
