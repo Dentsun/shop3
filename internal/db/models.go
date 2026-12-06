@@ -77,6 +77,7 @@ type Order struct {
 	TotalBase         *int64
 	DeliverTo         *string
 	TokenID           *int64
+	AcquirerFailures  int32
 }
 
 type Payment struct {
