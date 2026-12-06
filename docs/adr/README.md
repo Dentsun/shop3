@@ -1,0 +1,52 @@
+# Architecture decisions
+
+Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo. Numbers reserved in `docs/plan.md` but not yet written are not listed here.
+
+## Repo and project rules
+
+- 0001 Apache-2.0 licence
+- 0002 The design spec stays private
+- 0003 Git hooks and agent setup stay local
+- 0004 Public repository, governance files first
+- 0005 Acceptance scenario and safety property IDs are public
+- 0006 CI runs only on release pull requests
+- 0027 Search before writing a helper, and mark generated code
+
+## Card authorization and network
+
+- 0007 The card authorization key is the session plus its payment attempt
+- 0008 The card network scenario passes in two halves
+- 0013 Checkout sessions follow the Agentic Commerce Protocol, version 2026-04-17
+- 0014 The acquirer interface and the built-in mock
+- 0015 The MCP server and the merchant descriptor
+- 0021 Idempotency keys
+- 0022 Checkout session storage and expiry
+- 0023 Complete, the payment intent and the reconciler
+- 0030 The `network-sim` adapter's done-when, and capped reconciler retries
+
+## Chain and contracts
+
+- 0016 Contracts: MockUSDC, ShopNFT and the deploy step
+- 0017 x402 version 2, the exact scheme: the 402 and the verification
+- 0024 Settle, mint and the reconciler
+
+## Testing and verification
+
+- 0011 A by-hand Base Sepolia smoke test
+- 0025 The sample buyer, `make demo` and the log scan
+- 0026 The Base Sepolia smoke script, and bounded log lookups
+- 0028 Hazards: what each test switch does
+
+## Tooling and infrastructure
+
+- 0009 Foundry runs from a pinned image; templ is pinned in `./bin`
+- 0010 Local ports that do not collide with the other two repos
+- 0012 Go libraries, tools and container images
+- 0018 Migrations run inside the shop at start
+- 0019 Catalog seed file and the products API
+- 0020 REST code from openapi.yaml, with oapi-codegen runtime v1.8.0
+- 0029 The page: templ and htmx, bare bones, polling every 2 seconds
+
+## Adding one
+
+Take the next free number, copy the shape of the nearest existing ADR (context, options considered, decision, consequences), and add a line to the matching group above in the same change.
