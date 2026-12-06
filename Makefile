@@ -17,10 +17,10 @@ COMPOSE_E2E := $(COMPOSE) -p shop3-e2e
 
 RACE ?=
 
-.PHONY: help tools gen check-gen lint test test-contracts test-int up down test-e2e
+.PHONY: help tools gen check-gen lint test test-contracts test-int up down demo test-e2e
 
 help:
-	@echo "targets: tools gen check-gen lint test test-contracts test-int test-e2e up down"
+	@echo "targets: tools gen check-gen lint test test-contracts test-int test-e2e up down demo"
 
 # sqlc, goose and oapi-codegen need Go 1.26 or newer; go install downloads it unless GOTOOLCHAIN=local.
 tools:
@@ -77,9 +77,14 @@ up: $(CONTRACT_LIBS)
 down:
 	$(COMPOSE) down -v
 
-# On failure the Compose logs are printed. The stack is always brought down; the test status is kept.
+# Runs the sample buyer against the stack and leaves the stack up, so the orders can be read; make down ends it.
+demo: up
+	go run ./examples/buyer -shop http://127.0.0.1:$${SHOP3_HTTP_PORT:-8082} -faucet-rpc http://127.0.0.1:$${SHOP3_ANVIL_PORT:-8547}
+	@echo "The stack is still running: make down stops it."
+
+# On failure the Postgres and deploy logs are printed, not the shop's: P4 withholds a leaked secret from its own output. The stack is always brought down; the test status is kept.
 test-e2e: $(CONTRACT_LIBS)
 	status=0; \
-	{ $(COMPOSE_E2E) up -d --build --wait && go test -tags e2e -count=1 ./test/e2e/...; } || { status=$$?; $(COMPOSE_E2E) logs --no-color --tail=200; }; \
+	{ $(COMPOSE_E2E) up -d --build --wait && SHOP3_E2E_COMPOSE_PROJECT=shop3-e2e go test -tags e2e -count=1 ./test/e2e/...; } || { status=$$?; $(COMPOSE_E2E) logs --no-color --tail=200 postgres contracts-deploy; }; \
 	$(COMPOSE_E2E) down -v; \
 	exit $$status

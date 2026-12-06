@@ -141,6 +141,7 @@ func TestE2E_X402_PurchaseSettlesAndMintsOnce(t *testing.T) {
 		Terms: x402.Terms{ChainID: 31337, Asset: common.HexToAddress(o.Asset), PayTo: common.HexToAddress(o.PayTo), Name: o.Extra.Name, Version: o.Extra.Version},
 		To:    common.HexToAddress(o.PayTo), Value: amount, ValidBefore: validBefore(t), Nonce: nonce,
 	})
+	trackPayment(t, signed)
 	buy := func(product, body string) (int, http.Header, []byte) {
 		return purchaseNFTBody(t, product, body, signed)
 	}

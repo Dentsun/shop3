@@ -58,6 +58,7 @@ func TestE2E_MockAcquirerTokenAuthorizeReverse(t *testing.T) {
 	acquirerPost(t, "/v1/acquirer/payment_tokens", "e2e-tok-"+run, `{"card":{"number":"`+approvedPAN+`","expiry":"2812"},"allowance":{"merchant_id":"`+
 		e2eMerchant+`","checkout_session_id":"`+session+`","max_amount_minor":3500,"currency":"USD","expires_at":"`+expires+`"}}`, http.StatusCreated, &token)
 
+	track("the mock acquirer test's payment token", token.Token)
 	var auth struct {
 		Approved    bool   `json:"approved"`
 		LifecycleID string `json:"lifecycle_id"`
