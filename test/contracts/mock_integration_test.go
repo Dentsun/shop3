@@ -22,7 +22,6 @@ import (
 
 	"github.com/Dentsun/shop3/internal/acquirer/mock"
 	"github.com/Dentsun/shop3/internal/api"
-	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/dbtest"
 )
@@ -114,31 +113,41 @@ func (g *rig) newRequest(t *testing.T, r req) *http.Request {
 	return hr
 }
 
-// exchange makes the call and returns an error if the request or the reply is outside the contract. A request
-// that is not marked skipCheck must also match the contract. It never fails the test itself, so goroutines may use it.
-func (g *rig) exchange(t *testing.T, r req) (reply, error) {
-	t.Helper()
-	path := r.path
-	item := g.doc.Paths.Value(path)
-	route := &routers.Route{Spec: g.doc, Path: path, PathItem: item, Method: http.MethodPost, Operation: item.Post}
+// serveChecked sends the request newRequest builds through h and returns what h answered. It returns an error if the
+// request (unless skipRequest) or the reply is outside the contract for route. It is called twice per exchange
+// because validating a request reads its body. It never fails a test, so goroutines may use it.
+func serveChecked(h http.Handler, route *routers.Route, params map[string]string, newRequest func() *http.Request, skipRequest bool) (*httptest.ResponseRecorder, error) {
 	in := &openapi3filter.RequestValidationInput{
-		Request: g.newRequest(t, r), Route: route,
+		Request: newRequest(), PathParams: params, Route: route,
 		Options: &openapi3filter.Options{AuthenticationFunc: openapi3filter.NoopAuthenticationFunc},
 	}
-	if !r.skipCheck {
+	if !skipRequest {
 		if err := openapi3filter.ValidateRequest(context.Background(), in); err != nil {
-			return reply{}, fmt.Errorf("request to %s is outside the contract: %w", path, err)
+			return nil, fmt.Errorf("request to %s is outside the contract: %w", route.Path, err)
 		}
 	}
 	rec := httptest.NewRecorder()
-	g.h.ServeHTTP(rec, g.newRequest(t, r))
+	h.ServeHTTP(rec, newRequest())
 	out := &openapi3filter.ResponseValidationInput{
 		RequestValidationInput: in, Status: rec.Code, Header: rec.Header(),
 		Options: &openapi3filter.Options{IncludeResponseStatus: true},
 	}
 	out.SetBodyBytes(rec.Body.Bytes())
 	if err := openapi3filter.ValidateResponse(context.Background(), out); err != nil {
-		return reply{}, fmt.Errorf("reply %d to %s is outside the contract: %w: %s", rec.Code, path, err, rec.Body)
+		return nil, fmt.Errorf("reply %d to %s is outside the contract: %w: %s", rec.Code, route.Path, err, rec.Body)
+	}
+	return rec, nil
+}
+
+// exchange makes the call and returns an error if the request or the reply is outside the contract. A request
+// that is not marked skipCheck must also match the contract.
+func (g *rig) exchange(t *testing.T, r req) (reply, error) {
+	t.Helper()
+	item := g.doc.Paths.Value(r.path)
+	route := &routers.Route{Spec: g.doc, Path: r.path, PathItem: item, Method: http.MethodPost, Operation: item.Post}
+	rec, err := serveChecked(g.h, route, nil, func() *http.Request { return g.newRequest(t, r) }, r.skipCheck)
+	if err != nil {
+		return reply{}, err
 	}
 	return reply{Status: rec.Code, Body: bytes.Clone(rec.Body.Bytes())}, nil
 }
@@ -776,7 +785,7 @@ func TestP3_NoCardNumberIsStored(t *testing.T) {
 		g.authorize(t, g.key("auth"), g.newToken(t, card, session, 5000), session, 100)
 	}
 	// Also a card sent to the shop's own checkout API, which has no field for it.
-	shopRouter := api.NewRouter(pool, nil, api.NewCheckout(checkout.NewService(clk, testMerchant, "mock"), nil, pool, nil), nil, nil, nil, nil, nil)
+	shopRouter, _ := newShopStack(t, pool, clk, nil)
 	rec := httptest.NewRecorder()
 	body := `{"line_items":[{"id":"nope"}],"card":{"number":"` + mock.CardApproved + `"},"payment_data":{"number":"` + mock.CardApproved + `"}}`
 	hr := httptest.NewRequest(http.MethodPost, "/checkout_sessions", strings.NewReader(body))
