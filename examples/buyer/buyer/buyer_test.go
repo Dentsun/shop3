@@ -30,12 +30,20 @@ func terms(payTo string) x402.Terms {
 // fakeShop serves the descriptor and a 402 for stamp-01 that pays offerPayTo the offered amount.
 func fakeShop(t *testing.T, offerPayTo string, offerAmount int64) *Client {
 	t.Helper()
+	return fakeShopWindow(t, offerPayTo, offerAmount, x402.MaxTimeoutSeconds)
+}
+
+// fakeShopWindow is fakeShop with the offer's signing window set to timeout seconds.
+func fakeShopWindow(t *testing.T, offerPayTo string, offerAmount int64, timeout int) *Client {
+	t.Helper()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /v1/merchant", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"x402": map[string]any{"network": "eip155:31337", "asset": assetAddr, "pay_to": shopAddr}})
 	})
 	mux.HandleFunc("POST /v1/nfts/stamp-01/purchase", func(w http.ResponseWriter, _ *http.Request) {
-		h, err := x402.EncodeRequired(terms(offerPayTo).Required("http://shop/v1/nfts/stamp-01/purchase", "stamp", offerAmount, ""))
+		required := terms(offerPayTo).Required("http://shop/v1/nfts/stamp-01/purchase", "stamp", offerAmount, "")
+		required.Accepts[0].MaxTimeoutSeconds = timeout
+		h, err := x402.EncodeRequired(required)
 		if err != nil {
 			t.Error(err)
 		}
@@ -64,6 +72,17 @@ func TestQuote_RefusesAnOfferThatPaysSomeoneElseOrOvercharges(t *testing.T) {
 		if _, err := c.Quote(context.Background(), stamp()); err == nil {
 			t.Errorf("%s: the buyer would have signed", name)
 		}
+	}
+}
+
+func TestQuote_RefusesAnAbsurdSigningWindow(t *testing.T) {
+	for _, window := range []int{0, -1, 601, 1 << 40} {
+		if _, err := fakeShopWindow(t, shopAddr, price, window).Quote(context.Background(), stamp()); err == nil {
+			t.Errorf("a %d second window: the buyer would have signed", window)
+		}
+	}
+	if _, err := fakeShopWindow(t, shopAddr, price, 600).Quote(context.Background(), stamp()); err != nil {
+		t.Errorf("a 600 second window: %v", err)
 	}
 }
 

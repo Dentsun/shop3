@@ -45,7 +45,8 @@ func connectBuyer(t *testing.T) (*buyer.Client, context.Context) {
 	return c, ctx
 }
 
-// TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder is P1 end to end through the sample buyer.
+// TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder is P1 end to end through the sample buyer: a decline,
+// then twenty concurrent copies of the approved payment that must make one order.
 func TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder(t *testing.T) {
 	c, ctx := connectBuyer(t)
 	s, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: "tee-black-m", Quantity: 1})
@@ -77,41 +78,44 @@ func TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder(t *testing
 		t.Fatal(err)
 	}
 	track("approved card's payment token", goodToken)
-	key := uuid.NewString()
-	first, err := c.Complete(ctx, s.ID, goodToken, key)
-	if err != nil || first.Order == nil || first.Status != "completed" || !first.PaymentResult.Approved {
-		t.Fatalf("the approved card: %+v %v", first, err)
-	}
-
-	twice, err := c.Complete(ctx, s.ID, goodToken, key)
-	if err != nil || twice.Order == nil || twice.Order.ID != first.Order.ID || !twice.Replayed {
-		t.Fatalf("the same payment sent twice: %+v %v", twice, err)
-	}
-
+	// Twenty copies of the approved payment, one token and one key, are released together: they race for the session
+	// and the idempotency claim, and exactly one of them may make the order.
 	const copies = 20
-	orderIDs := make([]string, copies)
+	key := uuid.NewString()
+	results := make([]buyer.Completion, copies)
 	failures := make([]error, copies)
+	release := make(chan struct{})
 	var wg sync.WaitGroup
 	for i := range copies {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			got, err := c.Complete(ctx, s.ID, goodToken, key)
-			switch {
-			case err != nil:
-				failures[i] = err
-			case got.HTTPStatus != http.StatusOK || got.Order == nil:
-				failures[i] = &unexpected{got}
-			default:
-				orderIDs[i] = got.Order.ID
-			}
+			<-release
+			results[i], failures[i] = c.Complete(ctx, s.ID, goodToken, key)
 		}()
 	}
+	close(release)
 	wg.Wait()
-	for i := range copies {
-		if failures[i] != nil || orderIDs[i] != first.Order.ID {
-			t.Fatalf("copy %d: order %q, error %v; want order %s", i, orderIDs[i], failures[i], first.Order.ID)
+	replays := 0
+	for i, got := range results {
+		if failures[i] != nil || got.HTTPStatus != http.StatusOK || got.Order == nil || got.Order.ID != results[0].Order.ID {
+			t.Fatalf("copy %d: %+v, error %v", i, got, failures[i])
 		}
+		if got.Replayed {
+			replays++
+		}
+	}
+	if replays < copies-1 {
+		t.Fatalf("%d of %d copies were replays; only one may have done the work", replays, copies)
+	}
+	first := results[0]
+	if first.Status != "completed" || !first.PaymentResult.Approved {
+		t.Fatalf("the approved card: %+v", first)
+	}
+
+	twice, err := c.Complete(ctx, s.ID, goodToken, key)
+	if err != nil || twice.Order == nil || twice.Order.ID != first.Order.ID || !twice.Replayed {
+		t.Fatalf("the same payment sent again: %+v %v", twice, err)
 	}
 
 	if other, err := c.Complete(ctx, s.ID, goodToken, uuid.NewString()); err != nil || other.HTTPStatus != http.StatusConflict || other.Order != nil {
@@ -123,12 +127,6 @@ func TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder(t *testing
 	if order["checkout_session_id"] != s.ID || order["total_minor"] != float64(3500) {
 		t.Fatalf("order %v", order)
 	}
-}
-
-type unexpected struct{ got buyer.Completion }
-
-func (u *unexpected) Error() string {
-	return "unexpected reply: status " + strconv.Itoa(u.got.HTTPStatus) + " " + u.got.Status
 }
 
 // TestB3_PlainX402WalletBuysAnNFTWithNoGateway is P2 end to end through the sample buyer, whose signer shares no code

@@ -38,7 +38,7 @@ type Offer struct {
 
 // Quote asks for the price of an NFT by sending the purchase request unpaid, and returns the 402's offer. It
 // refuses an offer that pays anyone but the shop's published wallet, names another chain or token, or asks for more
-// than the catalog price, because signing is final.
+// than the catalog price, or gives a signing window outside 1 to 600 seconds, because signing is final.
 func (c *Client) Quote(ctx context.Context, p Product) (Offer, error) {
 	if p.PriceBase == nil {
 		return Offer{}, fmt.Errorf("%s is not an NFT", p.ID)
@@ -78,6 +78,9 @@ func (c *Client) Quote(ctx context.Context, p Product) (Offer, error) {
 	}
 	if o.Amount != strconv.FormatInt(*p.PriceBase, 10) {
 		return Offer{}, fmt.Errorf("the offer asks %s base units for a %d base unit NFT", o.Amount, *p.PriceBase)
+	}
+	if o.MaxTimeoutSeconds < 1 || o.MaxTimeoutSeconds > 600 {
+		return Offer{}, fmt.Errorf("the offer's signing window of %d seconds is not between 1 and 600", o.MaxTimeoutSeconds)
 	}
 	return o, nil
 }
@@ -226,7 +229,11 @@ func Fund(ctx context.Context, rpcURL, token string, to common.Address, baseUnit
 		case "0x1":
 			return nil
 		case "":
-			time.Sleep(200 * time.Millisecond)
+			select {
+			case <-ctx.Done():
+				return ctx.Err()
+			case <-time.After(200 * time.Millisecond):
+			}
 		default:
 			return fmt.Errorf("the mint transaction %s failed", hash)
 		}

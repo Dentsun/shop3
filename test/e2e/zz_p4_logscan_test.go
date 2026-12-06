@@ -96,7 +96,7 @@ func TestP4_NoPaymentTokenSignatureOrKeyInTheComposeLogs(t *testing.T) {
 	}
 	out, err := exec.Command("docker", "compose", "-f", "../../deploy/compose/compose.yml", "-p", project, "logs", "--no-color", "shop", "postgres", "contracts-deploy").CombinedOutput() //nolint:gosec // fixed arguments; the project name is the Makefile's
 	if err != nil {
-		t.Fatalf("read the Compose logs: %v: %s", err, out)
+		t.Fatalf("read the Compose logs: %v (%d bytes of output not shown)", err, len(out))
 	}
 	logs := string(out)
 	if !strings.Contains(logs, "shop3 listening") {
@@ -113,7 +113,9 @@ func TestP4_NoPaymentTokenSignatureOrKeyInTheComposeLogs(t *testing.T) {
 			signatures++
 		}
 	}
-	if tokens == 0 || signatures == 0 {
+	// With an external token the x402 tests skip, so no signature is ever tracked.
+	needSignatures := os.Getenv("SHOP3_TOKEN_ADDRESS") == ""
+	if tokens == 0 || (needSignatures && signatures == 0) {
 		t.Fatalf("%d payment tokens and %d payment signatures tracked: the tests that make payments did not run", tokens, signatures)
 	}
 	if found := leaks(logs, tracked.secrets); len(found) != 0 {

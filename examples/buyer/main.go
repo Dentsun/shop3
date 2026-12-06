@@ -63,11 +63,11 @@ func run(ctx context.Context, shopURL, faucetRPC string) error {
 	if err != nil {
 		return err
 	}
-	fmt.Printf("   session %s, total %s, provider %s\n", s.ID, buyer.Money(total), s.Capabilities.Payment.Handlers[0].PSP)
 	token, err := c.Tokenize(ctx, s, approvedCard)
 	if err != nil {
 		return err
 	}
+	fmt.Printf("   session %s, total %s, provider %s\n", s.ID, buyer.Money(total), s.Capabilities.Payment.Handlers[0].PSP)
 	done, err := c.Complete(ctx, s.ID, token, uuid.NewString())
 	if err != nil {
 		return err

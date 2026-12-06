@@ -82,9 +82,9 @@ demo: up
 	go run ./examples/buyer -shop http://127.0.0.1:$${SHOP3_HTTP_PORT:-8082} -faucet-rpc http://127.0.0.1:$${SHOP3_ANVIL_PORT:-8547}
 	@echo "The stack is still running: make down stops it."
 
-# On failure the Compose logs are printed. The stack is always brought down; the test status is kept.
+# On failure the Postgres and deploy logs are printed, not the shop's: P4 withholds a leaked secret from its own output. The stack is always brought down; the test status is kept.
 test-e2e: $(CONTRACT_LIBS)
 	status=0; \
-	{ $(COMPOSE_E2E) up -d --build --wait && SHOP3_E2E_COMPOSE_PROJECT=shop3-e2e go test -tags e2e -count=1 ./test/e2e/...; } || { status=$$?; $(COMPOSE_E2E) logs --no-color --tail=200; }; \
+	{ $(COMPOSE_E2E) up -d --build --wait && SHOP3_E2E_COMPOSE_PROJECT=shop3-e2e go test -tags e2e -count=1 ./test/e2e/...; } || { status=$$?; $(COMPOSE_E2E) logs --no-color --tail=200 postgres contracts-deploy; }; \
 	$(COMPOSE_E2E) down -v; \
 	exit $$status

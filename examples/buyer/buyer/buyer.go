@@ -1,7 +1,8 @@
 // Package buyer is the sample buyer: what an agent does against the shop, with nothing but the public contracts.
 // It browses and opens a checkout over MCP, pays goods with a one-time token it gets from the payment provider
-// itself, and buys an NFT with a wallet over x402. It imports nothing from the shop's own packages, so a test that
-// drives it also tests that the shop works for a client that has never read its code.
+// itself, and buys an NFT with a wallet over x402. Its non-test code imports nothing from the shop's own packages, so
+// a test that drives it also tests that the shop works for a client that has never read its code. Its tests use the
+// shop's verifier on purpose, as the cross-check of the signing.
 package buyer
 
 import (
