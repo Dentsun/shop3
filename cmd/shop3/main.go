@@ -17,6 +17,7 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dentsun/shop3/db/migrations"
+	"github.com/Dentsun/shop3/internal/acquirer/mock"
 	"github.com/Dentsun/shop3/internal/api"
 	"github.com/Dentsun/shop3/internal/catalog"
 	"github.com/Dentsun/shop3/internal/checkout"
@@ -76,7 +77,7 @@ func run() error {
 
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
-		Handler:           api.NewRouter(pool, store, api.NewCheckout(checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer), pool, cfg.APIKeys), telemetry.Middleware),
+		Handler:           api.NewRouter(pool, store, api.NewCheckout(checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer), pool, cfg.APIKeys), mockAcquirer(cfg, pool), telemetry.Middleware),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)
@@ -93,6 +94,14 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// mockAcquirer is the built-in acquirer's handler, or nil when the shop uses another acquirer.
+func mockAcquirer(cfg config.Config, pool *pgxpool.Pool) http.Handler {
+	if cfg.Acquirer != "mock" {
+		return nil
+	}
+	return mock.New(pool, clock.System{}, mock.Config{MerchantID: cfg.MerchantID, APIKey: cfg.AcquirerAPIKey})
 }
 
 // prepareDatabase migrates the schema and seeds the catalog, returning the number of products in the seed file.

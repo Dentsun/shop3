@@ -2,7 +2,7 @@
 
 A storefront built for AI agents. Any MCP client can browse it and start a checkout, any card can pay for goods through its acquirer, and any x402 wallet can buy its NFTs. It knows nothing about any agent gateway or card issuer: its only outside connections are an acquirer and a chain.
 
-> Status: foundations, the catalog and checkout sessions. The server runs with health endpoints, a read-only products API and checkout sessions (create, read, update, cancel); paying and orders are not built yet. Testnet only, no real cards or money.
+> Status: foundations, the catalog, checkout sessions and the built-in mock acquirer. The server runs with health endpoints, a read-only products API, checkout sessions (create, read, update, cancel) and the mock acquirer under `/mock-acquirer`; paying and orders are not built yet. Testnet only, no real cards or money.
 
 ## What it will sell
 
@@ -88,6 +88,23 @@ curl -X POST http://127.0.0.1:8082/checkout_sessions \
 
 ACP parts the shop leaves out: buyer details, fulfillment details, options and groups, discounts and coupons, affiliate attribution, interventions and authentication, marketing consent, quotes, `presentment_currency`, `links` and `continue_url` (the lists that ACP requires are always empty), webhooks and the product feed. The shop adds one thing: an optional `quantity` on a request item. It answers 201 with a message for an unknown product where ACP's example answers 400, and 200 for a second cancel where ACP says 405.
 
+## The mock acquirer
+
+With `SHOP3_ACQUIRER=mock` (the default) the shop serves an acquirer under `/mock-acquirer`, so it runs with nothing else installed. The contract is [`internal/api/acquirer.openapi.yaml`](internal/api/acquirer.openapi.yaml), a copy of the one in `drizzle-and-pour` (ADR 0014). Five POST operations: `/mock-acquirer/v1/acquirer/payment_tokens` (the payer swaps a card for a one-time token; no key), then `authorizations`, `reversals`, `captures` and `refunds` (the shop, with `Authorization: Bearer <SHOP3_ACQUIRER_API_KEY>`). Every call needs an `Idempotency-Key`. Amounts are cents (`amount_minor`) and the currency is uppercase.
+
+Test cards, one per rule. A decline is `200` with `approved: false`; a refused token is `422 token_rejected`.
+
+| Card number | Authorization answers |
+| --- | --- |
+| `4000000000000002` | Approved, `00`, with an approval code |
+| `4000000000000010` | Declined, `51` insufficient funds |
+| `4000000000000028` | Declined, `61` over limit |
+| `4000000000000036` | Declined, `57` not permitted |
+| `4000000000000044` | Declined, `62` restricted |
+| `4000000000000051` | Declined, `91`: the issuer never answered. Replied at once and stored under the key, so a repeat gets `91` again |
+
+Any other card number is `422 invalid_card`. The mock keeps no card number. The token table holds only a hash of the token; the stored reply used for repeats holds the token until it expires, and the next token request deletes it.
+
 ## Configuration
 
 Configuration is by environment variable; [env.example](env.example) lists them:
@@ -100,6 +117,7 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes. Empty leaves them open to any agent |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider |
+| `SHOP3_ACQUIRER_API_KEY` | a development value | The shop's merchant API key at the acquirer. The mock accepts it. Never logged |
 
 The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only when it is set.
 
