@@ -399,9 +399,15 @@ func (s *Service) expire(ctx context.Context, p db.Payment, from common.Address,
 }
 
 func (s *Service) settledByAuthorization(ctx context.Context, p db.Payment, from common.Address, nonce [32]byte) error {
-	tx, err := s.chain.AuthorizationTx(ctx, from, nonce)
+	if p.AmountBase == nil {
+		return fmt.Errorf("payment %s has no amount", p.ID)
+	}
+	tx, paid, err := s.chain.AuthorizationTx(ctx, from, nonce, s.cfg.PayTo, big.NewInt(*p.AmountBase))
 	if err != nil {
 		return err
+	}
+	if !paid {
+		return s.fail(ctx, p, x402.CodeInvalidTransactionState) // the nonce was spent on a transfer that did not pay the shop
 	}
 	return s.markSettled(ctx, p.ID, tx)
 }
@@ -438,8 +444,12 @@ func (s *Service) fail(ctx context.Context, p db.Payment, reason string) error {
 		if n == 0 {
 			return nil // another process moved the payment on; its order is not ours to cancel
 		}
-		if _, err := q.CancelNFTOrder(ctx, db.CancelNFTOrderParams{ID: deref(p.OrderID), Now: now}); err != nil {
+		n, err = q.CancelNFTOrder(ctx, db.CancelNFTOrderParams{ID: deref(p.OrderID), Now: now})
+		if err != nil {
 			return fmt.Errorf("cancel order: %w", err)
+		}
+		if n == 0 {
+			return fmt.Errorf("order %s of failed payment %s is not paid", deref(p.OrderID), p.ID) // rolls the payment back
 		}
 		return nil
 	})

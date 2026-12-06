@@ -19,6 +19,13 @@ type authKey struct {
 	nonce [32]byte
 }
 
+// transfer is what the transaction that used an authorization moved.
+type transfer struct {
+	tx    common.Hash
+	to    common.Address
+	value int64
+}
+
 // Fake implements nftsale.Chain. Several services may share one Fake, as several processes share one chain.
 type Fake struct {
 	// OnSettle runs at the start of every Settle call, before it changes anything. Returning an error makes the call
@@ -36,7 +43,7 @@ type Fake struct {
 	WalletBusy bool
 
 	mu       sync.Mutex
-	used     map[authKey]common.Hash
+	used     map[authKey]transfer
 	tokens   map[[32]byte]*big.Int
 	mintTxs  map[[32]byte]common.Hash
 	products map[string]uint64
@@ -49,18 +56,19 @@ type Fake struct {
 
 // New returns an empty chain.
 func New() *Fake {
-	return &Fake{used: map[authKey]common.Hash{}, tokens: map[[32]byte]*big.Int{}, mintTxs: map[[32]byte]common.Hash{},
+	return &Fake{used: map[authKey]transfer{}, tokens: map[[32]byte]*big.Int{}, mintTxs: map[[32]byte]common.Hash{},
 		products: map[string]uint64{}, owners: map[string]common.Address{}, next: 1}
 }
 
 func label(parts ...[]byte) common.Hash { return crypto.Keccak256Hash(parts...) }
 
-// MarkUsed plays an authorization that was mined by a transaction the shop did not wait for.
-func (f *Fake) MarkUsed(from common.Address, nonce [32]byte) common.Hash {
+// MarkUsed plays an authorization that was mined by a transaction the shop did not wait for; the transaction moved
+// value from from to to, which may be somewhere other than the shop.
+func (f *Fake) MarkUsed(from common.Address, nonce [32]byte, to common.Address, value int64) common.Hash {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	tx := label([]byte("settle"), from[:], nonce[:])
-	f.used[authKey{from, nonce}] = tx
+	f.used[authKey{from, nonce}] = transfer{tx, to, value}
 	f.moved++
 	return tx
 }
@@ -110,10 +118,11 @@ func (f *Fake) AuthorizationUsed(_ context.Context, from common.Address, nonce [
 }
 
 // AuthorizationTx implements nftsale.Chain.
-func (f *Fake) AuthorizationTx(_ context.Context, from common.Address, nonce [32]byte) (common.Hash, error) {
+func (f *Fake) AuthorizationTx(_ context.Context, from common.Address, nonce [32]byte, to common.Address, value *big.Int) (common.Hash, bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
-	return f.used[authKey{from, nonce}], f.ReadErr
+	t := f.used[authKey{from, nonce}]
+	return t.tx, t.to == to && value.IsInt64() && value.Int64() == t.value, f.ReadErr
 }
 
 // HeadTime implements nftsale.Chain.
@@ -157,7 +166,7 @@ func (f *Fake) Settle(ctx context.Context, req nftsale.SettleRequest) (common.Ha
 		return common.Hash{}, revert
 	}
 	tx := label([]byte("settle"), req.From[:], req.Nonce[:])
-	f.used[key] = tx
+	f.used[key] = transfer{tx, req.To, req.Value.Int64()}
 	f.moved++
 	return tx, nil
 }

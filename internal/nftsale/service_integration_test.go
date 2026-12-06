@@ -167,7 +167,7 @@ func TestAdvance_SecondSubmissionRevertingAfterFirstMinedIsSettled(t *testing.T)
 	in := r.input("stamp-01", nil)
 	from := common.HexToAddress(in.Payment.Payer)
 	r.chain.OnSettle = func(_ context.Context, _ int, req nftsale.SettleRequest) error {
-		r.chain.MarkUsed(req.From, req.Nonce) // the first submission mines while this one is in flight
+		r.chain.MarkUsed(req.From, req.Nonce, req.To, req.Value.Int64()) // the first submission mines while this one is in flight
 		return &nftsale.Revert{Reason: x402.CodeInvalidTransactionState}
 	}
 	res, err := r.svc.Purchase(context.Background(), in)
@@ -245,7 +245,7 @@ func TestReconcile_P6_SlowSettleIsNotExpiredWhileItCouldStillMine(t *testing.T) 
 		t.Fatalf("row %+v, %d settles: the payment must wait, and must not be submitted again", row, r.chain.SettleCalls())
 	}
 
-	r.chain.MarkUsed(common.HexToAddress(in.Payment.Payer), [32]byte{1}) // the transaction mines in time
+	r.chain.MarkUsed(common.HexToAddress(in.Payment.Payer), [32]byte{1}, terms.PayTo, price) // the transaction mines in time
 	if err := svc.Reconcile(context.Background()); err != nil {
 		t.Fatal(err)
 	}
@@ -505,5 +505,54 @@ func TestSchema_RefusesInconsistentNFTRows(t *testing.T) {
 	}
 	if _, err := r.pool.Exec(ctx, payment("pending", "'0xab'")); err != nil {
 		t.Fatalf("a consistent pending payment was refused: %v", err)
+	}
+}
+
+// A used nonce is not a payment: the payer may sign two authorizations with one nonce and spend the one that pays
+// themselves. The shop settles only when the transaction that used the nonce paid the shop the full price.
+func TestPurchase_AuthorizationUsedByAnotherTransferIsNotPayment(t *testing.T) {
+	attacker := common.HexToAddress("0x000000000000000000000000000000000000dEaD")
+	for name, c := range map[string]struct {
+		to    common.Address
+		value int64
+	}{
+		"another recipient": {attacker, price},
+		"a smaller value":   {terms.PayTo, price - 1},
+	} {
+		t.Run(name, func(t *testing.T) {
+			r := newRig(t, 300*time.Millisecond)
+			in := r.input("stamp-01", nil)
+			r.chain.MarkUsed(common.HexToAddress(in.Payment.Payer), [32]byte{1}, c.to, c.value)
+			res, err := r.svc.Purchase(context.Background(), in)
+			if err != nil {
+				t.Fatal(err)
+			}
+			row := r.row(res.PaymentID)
+			if res.State != nftsale.Failed || row.Status != "failed" || row.Reason != x402.CodeInvalidTransactionState || row.HasSig || row.Order != "canceled" || row.SettleTx != "" {
+				t.Fatalf("got %+v, row %+v", res, row)
+			}
+			if r.chain.Tokens() != 0 || r.chain.MintCalls() != 0 {
+				t.Fatalf("%d tokens, %d mints for a payment that did not pay the shop", r.chain.Tokens(), r.chain.MintCalls())
+			}
+		})
+	}
+}
+
+// The reconciler meets the same payment later, from a row left pending.
+func TestReconcile_AuthorizationUsedByAnotherTransferFails(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	r.chain.ReadErr = errRPCDown
+	in := r.input("stamp-01", nil)
+	res, err := r.svc.Purchase(context.Background(), in)
+	if err != nil || res.State != nftsale.InProgress {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	r.chain.ReadErr = nil
+	r.chain.MarkUsed(common.HexToAddress(in.Payment.Payer), [32]byte{1}, common.HexToAddress("0x000000000000000000000000000000000000dEaD"), price)
+	if err := r.newService(time.Second).Reconcile(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if row := r.row(res.PaymentID); row.Status != "failed" || row.Order != "canceled" || r.chain.Tokens() != 0 || r.chain.MintCalls() != 0 {
+		t.Fatalf("row %+v, %d mints", row, r.chain.MintCalls())
 	}
 }

@@ -38,8 +38,10 @@ func (r *Revert) Error() string { return "transaction reverted: " + r.Reason }
 type Chain interface {
 	// AuthorizationUsed reads the token's authorizationState(from, nonce).
 	AuthorizationUsed(ctx context.Context, from common.Address, nonce [32]byte) (bool, error)
-	// AuthorizationTx finds the transaction that used the authorization, from its AuthorizationUsed log.
-	AuthorizationTx(ctx context.Context, from common.Address, nonce [32]byte) (common.Hash, error)
+	// AuthorizationTx finds the transaction that used the authorization, from its AuthorizationUsed log, and reports
+	// whether that same transaction moved value of the token from from to to. Anyone can submit an authorization,
+	// and a payer may sign two with one nonce, so a used nonce alone does not say the shop was paid.
+	AuthorizationTx(ctx context.Context, from common.Address, nonce [32]byte, to common.Address, value *big.Int) (tx common.Hash, paid bool, err error)
 	// HeadTime is the timestamp of the chain's latest block. An authorization is expired for good only once it is
 	// at or past validBefore: every later block is stamped no earlier.
 	HeadTime(ctx context.Context) (time.Time, error)
@@ -65,6 +67,7 @@ const (
  {"name":"validAfter","type":"uint256"},{"name":"validBefore","type":"uint256"},{"name":"nonce","type":"bytes32"},
  {"name":"v","type":"uint8"},{"name":"r","type":"bytes32"},{"name":"s","type":"bytes32"}],"outputs":[]},
 {"type":"function","name":"authorizationState","stateMutability":"view","inputs":[{"name":"","type":"address"},{"name":"","type":"bytes32"}],"outputs":[{"name":"","type":"bool"}]},
+{"type":"event","name":"Transfer","anonymous":false,"inputs":[{"name":"from","type":"address","indexed":true},{"name":"to","type":"address","indexed":true},{"name":"value","type":"uint256","indexed":false}]},
 {"type":"event","name":"AuthorizationUsed","anonymous":false,"inputs":[{"name":"authorizer","type":"address","indexed":true},{"name":"nonce","type":"bytes32","indexed":true}]},
 {"type":"error","name":"AuthorizationNotYetValid","inputs":[]},
 {"type":"error","name":"AuthorizationExpired","inputs":[]},
@@ -213,10 +216,25 @@ func (c *EthChain) logTx(ctx context.Context, op string, addr common.Address, to
 }
 
 // AuthorizationTx implements Chain.
-func (c *EthChain) AuthorizationTx(ctx context.Context, from common.Address, nonce [32]byte) (common.Hash, error) {
-	return c.logTx(ctx, "AuthorizationUsed logs", c.token, [][]common.Hash{
+func (c *EthChain) AuthorizationTx(ctx context.Context, from common.Address, nonce [32]byte, to common.Address, value *big.Int) (common.Hash, bool, error) {
+	tx, err := c.logTx(ctx, "AuthorizationUsed logs", c.token, [][]common.Hash{
 		{tokenABI.Events["AuthorizationUsed"].ID}, {common.BytesToHash(from[:])}, {nonce},
 	})
+	if err != nil {
+		return common.Hash{}, false, err
+	}
+	receipt, err := c.client.TransactionReceipt(ctx, tx)
+	if err != nil {
+		return common.Hash{}, false, scrub("authorization receipt", err)
+	}
+	transfer := tokenABI.Events["Transfer"].ID
+	for _, l := range receipt.Logs {
+		if l.Address == c.token && len(l.Topics) == 3 && l.Topics[0] == transfer && l.Topics[1] == common.BytesToHash(from[:]) &&
+			l.Topics[2] == common.BytesToHash(to[:]) && new(big.Int).SetBytes(l.Data).Cmp(value) == 0 {
+			return tx, true, nil
+		}
+	}
+	return tx, false, nil
 }
 
 // MintedTx implements Chain.
