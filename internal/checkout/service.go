@@ -2,20 +2,19 @@ package checkout
 
 import (
 	"context"
-	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
 	"time"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 
 	"github.com/Dentsun/shop3/internal/catalog"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/db"
 	"github.com/Dentsun/shop3/internal/faults"
+	"github.com/Dentsun/shop3/internal/ids"
 )
 
 // SessionTTL is how long a session stays open after its last change.
@@ -80,7 +79,7 @@ func (s *Service) Create(ctx context.Context, q db.DBTX, in []ItemInput) (Sessio
 	if err != nil {
 		return Session{}, err
 	}
-	id, err := newID()
+	id, err := ids.New("cs_")
 	if err != nil {
 		return Session{}, err
 	}
@@ -246,13 +245,4 @@ func marshal(items []Item, msgs []Message) (itemsJSON, msgsJSON []byte, err erro
 	}
 	msgsJSON, err = json.Marshal(msgs)
 	return itemsJSON, msgsJSON, err
-}
-
-// newID returns "cs_" and a UUIDv7 in 32 hex digits.
-func newID() (string, error) {
-	u, err := uuid.NewV7()
-	if err != nil {
-		return "", fmt.Errorf("session id: %w", err)
-	}
-	return "cs_" + hex.EncodeToString(u[:]), nil
 }

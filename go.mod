@@ -3,6 +3,7 @@ module github.com/Dentsun/shop3
 go 1.25.4
 
 require (
+	github.com/a-h/templ v0.3.1020
 	github.com/ethereum/go-ethereum v1.17.11
 	github.com/getkin/kin-openapi v0.153.0
 	github.com/go-chi/chi/v5 v5.5.0

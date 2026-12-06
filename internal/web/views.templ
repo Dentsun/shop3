@@ -1,0 +1,73 @@
+package web
+
+import "github.com/Dentsun/shop3/internal/catalog"
+
+// orderRow is one line of the recent-orders table. It holds only what the page may show: no payer, delivery or card data.
+type orderRow struct {
+	ID, Kind, Status, Total, Created string
+}
+
+type page struct {
+	Products []productRow
+	Orders   []orderRow
+}
+
+type productRow struct {
+	ID, Name, Category, Price string
+}
+
+func productRows(ps []catalog.Product) []productRow {
+	rows := make([]productRow, len(ps))
+	for i, p := range ps {
+		rows[i] = productRow{ID: p.ID, Name: p.Name, Category: p.Category, Price: total(p.PriceMinor, p.PriceBase)}
+	}
+	return rows
+}
+
+templ index(p page) {
+	<!DOCTYPE html>
+	<html lang="en">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyCacheSize":0}'/>
+			<title>Shop3</title>
+			<link rel="stylesheet" href="/static/style.css"/>
+			<script src="/static/htmx.min.js"></script>
+		</head>
+		<body>
+			<header>Shop3</header>
+			<main>
+				<h1>Catalog</h1>
+				<table>
+					<thead>
+						<tr><th>Product</th><th>Name</th><th>Category</th><th>Price</th></tr>
+					</thead>
+					<tbody>
+						for _, r := range p.Products {
+							<tr><td><code>{ r.ID }</code></td><td>{ r.Name }</td><td>{ r.Category }</td><td>{ r.Price }</td></tr>
+						}
+					</tbody>
+				</table>
+				<div id="orders" hx-get="/" hx-select="#orders" hx-swap="outerHTML" hx-trigger="every 2s">
+					<h2>Recent orders</h2>
+					if len(p.Orders) == 0 {
+						<p class="hint">No orders yet.</p>
+					} else {
+						<table>
+							<thead>
+								<tr><th>Order</th><th>Kind</th><th>Status</th><th>Total</th><th>Created (UTC)</th></tr>
+							</thead>
+							<tbody>
+								for _, r := range p.Orders {
+									<tr><td><code>{ r.ID }</code></td><td>{ r.Kind }</td><td>{ r.Status }</td><td>{ r.Total }</td><td>{ r.Created }</td></tr>
+								}
+							</tbody>
+						</table>
+					}
+					<p class="hint">Refreshes every 2 seconds.</p>
+				</div>
+			</main>
+		</body>
+	</html>
+}
