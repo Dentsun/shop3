@@ -1,0 +1,41 @@
+name: shop3
+
+services:
+  postgres:
+    image: postgres:18.7-trixie
+    environment:
+      POSTGRES_USER: shop3
+      POSTGRES_PASSWORD: shop3
+      POSTGRES_DB: shop3
+    ports:
+      - "127.0.0.1:${SHOP3_PG_PORT:-5434}:5432"
+    volumes:
+      # Postgres 18 images keep data in a versioned subdirectory, so mount the parent.
+      - pgdata:/var/lib/postgresql
+    mem_limit: 512m
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U shop3 -d shop3"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+  shop:
+    build:
+      context: ../..
+    environment:
+      SHOP3_DATABASE_URL: postgres://shop3:shop3@postgres:5432/shop3?sslmode=disable
+      SHOP3_HTTP_PORT: "8082"
+    ports:
+      - "127.0.0.1:${SHOP3_HTTP_PORT:-8082}:8082"
+    depends_on:
+      postgres:
+        condition: service_healthy
+    mem_limit: 256m
+    healthcheck:
+      test: ["CMD", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8082/readyz"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+
+volumes:
+  pgdata:

@@ -9,7 +9,7 @@
 > If a decision here and an ADR disagree, the ADR wins and this file is wrong: fix it. Never change a recorded decision silently: supersede it with a new ADR and mark the old row "Superseded".
 > Agents: do not end a task that touches a decision, a boundary or a flow without updating this file. It is how the owner keeps understanding what the agents built.
 
-Last updated: 2026-12-04. State of the repo when written: governance files only, no code yet.
+Last updated: 2026-12-05. State of the repo: governance files plus the foundations (server with health endpoints, Compose, Makefile, lint, release-only CI).
 
 ## 1. The ecosystem
 
@@ -64,11 +64,11 @@ The bar for the whole ecosystem: not a production app (testnet, no clients), so 
 
 **Test hazards** (`PUT /v1/faults`): `injection_item` (a product with prompt-injection text), `wrong_payee`, `price_bump`, `acquirer_timeout`. They let Allowance's defences be tested against a misbehaving shop.
 
-**Planned layout.** `cmd/shop3`; `internal/` with `catalog`, `checkout`, `orders`, `acquirer` (a `mock` and a `networksim` adapter), `x402`, `nft`, `mcp`, `api`, `faults`, `web`; `contracts/` (Foundry: the NFT and a mock USDC); `examples/buyer`; `deploy/compose`; `test/e2e`.
+**Layout.** Built so far: `cmd/shop3`, `internal/config`, `internal/api` (the router), `internal/telemetry`, `deploy/compose`, `test/e2e`. Planned: `internal/` with `catalog`, `checkout`, `orders`, `acquirer` (a `mock` and a `networksim` adapter), `x402`, `nft`, `mcp`, `faults`, `web`; `contracts/` (Foundry: the NFT and a mock USDC); `examples/buyer`.
 
 **Stack.** Go 1.25.4, one module; PostgreSQL (`pgx` v5, `sqlc`, `goose`); the official MCP Go SDK; Chi with `oapi-codegen`; `go-ethereum`; Foundry and Anvil; OpenZeppelin ERC-721; `templ` with htmx; OpenTelemetry, Prometheus, `slog`. Money is `int64`; `_minor` (cents) and `_base` (token units) are never converted into each other.
 
-**State.** Built: governance only (README, rules, licence, ADRs 0001 to 0008, `docs/acceptance.md`). No code, Makefile, CI or Compose yet (deliberate, ADR 0004). Designed: the full v1 spec (private), in three stages: the catalog and card path with the MCP server; NFTs over x402 with the sample buyer; then the network-sim adapter (waits on Drizzle), refunds, hazards, the web page and a published OpenAPI file. Git: the governance commit on `dev`, plus a pull request adding ADRs 0005 to 0008, the acceptance criteria and this file.
+**State.** Built: governance (README, rules, licence, ADRs 0001 to 0011, `docs/acceptance.md`) and the foundations (task S1.1): a `shop3` binary with `/healthz` and `/readyz`, config from `SHOP3_` variables, OpenTelemetry tracing and JSON logs, a Compose stack (shop and Postgres), the `make` targets, lint config, and a CI workflow that runs only on release pull requests (ADR 0006). No catalog, checkout or payment code yet. Designed: the full v1 spec (private), in three stages: the catalog and card path with the MCP server; NFTs over x402 with the sample buyer; then the network-sim adapter (waits on Drizzle), refunds, hazards, the web page and a published OpenAPI file.
 
 **Integration with the other two.**
 - Allowance calls shop3: reads a checkout session, completes it with a one-time token; hits the NFT purchase endpoint with an x402 payment; reads `GET /v1/merchant` to pin the shop's identity; looks up orders.
@@ -94,6 +94,7 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 | ADR 0009 | Foundry (`forge`, `anvil`, `cast`) runs from the pinned `ghcr.io/foundry-rs/foundry:v1.10.1` image, as in Drizzle and Pour; `templ` is pinned in `./bin` by `make tools` | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | Install Foundry locally; a `go tool` directive | Nothing installed globally; one Foundry version across the three repos | Low |
 | ADR 0010 | Local ports on 127.0.0.1: Postgres 5434, Anvil 8547, HTTP 8082, each overridable (`SHOP3_PG_PORT`, `SHOP3_ANVIL_PORT`, `SHOP3_HTTP_PORT`); the three repos are developed in parallel | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | One shared Postgres; random host ports | The three stacks run side by side and each still runs alone | Low |
 | ADR 0011 | A by-hand Base Sepolia smoke test (task S2.5, `make smoke-testnet`) with Circle's testnet USDC and faucet-funded test wallets | Accepted (picked on Denton's delegation, confirmed 2026-12-04) | Wait for Drizzle and Pour's demo milestone; run it in CI | Proves early that switching chains is configuration only | Low |
+| ADR 0012 | Go libraries, tools and container images: pgx with sqlc, goose (CLI only), Chi, oapi-codegen, testcontainers-go, golangci-lint, OpenTelemetry; Postgres 18.7, Go 1.25.4 and Alpine 3.22.2 images; tools in `./bin` by `make tools` | Accepted (picked on Denton's delegation) | An ORM; golang-migrate or Atlas; `ServeMux` or a heavier framework; hand-written handlers; a Compose database for integration tests | One toolchain across the three repos; typed SQL; tests with their own databases | Low |
 | Merchants | The shop stands alone: it knows nothing about Allowance or agents | Decided | Build agent-specific hooks into the shop | Any buyer works; the shop is a realistic outside merchant | High |
 | Two payment paths | Goods by card, NFTs in USDC over x402 | Decided | Card only; crypto only | Exercises both of the ecosystem's payment paths | High |
 | Checkout shape | Card checkout follows the Agentic Commerce Protocol's shape | Decided | A custom API | Real agents already speak it | Medium |
@@ -103,7 +104,8 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 | Name | The project is called Shop3 | Decided | (not recorded) | | Low |
 | Acquirer interface | An acquirer interface with a `network-sim` adapter and a mock | Proposed | Only the `network-sim` adapter | Standalone runs and fast contract tests | Medium |
 | Verify and settle | The shop runs its own x402 verify-and-settle | Proposed (its open question is marked done) | An external facilitator | Self-contained | Medium |
-| Language and SDK | Go everywhere, with the official MCP Go SDK | Proposed | Another language for the shop | One toolchain; matches the other two | Medium |
+| Language | Go everywhere, one module on Go 1.25.4 | Accepted (ADR 0012) | Another language for the shop | One toolchain; matches the other two | Medium |
+| MCP SDK | The official MCP Go SDK | Proposed | Another SDK or a hand-written server | Official and maintained | Medium |
 | NFT contract | A plain ERC-721 with shop-only mint, on Anvil and Base Sepolia | Proposed | A custom token | Simple and well understood | Medium |
 | Money | `int64` only; cents and token base units are never converted | Decided | Floats; one shared unit | Exact arithmetic | High |
 | Intent first | Write the intent row before any outside effect; every POST takes an idempotency key | Decided | Effect first, record after | A crash cannot lose or duplicate a charge | High |
@@ -115,7 +117,7 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 - Check ACP field names against the published schema when the checkout sessions are built; the README must list the ACP parts left out (fulfilment, buyer details, product feed).
 - Hosted demo: open or keyed? Waits on a hosting decision.
 - Spec privacy: stays private until the owner decides otherwise.
-- The first build step must add a libraries ADR; each Proposed row above needs a yes and an ADR before its task.
+- Each Proposed row above needs a yes and an ADR before its task (the libraries ADR, 0012, is written).
 - Allowance's card checkout depends on shop3's checkout, MCP and acquirer adapter, and on Drizzle's acquirer API.
 
 ## 5. Risks
@@ -147,3 +149,4 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 | 2026-12-04 | File created from the repo's ADRs and private spec, and the ecosystem review. |
 | 2026-12-04 | Synced with ADRs 0007 and 0008 and `docs/acceptance.md`, which landed after the file was created. |
 | 2026-12-04 | Sprint 1 decisions (pickforme, confirmed): ADRs 0009 to 0011. |
+| 2026-12-05 | Task S1.1 (foundations): ADR 0012, layout and state updated for the server, Compose, Makefile and CI that now exist. |
