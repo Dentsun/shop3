@@ -168,7 +168,7 @@ Four switches make the shop misbehave on purpose, so a buyer's defences can be t
 
 ## The page
 
-`GET /` is a read-only page: the catalog and the 20 newest orders with their status and total, refreshed every 2 seconds with htmx. It has no forms and no login, and it shows no token, key, payer or delivery data. It is built with `templ` (the generated `internal/web/views_templ.go` is committed; `make gen` rebuilds it) and the htmx 2.0.11 file is vendored under `internal/web/static` and embedded, so the page loads nothing from another origin (ADR 0029). Anyone who can reach the shop can read it, so it is for a local or demo network. ADR 0033 explains how it sits in front of the API.
+`GET /` is a read-only page: the catalog and the 20 newest orders with their status and total, refreshed every 2 seconds with htmx. It has no forms and no login, and it shows no token, key, payer or delivery data. It is built with `templ` (the generated `internal/web/views_templ.go` is committed; `make gen` rebuilds it) and the htmx 2.0.11 file is vendored under `internal/web/static` and embedded, so the page loads nothing from another origin (ADR 0029). Anyone who can reach the shop can read it, and each order ID it lists opens the unauthenticated `GET /v1/orders/{id}`, which returns the delivery address and the session ID, so it is for a local or demo network. ADR 0033 explains how it sits in front of the API.
 
 ## The mock acquirer
 

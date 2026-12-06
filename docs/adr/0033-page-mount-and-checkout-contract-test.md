@@ -13,7 +13,7 @@ Picked by the implementer of sprint 2 task S3.4 (2026-12-06), because the task l
 ## Decision
 
 - **Mount.** `internal/web.New(Deps{API, Catalog, DB})` returns a handler that answers `GET` and `HEAD` for `/` and `/static/` and hands every other request to the router it wraps, untouched. `NewRouter` keeps its signature and `main` wraps its result. The dispatch is a plain `switch`, not a `ServeMux`, so no API path is cleaned, redirected or matched differently than before.
-- **Reads.** The page reads the catalog through the same `Search` the REST route uses (so it sees the hazard wrapper's output) and the orders through `ListRecentOrders`, which names its columns: `deliver_to`, the approval code, the lifecycle and capture IDs and the session ID are not selectable by the page.
+- **Reads.** The page reads the catalog through the same `Search` the REST route uses (so it sees the hazard wrapper's output) and the orders through `ListRecentOrders`, which names its columns, so the rows the page renders hold no `deliver_to`, approval code, lifecycle or capture IDs, or session ID.
 - **Contract test.** `TestContract_CheckoutResponsesMatchOpenAPI` is in `test/contracts` beside the acquirer rig. The validation core of `rig.exchange` became one function, `serveChecked`, that both use. A client built on kin-openapi's `legacy` router (no new dependency) finds each route and its path parameters, sends every request through `serveChecked`, and records which `METHOD path status` it saw; the test fails unless a fixed list of those was reached (201, 200, 400, 401, 404, 405, 409, 422 and 503 across the five operations). It does not reach the 500s the contract lists, or every status on every operation, such as 401 on a GET. A 400 for a missing `API-Version` is a request the contract forbids, so that one skips the request check and still validates the reply. The wiring of the shop stack (mock in process, hazards, orders service) is one helper, `newShopStack`, which the P3 test uses too.
 - **IDs.** One `ids.New(prefix)` replaces the three copies of the UUIDv7 helper (ADR 0027).
 
@@ -30,6 +30,7 @@ Picked by the implementer of sprint 2 task S3.4 (2026-12-06), because the task l
 
 - The router's tracing middleware wraps only the router, so a request for the page or `/static/` is not traced. They are read-only and carry no trace context worth following.
 - A change to a checkout reply that leaves `openapi.yaml` behind now fails `make test-int`.
+- Each order ID the page lists opens the unauthenticated `GET /v1/orders/{id}`, which returns `deliver_to` and `checkout_session_id`. That is acceptable only on a local or demo network, as ADR 0029 already says.
 - The page has two queries per poll and per open tab. That is fine for a demo (ADR 0029 says so for access too).
 
 ## Revisit when

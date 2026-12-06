@@ -8,7 +8,6 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"strings"
-	"sync/atomic"
 	"testing"
 	"time"
 
@@ -59,10 +58,10 @@ type shopClient struct {
 	h      http.Handler
 	router routers.Router
 	seen   map[string]bool // "METHOD path status" of every reply checked
-	keys   atomic.Int64
+	rig    *rig
 }
 
-func newShopClient(t *testing.T, h http.Handler) *shopClient {
+func newShopClient(t *testing.T, h http.Handler, g *rig) *shopClient {
 	t.Helper()
 	doc, err := openapi3.NewLoader().LoadFromFile(shopContractPath)
 	if err != nil {
@@ -72,7 +71,7 @@ func newShopClient(t *testing.T, h http.Handler) *shopClient {
 	if err != nil {
 		t.Fatal(err)
 	}
-	return &shopClient{t: t, h: h, router: router, seen: map[string]bool{}}
+	return &shopClient{t: t, h: h, router: router, seen: map[string]bool{}, rig: g}
 }
 
 // call sends one request. headers are name and value pairs added to the standard ones; a request the contract
@@ -118,11 +117,9 @@ func (c *shopClient) expect(want int, rec *httptest.ResponseRecorder) *httptest.
 	return rec
 }
 
-func (c *shopClient) newKey() string { return fmt.Sprintf("contract-%d", c.keys.Add(1)) }
-
 func (c *shopClient) create(body string) (id string) {
 	c.t.Helper()
-	rec := c.expect(http.StatusCreated, c.call(false, "POST", "/checkout_sessions", c.newKey(), body))
+	rec := c.expect(http.StatusCreated, c.call(false, "POST", "/checkout_sessions", c.rig.key("contract"), body))
 	return jsonField(c.t, rec.Body.Bytes(), "id")
 }
 
@@ -136,53 +133,53 @@ func TestContract_CheckoutResponsesMatchOpenAPI(t *testing.T) {
 	pool := dbtest.New(t)
 	clk := clock.NewFake(t0)
 	h, sw := newShopStack(t, pool, clk, []string{shopAPIKey})
-	c := newShopClient(t, h)
 	g := newRig(t, pool, clk)
+	c := newShopClient(t, h, g)
 	const missing = "/checkout_sessions/cs_00000000000000000000000000000000"
 
 	// 201, then 422 for the same key with another body.
-	createKey := c.newKey()
+	createKey := g.key("contract")
 	rec := c.expect(http.StatusCreated, c.call(false, "POST", "/checkout_sessions", createKey, oneTee))
 	open := jsonField(t, rec.Body.Bytes(), "id")
 	c.expect(http.StatusUnprocessableEntity, c.call(false, "POST", "/checkout_sessions", createKey, `{"line_items":[{"id":"tee-black-m","quantity":2}]}`))
-	c.expect(http.StatusBadRequest, c.call(false, "POST", "/checkout_sessions", c.newKey(), `{"line_items":[{"id":"tee-black-m"}],"currency":"eur"}`))
-	c.expect(http.StatusBadRequest, c.call(true, "POST", "/checkout_sessions", c.newKey(), oneTee, "API-Version", ""))
-	c.expect(http.StatusUnauthorized, c.call(false, "POST", "/checkout_sessions", c.newKey(), oneTee, "Authorization", "Bearer wrong"))
+	c.expect(http.StatusBadRequest, c.call(false, "POST", "/checkout_sessions", g.key("contract"), `{"line_items":[{"id":"tee-black-m"}],"currency":"eur"}`))
+	c.expect(http.StatusBadRequest, c.call(true, "POST", "/checkout_sessions", g.key("contract"), oneTee, "API-Version", ""))
+	c.expect(http.StatusUnauthorized, c.call(false, "POST", "/checkout_sessions", g.key("contract"), oneTee, "Authorization", "Bearer wrong"))
 
 	// get, update, cancel
 	c.expect(http.StatusOK, c.call(false, "GET", "/checkout_sessions/"+open, "", ""))
 	c.expect(http.StatusNotFound, c.call(false, "GET", missing, "", ""))
-	c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+open, c.newKey(), `{"line_items":[{"id":"tee-black-m","quantity":2}]}`))
-	c.expect(http.StatusNotFound, c.call(false, "POST", missing, c.newKey(), oneTee))
+	c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+open, g.key("contract"), `{"line_items":[{"id":"tee-black-m","quantity":2}]}`))
+	c.expect(http.StatusNotFound, c.call(false, "POST", missing, g.key("contract"), oneTee))
 	canceled := c.create(oneTee)
-	c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+canceled+"/cancel", c.newKey(), ""))
-	c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+canceled+"/cancel", c.newKey(), ""))
-	c.expect(http.StatusNotFound, c.call(false, "POST", missing+"/cancel", c.newKey(), ""))
-	c.expect(http.StatusConflict, c.call(false, "POST", "/checkout_sessions/"+canceled, c.newKey(), oneTee))
+	c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+canceled+"/cancel", g.key("contract"), ""))
+	c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+canceled+"/cancel", g.key("contract"), ""))
+	c.expect(http.StatusNotFound, c.call(false, "POST", missing+"/cancel", g.key("contract"), ""))
+	c.expect(http.StatusConflict, c.call(false, "POST", "/checkout_sessions/"+canceled, g.key("contract"), oneTee))
 
 	// complete: approved, then the same session again (409 with its order), then update and cancel of a completed one
 	done := c.create(oneTee)
-	rec = c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+done+"/complete", c.newKey(), completeBody(g.newToken(t, mock.CardApproved, done, 3500))))
+	rec = c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+done+"/complete", g.key("contract"), completeBody(g.newToken(t, mock.CardApproved, done, 3500))))
 	order := jsonField(t, rec.Body.Bytes(), "order.id")
-	rec = c.expect(http.StatusConflict, c.call(false, "POST", "/checkout_sessions/"+done+"/complete", c.newKey(), completeBody("pt_unused")))
+	rec = c.expect(http.StatusConflict, c.call(false, "POST", "/checkout_sessions/"+done+"/complete", g.key("contract"), completeBody("pt_unused")))
 	if got := jsonField(t, rec.Body.Bytes(), "order.id"); got != order {
 		t.Fatalf("the 409 names order %q, want %q", got, order)
 	}
-	c.expect(http.StatusConflict, c.call(false, "POST", "/checkout_sessions/"+canceled+"/complete", c.newKey(), completeBody("pt_unused")))
-	c.expect(http.StatusConflict, c.call(false, "POST", "/checkout_sessions/"+done, c.newKey(), oneTee))
-	c.expect(http.StatusMethodNotAllowed, c.call(false, "POST", "/checkout_sessions/"+done+"/cancel", c.newKey(), ""))
-	c.expect(http.StatusNotFound, c.call(false, "POST", missing+"/complete", c.newKey(), completeBody("pt_unused")))
+	c.expect(http.StatusConflict, c.call(false, "POST", "/checkout_sessions/"+canceled+"/complete", g.key("contract"), completeBody("pt_unused")))
+	c.expect(http.StatusConflict, c.call(false, "POST", "/checkout_sessions/"+done, g.key("contract"), oneTee))
+	c.expect(http.StatusMethodNotAllowed, c.call(false, "POST", "/checkout_sessions/"+done+"/cancel", g.key("contract"), ""))
+	c.expect(http.StatusNotFound, c.call(false, "POST", missing+"/complete", g.key("contract"), completeBody("pt_unused")))
 
 	// complete: declined (200, still ready_for_payment)
 	declined := c.create(oneTee)
-	rec = c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+declined+"/complete", c.newKey(), completeBody(g.newToken(t, mock.CardInsufficientFunds, declined, 3500))))
+	rec = c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+declined+"/complete", g.key("contract"), completeBody(g.newToken(t, mock.CardInsufficientFunds, declined, 3500))))
 	if got := jsonField(t, rec.Body.Bytes(), "status"); got != "ready_for_payment" {
 		t.Fatalf("declined session is %q", got)
 	}
 
 	// complete: the acquirer times out once (503, with Retry-After), and the same key then completes
 	timedOut := c.create(oneTee)
-	token, retryKey := g.newToken(t, mock.CardApproved, timedOut, 3500), c.newKey()
+	token, retryKey := g.newToken(t, mock.CardApproved, timedOut, 3500), g.key("contract")
 	on := true
 	sw.Apply(faults.Update{AcquirerTimeout: &on})
 	rec = c.expect(http.StatusServiceUnavailable, c.call(false, "POST", "/checkout_sessions/"+timedOut+"/complete", retryKey, completeBody(token)))
