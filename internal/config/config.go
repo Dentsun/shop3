@@ -47,7 +47,7 @@ var addressPattern = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 var walletKeyPattern = regexp.MustCompile(`^(0x)?[0-9a-fA-F]{64}$`)
 
 // Config holds the validated settings. Its print forms leave out DatabaseURL, which carries a password,
-// APIKeys, AcquirerAPIKey, AdminKey and WalletKey.
+// APIKeys, AcquirerAPIKey, AcquirerURL, AdminKey and WalletKey.
 type Config struct {
 	DatabaseURL string
 	HTTPPort    int
@@ -60,6 +60,9 @@ type Config struct {
 	// AcquirerAPIKey is the shop's merchant API key at the acquirer: the built-in mock accepts it, and the network-sim
 	// adapter sends it.
 	AcquirerAPIKey string
+	// AcquirerURL is network-sim's base URL, without a trailing slash and stopping before /v1/acquirer. Only network-sim
+	// uses it, so it is required then and ignored for the mock. It is never printed.
+	AcquirerURL string
 	// ShipDelay is how long a paid goods order waits before the reconciler ships it.
 	ShipDelay time.Duration
 	// AdminKey is the bearer key the ship route needs. Empty means the route answers 401 to everyone.
@@ -150,11 +153,17 @@ func Load() (Config, error) {
 		cfg.ShipDelay = time.Duration(secs) * time.Second
 	}
 
-	publicURL, err := parsePublicURL(envOr("SHOP3_PUBLIC_URL", defaultPublicURL))
+	publicURL, err := parseBaseURL("SHOP3_PUBLIC_URL", envOr("SHOP3_PUBLIC_URL", defaultPublicURL))
 	if err != nil {
 		return Config{}, err
 	}
 	cfg.PublicURL = publicURL
+
+	if cfg.Acquirer == "network-sim" {
+		if cfg.AcquirerURL, err = parseBaseURL("SHOP3_ACQUIRER_URL", os.Getenv("SHOP3_ACQUIRER_URL")); err != nil {
+			return Config{}, err
+		}
+	}
 
 	if u, err := url.Parse(cfg.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return Config{}, fmt.Errorf("SHOP3_DATABASE_URL must be a postgres:// or postgresql:// URL")
@@ -162,10 +171,10 @@ func Load() (Config, error) {
 	return cfg, nil
 }
 
-func parsePublicURL(raw string) (string, error) {
+func parseBaseURL(name, raw string) (string, error) {
 	u, err := url.Parse(raw)
 	if err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "" || u.User != nil || u.RawQuery != "" || u.Fragment != "" {
-		return "", errors.New("SHOP3_PUBLIC_URL must be an http:// or https:// URL with a host and no credentials, query or fragment")
+		return "", fmt.Errorf("%s must be an http:// or https:// URL with a host and no credentials, query or fragment", name)
 	}
 	return strings.TrimRight(raw, "/"), nil
 }
