@@ -25,7 +25,7 @@ Each repo runs alone. Connecting them is configuration.
 
 ## Run it locally
 
-Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1.26 to build `sqlc`, `goose`, `oapi-codegen` and `templ`, so it fails under `GOTOOLCHAIN=local`.
+Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1.26 to build `sqlc`, `goose` and `oapi-codegen`, so it fails under `GOTOOLCHAIN=local`.
 
 | Command | What it does |
 | --- | --- |
