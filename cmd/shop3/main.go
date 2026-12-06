@@ -33,6 +33,7 @@ import (
 	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/orders"
 	"github.com/Dentsun/shop3/internal/telemetry"
+	"github.com/Dentsun/shop3/internal/web"
 	"github.com/Dentsun/shop3/internal/x402"
 )
 
@@ -145,11 +146,13 @@ func run() error {
 	}
 
 	products := faults.WrapCatalog(store, hazards)
+	router := api.NewRouter(pool, products, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey).WithFaults(hazards),
+		mockHandler, api.NewMerchant(merchant), mcp.NewHandler(mcp.Shop{Catalog: products, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
+		nfts, telemetry.Middleware)
 	srv := &http.Server{
 		Addr: net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
-		Handler: api.NewRouter(pool, products, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey).WithFaults(hazards),
-			mockHandler, api.NewMerchant(merchant), mcp.NewHandler(mcp.Shop{Catalog: products, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
-			nfts, telemetry.Middleware),
+		// The page sits in front of the router, so the router's signature stays as it is (ADR 0033).
+		Handler:           web.New(web.Deps{API: router, Catalog: products, DB: pool}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)

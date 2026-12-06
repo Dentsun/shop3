@@ -181,6 +181,47 @@ func (q *Queries) ListDueGoodsOrders(ctx context.Context, dueBefore time.Time) (
 	return items, nil
 }
 
+const listRecentOrders = `-- name: ListRecentOrders :many
+select id, kind, status, total_minor, total_base, created_at from orders order by created_at desc, id desc limit $1::int
+`
+
+type ListRecentOrdersRow struct {
+	ID         string
+	Kind       string
+	Status     string
+	TotalMinor *int64
+	TotalBase  *int64
+	CreatedAt  time.Time
+}
+
+// Explicit columns: the page that shows these rows must never be able to read deliver_to or the card fields.
+func (q *Queries) ListRecentOrders(ctx context.Context, maxRows int32) ([]ListRecentOrdersRow, error) {
+	rows, err := q.db.Query(ctx, listRecentOrders, maxRows)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListRecentOrdersRow
+	for rows.Next() {
+		var i ListRecentOrdersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.Kind,
+			&i.Status,
+			&i.TotalMinor,
+			&i.TotalBase,
+			&i.CreatedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const listRefundingOrders = `-- name: ListRefundingOrders :many
 select id from orders where kind = 'goods' and status = 'refunding' order by updated_at, id
 `

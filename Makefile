@@ -7,6 +7,8 @@ SQLC_VERSION          := v1.31.1
 GOOSE_VERSION         := v3.30.2
 OAPI_CODEGEN_VERSION  := v2.9.0
 GOLANGCI_LINT_VERSION := 2.15.0
+# Must equal the github.com/a-h/templ version in go.mod (ADR 0029).
+TEMPL_VERSION         := v0.3.1020
 
 BIN := $(CURDIR)/bin
 export PATH := $(BIN):$(PATH)
@@ -22,11 +24,12 @@ RACE ?=
 help:
 	@echo "targets: tools gen check-gen lint test test-contracts test-int test-e2e up down demo smoke-testnet"
 
-# sqlc, goose and oapi-codegen need Go 1.26 or newer; go install downloads it unless GOTOOLCHAIN=local.
+# sqlc, goose, oapi-codegen and templ need Go 1.26 or newer; go install downloads it unless GOTOOLCHAIN=local.
 tools:
 	GOBIN="$(BIN)" go install github.com/sqlc-dev/sqlc/cmd/sqlc@$(SQLC_VERSION)
 	GOBIN="$(BIN)" go install github.com/pressly/goose/v3/cmd/goose@$(GOOSE_VERSION)
 	GOBIN="$(BIN)" go install github.com/oapi-codegen/oapi-codegen/v2/cmd/oapi-codegen@$(OAPI_CODEGEN_VERSION)
+	GOBIN="$(BIN)" go install github.com/a-h/templ/cmd/templ@$(TEMPL_VERSION)
 	bash scripts/install-golangci-lint.sh $(GOLANGCI_LINT_VERSION) "$(BIN)"
 
 # Each generator runs only once its config exists; later tasks add the configs.
@@ -34,6 +37,7 @@ gen:
 	@ran=0; \
 	if [ -e sqlc.yaml ]; then sqlc generate; ran=1; fi; \
 	if [ -e internal/api/oapi-codegen.yaml ]; then oapi-codegen -config internal/api/oapi-codegen.yaml internal/api/openapi.yaml; ran=1; fi; \
+	if [ -d internal/web ]; then templ generate -path internal/web; ran=1; fi; \
 	if [ $$ran = 0 ]; then echo "gen: no generator configs yet, nothing to do"; fi
 
 # Fails when generating changes any file.
