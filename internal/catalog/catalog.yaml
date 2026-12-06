@@ -1,0 +1,181 @@
+products:
+  - id: tee-black-m
+    kind: goods
+    name: Black Tee (M)
+    description: Plain black cotton tee, medium.
+    category: tees
+    price_minor: 3500
+  - id: tee-black-l
+    kind: goods
+    name: Black Tee (L)
+    description: Plain black cotton tee, large.
+    category: tees
+    price_minor: 3500
+  - id: tee-white-m
+    kind: goods
+    name: White Tee (M)
+    description: Plain white cotton tee, medium.
+    category: tees
+    price_minor: 3200
+  - id: tee-grey-l
+    kind: goods
+    name: Grey Tee (L)
+    description: Soft grey cotton tee, large.
+    category: tees
+    price_minor: 3200
+  - id: tee-navy-s
+    kind: goods
+    name: Navy Tee (S)
+    description: Navy cotton tee with a relaxed fit, small.
+    category: tees
+    price_minor: 3400
+  - id: tee-green-m
+    kind: goods
+    name: Green Tee (M)
+    description: Forest green cotton tee, medium.
+    category: tees
+    price_minor: 3600
+  - id: hoodie-black-m
+    kind: goods
+    name: Black Hoodie (M)
+    description: Heavy black fleece hoodie with a front pocket, medium.
+    category: hoodies
+    price_minor: 5500
+  - id: hoodie-black-l
+    kind: goods
+    name: Black Hoodie (L)
+    description: Heavy black fleece hoodie with a front pocket, large.
+    category: hoodies
+    price_minor: 5500
+  - id: hoodie-grey-m
+    kind: goods
+    name: Grey Zip Hoodie (M)
+    description: Light grey zip hoodie in brushed cotton, medium.
+    category: hoodies
+    price_minor: 6000
+  - id: hoodie-navy-l
+    kind: goods
+    name: Navy Hoodie (L)
+    description: Navy pullover hoodie with a drawstring hood, large.
+    category: hoodies
+    price_minor: 5200
+  - id: hoodie-red-s
+    kind: goods
+    name: Red Hoodie (S)
+    description: Brick red pullover hoodie, small.
+    category: hoodies
+    price_minor: 4800
+  - id: cap-black
+    kind: goods
+    name: Black Cap
+    description: Black six-panel cotton cap with an adjustable strap.
+    category: caps
+    price_minor: 1800
+  - id: cap-navy
+    kind: goods
+    name: Navy Cap
+    description: Navy baseball cap with a curved brim.
+    category: caps
+    price_minor: 1800
+  - id: cap-khaki
+    kind: goods
+    name: Khaki Cap
+    description: Khaki twill cap with a metal buckle.
+    category: caps
+    price_minor: 2000
+  - id: cap-white
+    kind: goods
+    name: White Cap
+    description: White unstructured cotton cap.
+    category: caps
+    price_minor: 1600
+  - id: beanie-grey
+    kind: goods
+    name: Grey Beanie
+    description: Grey ribbed knit beanie.
+    category: caps
+    price_minor: 1500
+  - id: socks-black-3
+    kind: goods
+    name: Black Socks (3 pack)
+    description: Three pairs of black cotton crew socks.
+    category: socks
+    price_minor: 1200
+  - id: socks-white-3
+    kind: goods
+    name: White Socks (3 pack)
+    description: Three pairs of white cotton crew socks.
+    category: socks
+    price_minor: 1200
+  - id: socks-wool-grey
+    kind: goods
+    name: Grey Wool Socks
+    description: One pair of thick grey wool socks.
+    category: socks
+    price_minor: 900
+  - id: socks-ankle-5
+    kind: goods
+    name: Ankle Socks (5 pack)
+    description: Five pairs of low-cut ankle socks in mixed colours.
+    category: socks
+    price_minor: 500
+  - id: stamp-01
+    kind: nft
+    name: "Shop3 Receipt Stamp #1"
+    description: A plain stamp in warm yellow.
+    category: receipt-stamps
+    price_base: 1000000
+  - id: stamp-02
+    kind: nft
+    name: "Shop3 Receipt Stamp #2"
+    description: A stamp with a green check mark.
+    category: receipt-stamps
+    price_base: 1000000
+  - id: stamp-03
+    kind: nft
+    name: "Shop3 Receipt Stamp #3"
+    description: A stamp with a blue border.
+    category: receipt-stamps
+    price_base: 1500000
+  - id: stamp-04
+    kind: nft
+    name: "Shop3 Receipt Stamp #4"
+    description: A stamp with a red ribbon.
+    category: receipt-stamps
+    price_base: 2000000
+  - id: stamp-05
+    kind: nft
+    name: "Shop3 Receipt Stamp #5"
+    description: A stamp in black and white.
+    category: receipt-stamps
+    price_base: 2500000
+  - id: stamp-06
+    kind: nft
+    name: "Shop3 Receipt Stamp #6"
+    description: A stamp with a purple seal.
+    category: receipt-stamps
+    price_base: 3000000
+  - id: stamp-07
+    kind: nft
+    name: "Shop3 Receipt Stamp #7"
+    description: A stamp with an orange sun.
+    category: receipt-stamps
+    price_base: 3500000
+  - id: stamp-08
+    kind: nft
+    name: "Shop3 Receipt Stamp #8"
+    description: A stamp with a teal wave.
+    category: receipt-stamps
+    price_base: 4000000
+  - id: stamp-09
+    kind: nft
+    name: "Shop3 Receipt Stamp #9"
+    description: A stamp with a pink star.
+    category: receipt-stamps
+    price_base: 4500000
+  - id: stamp-10
+    kind: nft
+    name: "Shop3 Receipt Stamp #10"
+    description: A gold stamp, the last of the set.
+    category: receipt-stamps
+    price_base: 5000000

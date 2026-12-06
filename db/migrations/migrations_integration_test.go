@@ -1,0 +1,105 @@
+//go:build integration
+
+package migrations_test
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"sync"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
+
+	"github.com/Dentsun/shop3/db/migrations"
+	"github.com/Dentsun/shop3/internal/dbtest"
+)
+
+func TestUp_Integration_SecondRunIsANoOp(t *testing.T) {
+	pool := dbtest.New(t)
+	if err := migrations.Up(context.Background(), pool); err != nil {
+		t.Fatalf("second Up: %v", err)
+	}
+}
+
+func TestUp_Integration_ConcurrentStartsApplyEachMigrationOnce(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.New(t)
+	if _, err := pool.Exec(ctx, `drop table products; drop table goose_db_version`); err != nil {
+		t.Fatal(err)
+	}
+	const shops = 12
+	// Each shop is its own process with its own pool, so each gets one here too.
+	pools := make([]*pgxpool.Pool, shops)
+	for i := range pools {
+		p, err := pgxpool.New(ctx, pool.Config().ConnString())
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(p.Close)
+		pools[i] = p
+	}
+	start := make(chan struct{})
+	errs := make(chan error, shops)
+	var wg sync.WaitGroup
+	for _, p := range pools {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			<-start
+			errs <- migrations.Up(ctx, p)
+		}()
+	}
+	close(start)
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Fatalf("concurrent Up: %v", err)
+		}
+	}
+	var applied int
+	if err := pool.QueryRow(ctx, `select count(*) from goose_db_version where version_id = 1 and is_applied`).Scan(&applied); err != nil {
+		t.Fatal(err)
+	}
+	if applied != 1 {
+		t.Fatalf("version 1 applied %d times, want 1", applied)
+	}
+	if _, err := pool.Exec(ctx, `select 1 from products limit 1`); err != nil {
+		t.Fatalf("products table: %v", err)
+	}
+}
+
+func TestProductsTable_Integration_RejectsBadRows(t *testing.T) {
+	pool := dbtest.New(t)
+	const insert = `insert into products (id, kind, name, description, category, price_minor, price_base)
+		values ($1, $2, $5, 'd', 'c', $3, $4)`
+	one := int64(1)
+	zero := int64(0)
+	cases := []struct {
+		name        string
+		id, kind    string
+		minor, base *int64
+		productName string
+	}{
+		{"both prices", "p1", "goods", &one, &one, "n"},
+		{"no price", "p1", "goods", nil, nil, "n"},
+		{"goods with only price_base", "p1", "goods", nil, &one, "n"},
+		{"nft with only price_minor", "p1", "nft", &one, nil, "n"},
+		{"price zero", "p1", "goods", &zero, nil, "n"},
+		{"kind service", "p1", "service", &one, nil, "n"},
+		{"id Bad_ID", "Bad_ID", "goods", &one, nil, "n"},
+		{"empty name", "p1", "goods", &one, nil, ""},
+		{"id too long", strings.Repeat("a", 65), "goods", &one, nil, "n"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := pool.Exec(context.Background(), insert, tc.id, tc.kind, tc.minor, tc.base, tc.productName)
+			var pgErr *pgconn.PgError
+			if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+				t.Fatalf("want SQLSTATE 23514, got %v", err)
+			}
+		})
+	}
+}

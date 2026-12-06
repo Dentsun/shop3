@@ -6,6 +6,8 @@ status: accepted
 
 Picked by Claude on 2026-12-05, on Denton's delegation of 2026-12-04.
 
+Amended by ADR 0018: the goose library v3.27.0 is imported to run migrations at start; the CLI stays v3.30.2.
+
 Shop3 is Go everywhere: one module on Go 1.25.4, the same version as Drizzle and Pour and Allowance. The first build task needs a library set, the tools that generate code and run migrations, and the container images. Each entry below was checked against its current documentation on 2026-12-05 (pkg.go.dev for pgx, chi, otelhttp and oapi-codegen; the sqlc, goose, testcontainers, golangci-lint and OpenTelemetry docs sites): the version exists and the API used matches.
 
 ## Decision

@@ -18,7 +18,7 @@ type Pinger interface {
 const readyTimeout = 2 * time.Second
 
 // NewRouter returns the shop's handler. Extra middleware wraps every route.
-func NewRouter(db Pinger, middleware ...func(http.Handler) http.Handler) http.Handler {
+func NewRouter(db Pinger, products Catalog, middleware ...func(http.Handler) http.Handler) http.Handler {
 	r := chi.NewRouter()
 	r.Use(middleware...)
 	r.Get("/healthz", func(w http.ResponseWriter, _ *http.Request) {
@@ -34,6 +34,7 @@ func NewRouter(db Pinger, middleware ...func(http.Handler) http.Handler) http.Ha
 		}
 		writeStatus(w, http.StatusOK, "ok")
 	})
+	mountProducts(r, products)
 	return r
 }
 

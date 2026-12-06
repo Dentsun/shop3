@@ -1,0 +1,40 @@
+// Package dbtest gives integration tests a migrated Postgres of their own.
+package dbtest
+
+import (
+	"context"
+	"testing"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/testcontainers/testcontainers-go"
+	"github.com/testcontainers/testcontainers-go/modules/postgres"
+
+	"github.com/Dentsun/shop3/db/migrations"
+)
+
+// New starts a Postgres container, applies the migrations and returns a pool on it.
+// The pool and the container are removed when the test ends.
+func New(t *testing.T) *pgxpool.Pool {
+	t.Helper()
+	ctx := context.Background()
+	ctr, err := postgres.Run(ctx, "postgres:18.7-trixie",
+		postgres.WithDatabase("shop3"), postgres.WithUsername("shop3"), postgres.WithPassword("shop3"), //nolint:gosec // throwaway test container
+		postgres.BasicWaitStrategies())
+	t.Cleanup(func() { _ = testcontainers.TerminateContainer(ctr) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	url, err := ctr.ConnectionString(ctx, "sslmode=disable")
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool, err := pgxpool.New(ctx, url)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	if err := migrations.Up(ctx, pool); err != nil {
+		t.Fatal(err)
+	}
+	return pool
+}
