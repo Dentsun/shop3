@@ -21,6 +21,7 @@ import (
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/dbtest"
+	"github.com/Dentsun/shop3/internal/faults"
 	"github.com/Dentsun/shop3/internal/orders"
 )
 
@@ -50,6 +51,8 @@ type shopOptions struct {
 	apiKeys  []string
 	adminKey string
 	wrap     func(acquirer.Acquirer) acquirer.Acquirer
+	// faults, when set, is wired into the sessions, the orders routes (which serve /v1/faults) and the acquirer.
+	faults *faults.Switches
 }
 
 // spy decorates the acquirer. A hook replaces the call it names; the inner acquirer is the real mock.
@@ -92,10 +95,13 @@ func (sh *shop) build(pool *pgxpool.Pool, o shopOptions) stack {
 	if o.wrap != nil {
 		acq = o.wrap(sp)
 	}
-	sessions := checkout.NewService(sh.clock, testMerchant, "mock")
+	if o.faults != nil {
+		acq = faults.WrapAcquirer(acq, o.faults)
+	}
+	sessions := checkout.NewService(sh.clock, testMerchant, "mock").WithFaults(o.faults)
 	svc := orders.NewService(pool, sh.clock, sessions, acq, orders.Config{PublicURL: testPublicURL, ShipDelay: testShipDelay, FingerprintSecret: testAcqKey})
 	return stack{
-		router: NewRouter(pool, nil, NewCheckout(sessions, svc, pool, o.apiKeys), NewOrders(svc, pool, o.adminKey), nil, nil, nil, nil),
+		router: NewRouter(pool, nil, NewCheckout(sessions, svc, pool, o.apiKeys), NewOrders(svc, pool, o.adminKey).WithFaults(o.faults), nil, nil, nil, nil),
 		orders: svc, mock: handler, acq: sp,
 	}
 }
