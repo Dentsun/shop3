@@ -13,6 +13,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/Dentsun/shop3/internal/catalog"
+	"github.com/Dentsun/shop3/internal/faults"
 	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/x402"
 )
@@ -31,11 +32,18 @@ type NFTs struct {
 	verifier  x402.Verifier
 	sales     Sales
 	publicURL string // no trailing slash
+	faults    *faults.Switches
 }
 
 // NewNFTs returns the purchase handler.
 func NewNFTs(products Catalog, verifier x402.Verifier, sales Sales, publicURL string) *NFTs {
 	return &NFTs{products: products, verifier: verifier, sales: sales, publicURL: publicURL}
+}
+
+// WithFaults gives the handler the test hazard switches; wrong_payee acts in the 402 offer.
+func (n *NFTs) WithFaults(sw *faults.Switches) *NFTs {
+	n.faults = sw
+	return n
 }
 
 func (n *NFTs) mount(r chi.Router) {
@@ -175,7 +183,11 @@ func (n *NFTs) metadata(w http.ResponseWriter, r *http.Request) {
 // requirePayment answers 402: the offer in the header, with the failed check named in its error field, and a
 // shop-style error body.
 func (n *NFTs) requirePayment(w http.ResponseWriter, resource string, p catalog.Product, code, message, headerError string) {
-	header, err := x402.EncodeRequired(n.verifier.Terms.Required(resource, p.Name, *p.PriceBase, headerError))
+	offered := n.verifier.Terms // a copy: the verifier keeps refusing a payment to anyone but the real wallet
+	if n.faults.WrongPayee() {
+		offered.PayTo = faults.WrongPayeeAddress
+	}
+	header, err := x402.EncodeRequired(offered.Required(resource, p.Name, *p.PriceBase, headerError))
 	if err != nil {
 		writeError(w, http.StatusInternalServerError, "internal_error", "the shop could not answer; try again")
 		return

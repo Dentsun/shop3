@@ -2,18 +2,17 @@ package api
 
 import (
 	"crypto/sha256"
-	"crypto/subtle"
 	"errors"
 	"log/slog"
 	"net/http"
 	"strconv"
-	"strings"
 	"time"
 
 	"github.com/go-chi/chi/v5"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 
+	"github.com/Dentsun/shop3/internal/faults"
 	"github.com/Dentsun/shop3/internal/idempotency"
 	"github.com/Dentsun/shop3/internal/orders"
 )
@@ -30,16 +29,25 @@ var shopRefusals = refusals{
 
 // Orders serves the /v1/orders routes.
 type Orders struct {
-	orders   *orders.Service
-	db       *pgxpool.Pool
-	keys     *idempotency.Store
-	adminKey [sha256.Size]byte // a hash, so a comparison never depends on the key's length
-	adminSet bool
+	orders *orders.Service
+	db     *pgxpool.Pool
+	keys   *idempotency.Store
+	admin  adminKey
+	faults *Faults // the /v1/faults routes, when WithFaults set them
 }
 
 // NewOrders returns the order handlers. With an empty adminKey the ship route answers 401 to everyone.
 func NewOrders(svc *orders.Service, pool *pgxpool.Pool, adminKey string) *Orders {
-	return &Orders{orders: svc, db: pool, keys: idempotency.New(pool), adminKey: sha256.Sum256([]byte(adminKey)), adminSet: adminKey != ""}
+	return &Orders{orders: svc, db: pool, keys: idempotency.New(pool), admin: newAdminKey(adminKey)}
+}
+
+// WithFaults serves GET and PUT /v1/faults on the same router as the order routes, with the same admin key and
+// idempotency store. Without it the routes are not mounted.
+func (o *Orders) WithFaults(sw *faults.Switches) *Orders {
+	if sw != nil {
+		o.faults = &Faults{switches: sw, keys: o.keys, admin: o.admin}
+	}
+	return o
 }
 
 type orderItemJSON struct {
@@ -103,6 +111,9 @@ func nftOrderBody(o orders.Order) OrderJSON {
 func (o *Orders) mount(r chi.Router) {
 	r.Get("/v1/orders/{id}", o.get)
 	r.With(limitBody).Post("/v1/orders/{id}/ship", o.ship)
+	if o.faults != nil {
+		o.faults.mount(r)
+	}
 }
 
 func (o *Orders) get(w http.ResponseWriter, r *http.Request) {
@@ -120,9 +131,7 @@ func (o *Orders) get(w http.ResponseWriter, r *http.Request) {
 // ship needs the admin key, then an Idempotency-Key like every POST. Shipping twice captures once: the capture is
 // keyed by the order ID.
 func (o *Orders) ship(w http.ResponseWriter, r *http.Request) {
-	if !o.authorized(r) {
-		w.Header().Set("WWW-Authenticate", "Bearer")
-		writeError(w, http.StatusUnauthorized, "unauthorized", "a valid admin key is required")
+	if !o.admin.require(w, r) {
 		return
 	}
 	id := chi.URLParam(r, "id")
@@ -159,10 +168,4 @@ func (o *Orders) ship(w http.ResponseWriter, r *http.Request) {
 		}
 		return jsonReply(http.StatusOK, OrderBody(order))
 	}, shopRefusals)
-}
-
-func (o *Orders) authorized(r *http.Request) bool {
-	scheme, token, ok := strings.Cut(r.Header.Get("Authorization"), " ")
-	sum := sha256.Sum256([]byte(token))
-	return o.adminSet && ok && strings.EqualFold(scheme, "Bearer") && subtle.ConstantTimeCompare(sum[:], o.adminKey[:]) == 1
 }

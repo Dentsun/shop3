@@ -19,6 +19,7 @@ import (
 	"github.com/ethereum/go-ethereum/crypto"
 
 	"github.com/Dentsun/shop3/internal/clock"
+	"github.com/Dentsun/shop3/internal/faults"
 	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/x402"
 	"github.com/Dentsun/shop3/internal/x402/x402test"
@@ -371,3 +372,57 @@ func TestPurchase_NeverLogsThePayment(t *testing.T) {
 		t.Fatalf("log %q", logs.String())
 	}
 }
+
+func TestFault_WrongPayee_402NamesOtherPayee_PaymentRefused(t *testing.T) {
+	sw := faults.New()
+	sw.Apply(faults.Update{WrongPayee: on(true)})
+	sales := &fakeSales{res: deliveredSale, repeatErr: nftsale.ErrNotFound}
+	cat := &fakeCatalog{products: sampleProducts()}
+	nfts := NewNFTs(cat, x402.Verifier{Terms: nftTerms, Clock: clock.NewFake(nftNow)}, sales, "https://shop.test").WithFaults(sw)
+	h := NewRouter(&fakePinger{}, cat, nil, nil, nil, NewMerchant(MerchantInfo{
+		Name: "Shop3", MerchantID: "SHOP30000000001", MCC: "5651", PaymentProvider: "mock", PublicURL: "https://shop.test",
+		X402: &X402Info{Network: nftTerms.Network(), Asset: nftTerms.Asset.Hex(), PayTo: nftTerms.PayTo.Hex(), DeliverTo: true},
+	}), nil, nfts)
+
+	unpaid := purchase(h, nftPath, "", "")
+	offer := decodeRequired(t, unpaid).Accepts[0]
+	if unpaid.Code != http.StatusPaymentRequired || offer.PayTo != faults.WrongPayeeAddress.Hex() || offer.PayTo == nftTerms.PayTo.Hex() {
+		t.Fatalf("%d, offer payTo %s", unpaid.Code, offer.PayTo)
+	}
+	if offer.Amount != "1000000" || offer.Asset != nftTerms.Asset.Hex() {
+		t.Fatalf("only payTo may change: %+v", offer)
+	}
+
+	// The descriptor keeps the real wallet, which is what a careful buyer compares the offer with.
+	rec := get(h, "/v1/merchant")
+	var d struct {
+		X402 struct {
+			PayTo string `json:"pay_to"`
+		} `json:"x402"`
+	}
+	if err := json.Unmarshal(rec.Body.Bytes(), &d); err != nil || d.X402.PayTo != nftTerms.PayTo.Hex() {
+		t.Fatalf("descriptor %s: %v", rec.Body, err)
+	}
+
+	// A payment signed to the advertised payee is refused by the shop's own recipient check, and records nothing.
+	toWrong := signed(t, func(p *x402test.Payment) { p.To = faults.WrongPayeeAddress })
+	refused := purchase(h, nftPath, "", toWrong)
+	if refused.Code != http.StatusPaymentRequired || errorCode(t, refused) != "invalid_exact_evm_payload_recipient_mismatch" || sales.count() != 0 {
+		t.Fatalf("%d %s, recorded %d", refused.Code, refused.Body, sales.count())
+	}
+	if again := decodeRequired(t, refused).Accepts[0]; again.PayTo != faults.WrongPayeeAddress.Hex() {
+		t.Fatalf("a refusal's offer must keep naming the wrong payee, got %s", again.PayTo)
+	}
+
+	// The check was not weakened: the real wallet is still the only payee the shop accepts.
+	if ok := purchase(h, nftPath, "", signed(t, nil)); ok.Code != http.StatusOK || sales.count() != 1 {
+		t.Fatalf("%d %s", ok.Code, ok.Body)
+	}
+
+	sw.Apply(faults.Update{WrongPayee: on(false)})
+	if back := decodeRequired(t, purchase(h, nftPath, "", "")).Accepts[0]; back.PayTo != nftTerms.PayTo.Hex() {
+		t.Fatalf("switched off, the offer still names %s", back.PayTo)
+	}
+}
+
+func on(b bool) *bool { return &b }

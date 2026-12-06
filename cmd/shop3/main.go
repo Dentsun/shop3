@@ -28,6 +28,7 @@ import (
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/config"
+	"github.com/Dentsun/shop3/internal/faults"
 	"github.com/Dentsun/shop3/internal/mcp"
 	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/orders"
@@ -88,7 +89,7 @@ func run() error {
 	}
 
 	if cfg.AdminKey == "" {
-		slog.Warn("SHOP3_ADMIN_KEY is empty: the ship route refuses every request")
+		slog.Warn("SHOP3_ADMIN_KEY is empty: the ship and faults routes refuse every request")
 	}
 	if cfg.Acquirer != "mock" {
 		return errors.New("SHOP3_ACQUIRER=network-sim is not available yet; use mock")
@@ -96,8 +97,10 @@ func run() error {
 	mockHandler := mock.New(pool, clock.System{}, mock.Config{MerchantID: cfg.MerchantID, APIKey: cfg.AcquirerAPIKey})
 	// The shop reaches its built-in mock through the handler itself, not a socket, so the reconciler works before
 	// the listener is up and a payment cannot run out of connections to itself.
-	acq := acquirer.NewHTTP(cfg.Acquirer, "http://mock-acquirer.invalid", cfg.AcquirerAPIKey, &http.Client{Transport: acquirer.InProcess(mockHandler)})
-	sessions := checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer)
+	hazards := faults.New() // every test hazard starts off (ADR 0028)
+	acq := faults.WrapAcquirer(
+		acquirer.NewHTTP(cfg.Acquirer, "http://mock-acquirer.invalid", cfg.AcquirerAPIKey, &http.Client{Transport: acquirer.InProcess(mockHandler)}), hazards)
+	sessions := checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer).WithFaults(hazards)
 	payments := orders.NewService(pool, clock.System{}, sessions, acq, orders.Config{
 		PublicURL: cfg.PublicURL, ShipDelay: cfg.ShipDelay, FingerprintSecret: cfg.AcquirerAPIKey,
 	})
@@ -136,15 +139,16 @@ func run() error {
 		}()
 		sales := nftsale.NewService(pool, clock.System{}, chain, store, nftsale.Config{PublicURL: cfg.PublicURL, PayTo: terms.PayTo})
 		reconcilers.Go(func() { sales.Run(reconcileCtx, reconcileEvery) })
-		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, sales, cfg.PublicURL)
+		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, sales, cfg.PublicURL).WithFaults(hazards)
 		merchant.X402 = &api.X402Info{Network: terms.Network(), Asset: terms.Asset.Hex(), PayTo: terms.PayTo.Hex(), DeliverTo: true}
 		slog.Info("x402 terms loaded", "network", terms.Network(), "token", terms.Name, "version", terms.Version)
 	}
 
+	products := faults.WrapCatalog(store, hazards)
 	srv := &http.Server{
 		Addr: net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
-		Handler: api.NewRouter(pool, store, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey),
-			mockHandler, api.NewMerchant(merchant), mcp.NewHandler(mcp.Shop{Catalog: store, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
+		Handler: api.NewRouter(pool, products, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey).WithFaults(hazards),
+			mockHandler, api.NewMerchant(merchant), mcp.NewHandler(mcp.Shop{Catalog: products, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
 			nfts, telemetry.Middleware),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

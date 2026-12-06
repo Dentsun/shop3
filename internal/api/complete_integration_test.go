@@ -394,6 +394,26 @@ func TestComplete_NotReadySessionIs409WithSession(t *testing.T) {
 	}
 }
 
+// A buyer whose first answer was lost retries with a new key and learns the order from the 409.
+func TestComplete_AlreadyCompleted_409HasOrder(t *testing.T) {
+	sh := newPayShop(t)
+	doneID, orderID := sh.pay()
+	got := sh.decodePaid(sh.complete(sh.router, doneID, "again", sh.token(cardApproved, doneID, 3500)), 409)
+	if got.Status != "completed" || got.Order == nil || got.Order.ID != orderID || got.Order.CheckoutSessionID != doneID ||
+		got.Order.PermalinkURL != testPublicURL+"/v1/orders/"+orderID {
+		t.Fatalf("%+v %+v", got, got.Order)
+	}
+
+	t.Run("a session with no order has none in its 409", func(t *testing.T) {
+		canceled := sh.newSession(oneTeeBody)
+		sh.decode(sh.do("POST", "/checkout_sessions/"+canceled.ID+"/cancel", "c1", ""), 200)
+		rec := sh.complete(sh.router, canceled.ID, "late", sh.token(cardApproved, canceled.ID, 3500))
+		if rec.Code != 409 || strings.Contains(rec.Body.String(), `"order"`) {
+			t.Fatalf("%d %s", rec.Code, rec.Body)
+		}
+	})
+}
+
 func TestComplete_NoPoolDeadlock(t *testing.T) {
 	sh := newShopOn(t, dbtest.NewWithMaxConns(t, 4), shopOptions{adminKey: testAdminKey})
 	const distinct = 20

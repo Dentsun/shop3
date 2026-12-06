@@ -23,7 +23,7 @@ var tracked = struct {
 	secrets map[string]string // value -> what it is
 }{secrets: map[string]string{
 	// The shop's fixed development keys, and the test cards, which must never be logged either.
-	"dev-admin-key-not-a-secret-0000":       "the admin key",
+	e2eAdminKey:                             "the admin key",
 	e2eAPIKey:                               "the acquirer API key",
 	shopWalletKey:                           "the shop wallet key",
 	strings.TrimPrefix(shopWalletKey, "0x"): "the shop wallet key without its prefix",

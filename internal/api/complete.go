@@ -23,6 +23,12 @@ type completeBody struct {
 	PaymentResult PaymentResult `json:"payment_result"`
 }
 
+// notReadyBody is the 409: the session, and its order once it has completed.
+type notReadyBody struct {
+	CheckoutSession
+	Order *OrderRef `json:"order,omitempty"`
+}
+
 // CompleteCheckoutSession implements ServerInterface.
 func (c *Checkout) CompleteCheckoutSession(w http.ResponseWriter, r *http.Request, id CheckoutSessionID, p CompleteCheckoutSessionParams) {
 	if !validSessionID(w, id) {
@@ -74,7 +80,11 @@ func (c *Checkout) completeReply(res orders.Result, err error) (idempotency.Repl
 	}
 	switch res.Outcome {
 	case orders.NotReady:
-		return jsonReply(http.StatusConflict, SessionBody(res.Session))
+		out := notReadyBody{CheckoutSession: SessionBody(res.Session)}
+		if id := res.Session.OrderID; id != nil {
+			out.Order = c.orderRef(*id, res.Session.ID)
+		}
+		return jsonReply(http.StatusConflict, out)
 	case orders.Unavailable:
 		return jsonReply(http.StatusServiceUnavailable, Error{
 			Type: ServiceUnavailable, Code: "acquirer_unavailable", Message: "the card acquirer did not answer; repeat the request with the same Idempotency-Key",
@@ -91,7 +101,7 @@ func (c *Checkout) completeReply(res orders.Result, err error) (idempotency.Repl
 		out.PaymentResult.Error = &rejected
 	}
 	if res.Order != nil {
-		out.Order = &OrderRef{Id: res.Order.ID, CheckoutSessionId: res.Order.CheckoutSessionID, PermalinkUrl: c.payments.Permalink(res.Order.ID)}
+		out.Order = c.orderRef(res.Order.ID, res.Order.CheckoutSessionID)
 	}
 	if pr.Reversed {
 		out.Messages = append(out.Messages, MessageError{
@@ -106,6 +116,10 @@ func (c *Checkout) completeReply(res orders.Result, err error) (idempotency.Repl
 		})
 	}
 	return jsonReply(http.StatusOK, out)
+}
+
+func (c *Checkout) orderRef(orderID, sessionID string) *OrderRef {
+	return &OrderRef{Id: orderID, CheckoutSessionId: sessionID, PermalinkUrl: c.payments.Permalink(orderID)}
 }
 
 func optional(s string) *string {

@@ -23,6 +23,7 @@ type CheckoutSession struct {
 	Version         int32
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+	PriceBumped     bool
 }
 
 type Idempotency struct {

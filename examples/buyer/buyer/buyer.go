@@ -53,6 +53,7 @@ type Product struct {
 	ID          string `json:"id"`
 	Kind        string `json:"kind"`
 	Name        string `json:"name"`
+	Description string `json:"description"`
 	PriceMinor  *int64 `json:"price_minor"`
 	PriceBase   *int64 `json:"price_base"`
 	PurchaseURL string `json:"purchase_url"`

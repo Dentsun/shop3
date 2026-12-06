@@ -36,6 +36,7 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0025 The sample buyer, `make demo` and the log scan
 - 0026 The Base Sepolia smoke script, and bounded log lookups
 - 0028 Hazards: what each test switch does
+- 0031 Hazards: the switches API and how they are wired
 
 ## Tooling and infrastructure
 
