@@ -589,7 +589,7 @@ func TestComplete_PoolStarvedByQueuedUpdatesEndsInsteadOfHanging(t *testing.T) {
 	s := sh.newSession(oneTeeBody)
 	token := sh.token(cardApproved, s.ID, 3500)
 
-	hold, waiters := holdSessionRow(t, sh, s.ID)
+	hold, waiters := holdRow(t, sh, "checkout_sessions", s.ID)
 
 	start := time.Now()
 	var wg sync.WaitGroup
@@ -685,14 +685,14 @@ func TestComplete_ReconcilerAndRequestShareOnePendingPayment(t *testing.T) {
 	}
 	reconcile := func(t *testing.T, sh *shop) {
 		t.Helper()
-		if err := sh.orders.Reconcile(context.Background()); err != nil {
+		if err := sh.reconcile(); err != nil {
 			t.Errorf("reconcile: %v", err)
 		}
 	}
 
 	t.Run("queued on the session row, the request first: the reconciler skips a payment that is no longer pending", func(t *testing.T) {
 		sh, sessionID, token := setup(t)
-		hold, waiters := holdSessionRow(t, sh, sessionID)
+		hold, waiters := holdRow(t, sh, "checkout_sessions", sessionID)
 		var wg sync.WaitGroup
 		code := 0
 		wg.Go(func() { code = sh.complete(sh.router, sessionID, "k2", token).Code })
@@ -711,7 +711,7 @@ func TestComplete_ReconcilerAndRequestShareOnePendingPayment(t *testing.T) {
 
 	t.Run("queued on the session row, the reconciler first: the request finds the session completed", func(t *testing.T) {
 		sh, sessionID, token := setup(t)
-		hold, waiters := holdSessionRow(t, sh, sessionID)
+		hold, waiters := holdRow(t, sh, "checkout_sessions", sessionID)
 		var wg sync.WaitGroup
 		code := 0
 		wg.Go(func() { reconcile(t, sh) })
@@ -751,9 +751,9 @@ func TestComplete_ReconcilerAndRequestShareOnePendingPayment(t *testing.T) {
 	})
 }
 
-// holdSessionRow locks the session row from a side connection; release ends that transaction. waiters(n) blocks
-// until n statements are waiting on a lock.
-func holdSessionRow(t *testing.T, sh *shop, sessionID string) (release func() error, waiters func(want int)) {
+// holdRow locks one row of table from a side connection; release ends that transaction. waiters is lockWaiters on
+// the side connection's pool.
+func holdRow(t *testing.T, sh *shop, table, id string) (release func() error, waiters func(want int)) {
 	t.Helper()
 	ctx := context.Background()
 	side, err := pgxpool.New(ctx, sh.pool.Config().ConnString())
@@ -765,20 +765,26 @@ func holdSessionRow(t *testing.T, sh *shop, sessionID string) (release func() er
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := hold.Exec(ctx, "select 1 from checkout_sessions where id = $1 for update", sessionID); err != nil {
+	if _, err := hold.Exec(ctx, "select 1 from "+table+" where id = $1 for update", id); err != nil { //nolint:gosec // test literals
 		t.Fatal(err)
 	}
-	return func() error { return hold.Rollback(ctx) }, func(want int) {
+	return func() error { return hold.Rollback(ctx) }, lockWaiters(t, side)
+}
+
+// lockWaiters returns a function that blocks until want statements are waiting on a lock.
+func lockWaiters(t *testing.T, pool *pgxpool.Pool) func(want int) {
+	return func(want int) {
 		t.Helper()
+		ctx := context.Background()
 		deadline := time.Now().Add(10 * time.Second)
 		for n := 0; time.Now().Before(deadline); time.Sleep(20 * time.Millisecond) {
-			if err := side.QueryRow(ctx, "select count(*) from pg_stat_activity where wait_event_type = 'Lock'").Scan(&n); err != nil {
+			if err := pool.QueryRow(ctx, "select count(*) from pg_stat_activity where wait_event_type = 'Lock'").Scan(&n); err != nil {
 				t.Fatal(err)
 			}
 			if n == want {
 				return
 			}
 		}
-		t.Fatalf("never saw %d statements waiting on the session row", want)
+		t.Fatalf("never saw %d statements waiting on a lock", want)
 	}
 }

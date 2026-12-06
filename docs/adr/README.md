@@ -23,6 +23,7 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0022 Checkout session storage and expiry
 - 0023 Complete, the payment intent and the reconciler
 - 0030 The `network-sim` adapter's done-when, and capped reconciler retries
+- 0032 Refunds: the refunding intent, one money call, and how retries are counted
 
 ## Chain and contracts
 

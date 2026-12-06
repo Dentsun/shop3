@@ -60,8 +60,12 @@ type spy struct {
 	acquirer.Acquirer
 	authorizeHook func(ctx context.Context, inner acquirer.Acquirer, r acquirer.AuthRequest) (acquirer.AuthResult, error)
 	captureHook   func(ctx context.Context, inner acquirer.Acquirer, lifecycleID string) error
+	reverseHook   func(ctx context.Context, inner acquirer.Acquirer, lifecycleID string) error
+	refundHook    func(ctx context.Context, inner acquirer.Acquirer, lifecycleID string) error
 	authorizes    atomic.Int64
 	captures      atomic.Int64
+	reverses      atomic.Int64
+	refunds       atomic.Int64
 	lastAuth      atomic.Pointer[acquirer.AuthRequest]
 	captureKeys   sync.Map // every key a capture was sent with
 }
@@ -84,6 +88,26 @@ func (s *spy) Capture(ctx context.Context, lifecycleID string, amountMinor int64
 		}
 	}
 	return s.Acquirer.Capture(ctx, lifecycleID, amountMinor, final, key)
+}
+
+func (s *spy) Reverse(ctx context.Context, lifecycleID, key string) error {
+	s.reverses.Add(1)
+	if s.reverseHook != nil {
+		if err := s.reverseHook(ctx, s.Acquirer, lifecycleID); err != nil {
+			return err
+		}
+	}
+	return s.Acquirer.Reverse(ctx, lifecycleID, key)
+}
+
+func (s *spy) Refund(ctx context.Context, lifecycleID string, amountMinor int64, key string) (acquirer.RefundResult, error) {
+	s.refunds.Add(1)
+	if s.refundHook != nil {
+		if err := s.refundHook(ctx, s.Acquirer, lifecycleID); err != nil {
+			return acquirer.RefundResult{}, err
+		}
+	}
+	return s.Acquirer.Refund(ctx, lifecycleID, amountMinor, key)
 }
 
 func (sh *shop) build(pool *pgxpool.Pool, o shopOptions) stack {

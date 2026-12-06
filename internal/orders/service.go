@@ -31,8 +31,15 @@ const (
 	kindGoods       = "goods"
 	kindNFT         = "nft"
 
-	statusPaid    = "paid"
-	statusShipped = "shipped"
+	statusPaid          = "paid"
+	statusShipped       = "shipped"
+	statusRefunding     = "refunding"
+	statusRefunded      = "refunded"
+	statusCaptureFailed = "capture_failed"
+	statusRefundFailed  = "refund_failed"
+
+	// maxAcquirerFailures is how many failed reconciler attempts a capture or refund step gets (ADR 0030).
+	maxAcquirerFailures = 10
 
 	paymentPending  = "pending"
 	paymentApproved = "approved"
@@ -44,6 +51,8 @@ const (
 var (
 	// ErrNotFound means no order has the ID. A malformed ID is the same error.
 	ErrNotFound = errors.New("order not found")
+	// ErrWrongState means the order's status does not allow the step asked for.
+	ErrWrongState = errors.New("order is not in a state for this step")
 	// ErrAcquirerUnavailable means the acquirer gave no answer; nothing was changed, so the call can be repeated.
 	ErrAcquirerUnavailable = errors.New("acquirer unavailable")
 
@@ -367,8 +376,8 @@ func (s *Service) withChainTxs(ctx context.Context, q db.DBTX, o Order, err erro
 
 // Ship takes the money for a paid goods order and marks it shipped. tx is the caller's transaction and the caller
 // holds a slot at the gate. The order row is locked first, so two ships of one order run one after the other; the
-// capture is keyed by the order ID, so even a repeat after a crash captures once. An order that is not paid comes
-// back unchanged.
+// capture is keyed by the order ID, so even a repeat after a crash captures once. A shipped order comes back
+// unchanged; an NFT order, or a goods order in any other state, is ErrWrongState.
 func (s *Service) Ship(ctx context.Context, tx pgx.Tx, id string) (Order, error) {
 	if !ValidOrderID(id) {
 		return Order{}, ErrNotFound
@@ -376,24 +385,122 @@ func (s *Service) Ship(ctx context.Context, tx pgx.Tx, id string) (Order, error)
 	q := db.New(tx)
 	row, err := q.LockOrder(ctx, id)
 	cur, err := fromRow(row, err)
-	if err != nil || cur.Status != statusPaid || cur.Kind != kindGoods {
-		return s.withChainTxs(ctx, tx, cur, err)
+	switch {
+	case err != nil:
+		return Order{}, err
+	case cur.Kind != kindGoods:
+		return Order{}, ErrWrongState
+	case cur.Status == statusShipped:
+		return cur, nil
+	case cur.Status != statusPaid:
+		return Order{}, ErrWrongState
 	}
 	cctx, cancel := context.WithTimeout(ctx, acquirerTimeout)
 	defer cancel()
 	capture, err := s.acq.Capture(cctx, cur.LifecycleID, cur.TotalMinor, true, cur.ID)
-	if acquirer.IsCode(err, acquirer.CodeUnavailable) {
-		return Order{}, ErrAcquirerUnavailable
-	}
 	if err != nil {
-		return Order{}, fmt.Errorf("capture order %s: %w", cur.ID, err)
+		return Order{}, stepError("capture", cur.ID, err)
 	}
 	now := s.clock.Now()
 	if err := q.MarkOrderShipped(ctx, db.MarkOrderShippedParams{ID: cur.ID, CaptureID: &capture.CaptureID, Now: &now}); err != nil {
-		return Order{}, fmt.Errorf("mark order shipped: %w", err)
+		return Order{}, fmt.Errorf("mark order %s shipped: %w", cur.ID, err)
 	}
 	cur.Status, cur.CaptureID, cur.ShippedAt = statusShipped, capture.CaptureID, &now
 	return cur, nil
+}
+
+// Refund gives the money back for a paid or shipped goods order. tx is the idempotency claim's transaction and the
+// caller holds a slot at the gate.
+//
+// The intent comes first: the order moves to refunding on its own connection, so the move survives a 503, an error
+// or a crash, and the reconciler finishes it (ADR 0032). The claim's transaction has not touched the order row yet,
+// so that update never waits on a lock of its own; a ship holding the row delays it, and the wait is bounded like
+// the payment intent's. A refunded order comes back unchanged; an NFT order, or one in any other state, is
+// ErrWrongState.
+func (s *Service) Refund(ctx context.Context, tx pgx.Tx, id string) (Order, error) {
+	if !ValidOrderID(id) {
+		return Order{}, ErrNotFound
+	}
+	ictx, cancel := context.WithTimeout(ctx, acquirerTimeout)
+	defer cancel()
+	if err := db.New(s.pool).MarkOrderRefunding(ictx, db.MarkOrderRefundingParams{ID: id, Now: s.clock.Now()}); err != nil {
+		return Order{}, fmt.Errorf("record refund intent: %w", err)
+	}
+	return s.refundLocked(ctx, tx, id)
+}
+
+// refundLocked locks the order and, if it is refunding, sends its refund. The route and the reconciler both end
+// here, so the status read under the lock decides, whoever came first.
+func (s *Service) refundLocked(ctx context.Context, tx pgx.Tx, id string) (Order, error) {
+	row, err := db.New(tx).LockOrder(ctx, id)
+	cur, err := fromRow(row, err)
+	switch {
+	case err != nil:
+		return Order{}, err
+	case cur.Kind != kindGoods:
+		return Order{}, ErrWrongState
+	case cur.Status == statusRefunded:
+		return cur, nil
+	case cur.Status != statusRefunding:
+		return Order{}, ErrWrongState
+	}
+	return s.sendRefund(ctx, tx, cur)
+}
+
+// sendRefund makes the one money call a refunding order needs, keyed by the order ID, and marks it refunded on tx.
+// The row decides the call: no capture ID means the authorization is reversed, a capture ID means the capture is
+// refunded in full.
+func (s *Service) sendRefund(ctx context.Context, tx pgx.Tx, cur Order) (Order, error) {
+	if cur.CaptureID == "" {
+		rctx, cancel := context.WithTimeout(ctx, acquirerTimeout)
+		err := s.acq.Reverse(rctx, cur.LifecycleID, cur.ID)
+		cancel()
+		if err == nil {
+			return s.markRefunded(ctx, tx, cur)
+		}
+		if !acquirer.IsCode(err, acquirer.CodeInvalidState) {
+			return Order{}, stepError("reverse", cur.ID, err)
+		}
+		// A ship captured and crashed before it marked the order. Replaying its exact capture under the same key
+		// moves no money and returns the capture ID, so the refund below is the only money movement (ADR 0032).
+		cctx, cancel := context.WithTimeout(ctx, acquirerTimeout)
+		capture, err := s.acq.Capture(cctx, cur.LifecycleID, cur.TotalMinor, true, cur.ID)
+		cancel()
+		if err != nil {
+			return Order{}, stepError("replay the capture of", cur.ID, err)
+		}
+		cur.CaptureID = capture.CaptureID
+	}
+	fctx, cancel := context.WithTimeout(ctx, acquirerTimeout)
+	defer cancel()
+	if _, err := s.acq.Refund(fctx, cur.LifecycleID, cur.TotalMinor, cur.ID); err != nil {
+		return Order{}, stepError("refund", cur.ID, err)
+	}
+	return s.markRefunded(ctx, tx, cur)
+}
+
+func (s *Service) markRefunded(ctx context.Context, tx pgx.Tx, cur Order) (Order, error) {
+	var captureID *string
+	if cur.CaptureID != "" {
+		captureID = &cur.CaptureID
+	}
+	n, err := db.New(tx).MarkOrderRefunded(ctx, db.MarkOrderRefundedParams{ID: cur.ID, CaptureID: captureID, Now: s.clock.Now()})
+	if err != nil {
+		return Order{}, fmt.Errorf("mark order %s refunded: %w", cur.ID, err)
+	}
+	if n != 1 { // the row lock makes this impossible; fail rather than report a refund that was not recorded
+		return Order{}, fmt.Errorf("mark order %s refunded: it is not refunding", cur.ID)
+	}
+	cur.Status = statusRefunded
+	return cur, nil
+}
+
+// stepError turns an acquirer failure on an order step into ErrAcquirerUnavailable, or wraps it.
+func stepError(step, orderID string, err error) error {
+	if acquirer.IsCode(err, acquirer.CodeUnavailable) {
+		return ErrAcquirerUnavailable
+	}
+	return fmt.Errorf("%s order %s: %w", step, orderID, err)
 }
 
 func fromRow(row db.Order, err error) (Order, error) {

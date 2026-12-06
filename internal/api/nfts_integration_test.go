@@ -331,13 +331,26 @@ func TestNFTOrder_GetShowsTokenAndHashes(t *testing.T) {
 	}
 }
 
-func TestShip_NFTOrderIsANoOp(t *testing.T) {
+func TestShip_NFTOrder_409(t *testing.T) {
 	s := newNFTShop(t, 5*time.Second)
 	orderID := receipt(t, purchase(s.router, nftPath, "", signed(t, nil)))["order_id"]
 	sh := newShopOn(t, s.pool, shopOptions{adminKey: testAdminKey})
 	status, body := sh.ship(orderID, "ship-nft", admin...)
-	if status != http.StatusOK || !strings.Contains(body, `"status":"delivered"`) || sh.acq.captures.Load() != 0 {
+	if status != http.StatusConflict || !strings.Contains(body, `"error":"wrong_state"`) || sh.acq.captures.Load() != 0 {
 		t.Fatalf("ship: %d %s, %d captures", status, body, sh.acq.captures.Load())
+	}
+}
+
+func TestRefund_NFTOrder_409(t *testing.T) {
+	s := newNFTShop(t, 5*time.Second)
+	orderID := receipt(t, purchase(s.router, nftPath, "", signed(t, nil)))["order_id"]
+	sh := newShopOn(t, s.pool, shopOptions{adminKey: testAdminKey})
+	status, body := sh.refund(orderID, "refund-nft", admin...)
+	if status != http.StatusConflict || !strings.Contains(body, `"error":"wrong_state"`) || sh.acq.reverses.Load()+sh.acq.refunds.Load() != 0 {
+		t.Fatalf("refund: %d %s, %d reversals, %d refunds", status, body, sh.acq.reverses.Load(), sh.acq.refunds.Load())
+	}
+	if sh.countWhere("orders", "id = $1 and status = 'delivered'", orderID) != 1 {
+		t.Fatal("the refused refund changed the NFT order")
 	}
 }
 

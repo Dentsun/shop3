@@ -15,21 +15,38 @@ import (
 )
 
 func (sh *shop) ship(orderID, key string, extra ...string) (int, string) {
-	rec := sh.callAllowing5xx(sh.router, "POST", "/v1/orders/"+orderID+"/ship", key, "", extra...)
+	return sh.orderPost("ship", orderID, key, extra...)
+}
+
+func (sh *shop) refund(orderID, key string, extra ...string) (int, string) {
+	return sh.orderPost("refund", orderID, key, extra...)
+}
+
+func (sh *shop) orderPost(action, orderID, key string, extra ...string) (int, string) {
+	rec := sh.callAllowing5xx(sh.router, "POST", "/v1/orders/"+orderID+"/"+action, key, "", extra...)
 	return rec.Code, rec.Body.String()
 }
 
 var admin = []string{"Authorization", "Bearer " + testAdminKey}
 
-func (sh *shop) captured(orderID string) (n int) {
+// mockAuth is the mock acquirer's record of an order's authorization.
+type mockAuth struct {
+	Captured, Refunded int64
+	Status             string
+}
+
+func (sh *shop) authorization(orderID string) (a mockAuth) {
 	sh.t.Helper()
 	err := sh.pool.QueryRow(context.Background(),
-		`select a.captured_minor from mock_authorizations a join orders o on o.lifecycle_id = a.lifecycle_id where o.id = $1`, orderID).Scan(&n)
+		`select a.captured_minor, a.refunded_minor, a.status from mock_authorizations a join orders o on o.lifecycle_id = a.lifecycle_id where o.id = $1`,
+		orderID).Scan(&a.Captured, &a.Refunded, &a.Status)
 	if err != nil {
 		sh.t.Fatal(err)
 	}
-	return n
+	return a
 }
+
+func (sh *shop) captured(orderID string) int64 { return sh.authorization(orderID).Captured }
 
 func TestShip_AdminKeyRequired(t *testing.T) {
 	sh := newPayShop(t)
@@ -96,6 +113,54 @@ func TestShip_DuplicateAndConcurrentShipsMakeOneCapture(t *testing.T) {
 			}
 		})
 	}
+}
+
+func TestShip_NotPaid_409(t *testing.T) {
+	sh := newPayShop(t)
+	ctx := context.Background()
+	_, refunding := sh.pay()
+	sh.acq.reverseHook = func(context.Context, acquirer.Acquirer, string) error {
+		return &acquirer.Error{Code: acquirer.CodeUnavailable}
+	}
+	if code, body := sh.refund(refunding, "r-down", admin...); code != 503 {
+		t.Fatalf("refund to reach refunding: %d %s", code, body)
+	}
+	sh.acq.reverseHook = nil
+	_, refunded := sh.pay()
+	if code, body := sh.refund(refunded, "r-ok", admin...); code != 200 {
+		t.Fatalf("refund to reach refunded: %d %s", code, body)
+	}
+	orders := map[string]string{"refunding": refunding, "refunded": refunded}
+	for _, status := range []string{"capture_failed", "refund_failed"} {
+		_, id := sh.pay()
+		if _, err := sh.pool.Exec(ctx, "update orders set status = $2 where id = $1", id, status); err != nil {
+			t.Fatal(err)
+		}
+		orders[status] = id
+	}
+	before := sh.acq.captures.Load()
+	for status, id := range orders {
+		t.Run(status, func(t *testing.T) {
+			if code, body := sh.ship(id, "ship-"+status, admin...); code != 409 || !strings.Contains(body, `"error":"wrong_state"`) {
+				t.Fatalf("%d %s", code, body)
+			}
+			if got, _ := sh.orderStatus(id); got != status {
+				t.Fatalf("the refused ship moved the order to %s", got)
+			}
+		})
+	}
+	if n := sh.acq.captures.Load() - before; n != 0 {
+		t.Fatalf("%d capture calls for orders that cannot ship", n)
+	}
+	t.Run("shipped stays 200", func(t *testing.T) {
+		_, id := sh.pay()
+		if code, _ := sh.ship(id, "s1", admin...); code != 200 {
+			t.Fatal(code)
+		}
+		if code, body := sh.ship(id, "s2", admin...); code != 200 || !strings.Contains(body, `"status":"shipped"`) {
+			t.Fatalf("%d %s", code, body)
+		}
+	})
 }
 
 func TestShip_RoutesRefuseBadRequests(t *testing.T) {

@@ -109,10 +109,11 @@ A 503 can leave a payment pending at the acquirer. The reconciler (every 5 secon
 
 | Endpoint | Does |
 | --- | --- |
-| `GET /v1/orders/{id}` | The order: `id`, `kind`, `checkout_session_id`, `status` (`paid`, then `shipped`), `currency`, `items` (copied from the session when it was paid: `product_id`, `name`, `quantity`, `unit_amount_minor`), `total_minor`, `created_at`, `shipped_at`. An NFT order has instead `kind: "nft"`, `status` (`paid`, then `delivered`, or `canceled`), `total_base`, `deliver_to`, `token_id` (a decimal string, once minted), `settle_tx`, `mint_tx` and items with `unit_amount_base`, and no `checkout_session_id`, `total_minor` or `currency`. 404 for an unknown or malformed ID. Errors are `{"error","message"}` |
-| `POST /v1/orders/{id}/ship` | Ships a paid goods order now: sends the capture to the acquirer, keyed by the order ID. Needs `Authorization: Bearer <SHOP3_ADMIN_KEY>` (401 for everyone when the key is not set) and an `Idempotency-Key`. A shipped order comes back unchanged; an unreachable acquirer is 503 and the order stays paid |
+| `GET /v1/orders/{id}` | The order: `id`, `kind`, `checkout_session_id`, `status` (`paid`, then `shipped`; `refunding`, then `refunded`; or `capture_failed` or `refund_failed` when the acquirer kept refusing), `currency`, `items` (copied from the session when it was paid: `product_id`, `name`, `quantity`, `unit_amount_minor`), `total_minor`, `created_at`, `shipped_at`. An NFT order has instead `kind: "nft"`, `status` (`paid`, then `delivered`, or `canceled`), `total_base`, `deliver_to`, `token_id` (a decimal string, once minted), `settle_tx`, `mint_tx` and items with `unit_amount_base`, and no `checkout_session_id`, `total_minor` or `currency`. 404 for an unknown or malformed ID. Errors are `{"error","message"}` |
+| `POST /v1/orders/{id}/ship` | Ships a paid goods order now: sends the capture to the acquirer, keyed by the order ID. Needs `Authorization: Bearer <SHOP3_ADMIN_KEY>` (401 for everyone when the key is not set) and an `Idempotency-Key`. A shipped order comes back unchanged; any other state, or an NFT order, is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays paid |
+| `POST /v1/orders/{id}/refund` | Gives the money back for a paid or shipped goods order: a paid order's authorization is reversed, a shipped order is refunded its full `total_minor`, both keyed by the order ID, and the order is `refunding` until the acquirer answers, then `refunded`. Same admin key and `Idempotency-Key` as ship. A refunded order comes back unchanged; an NFT order or any other state is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays `refunding` |
 
-A paid goods order ships by itself after `SHOP3_SHIP_DELAY` seconds (10 by default). Order links are `SHOP3_PUBLIC_URL` plus `/v1/orders/<id>`.
+A paid goods order ships by itself after `SHOP3_SHIP_DELAY` seconds (10 by default). The reconciler also sends a `refunding` order's refund again with the same key. A capture or refund it has tried 10 times without success ends `capture_failed` or `refund_failed`, logged once, and is never tried again (ADRs 0030 and 0032). Order links are `SHOP3_PUBLIC_URL` plus `/v1/orders/<id>`.
 
 ## MCP tools and the merchant descriptor
 
@@ -237,7 +238,7 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_MCC` | `5651` | The merchant category code, four digits, published by `GET /v1/merchant` |
 | `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider. `network-sim` is not built yet: the shop exits at start with it |
 | `SHOP3_ACQUIRER_API_KEY` | a development value | The shop's merchant API key at the acquirer. The mock accepts it. Never logged |
-| `SHOP3_ADMIN_KEY` | none | Bearer key for the ship route and the test hazard routes. Empty: they answer 401 to everyone. Never logged |
+| `SHOP3_ADMIN_KEY` | none | Bearer key for the ship and refund routes and the test hazard routes. Empty: they answer 401 to everyone. Never logged |
 | `SHOP3_SHIP_DELAY` | `10` | Whole seconds a paid goods order waits before the shop ships it |
 | `SHOP3_PUBLIC_URL` | `http://localhost:8082` | The shop's own address as a payer sees it (http or https, no trailing slash); order permalinks, NFT purchase URLs and the descriptor start with it |
 
