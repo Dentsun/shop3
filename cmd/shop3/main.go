@@ -151,7 +151,7 @@ func run() error {
 		nfts, telemetry.Middleware)
 	srv := &http.Server{
 		Addr: net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
-		// The page sits in front of the router, so the router's signature stays as it is (ADR 0033).
+		// The page sits in front of the router, so NewRouter keeps its signature (ADR 0033).
 		Handler:           web.New(web.Deps{API: router, Catalog: products, DB: pool}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

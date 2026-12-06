@@ -100,9 +100,15 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 		t.Errorf("/static/htmx.min.js: %d, sha256 %x", asset.Code, sum)
 	}
 
-	other := httptest.NewRecorder()
-	h.ServeHTTP(other, httptest.NewRequest(http.MethodGet, "/healthz", nil))
-	if other.Body.String() != "api" {
-		t.Errorf("a route the page does not own = %q, want the API's answer", other.Body)
+	for _, r := range []*http.Request{
+		httptest.NewRequest(http.MethodGet, "/healthz", nil),
+		httptest.NewRequest(http.MethodPost, "/", nil),
+		httptest.NewRequest(http.MethodGet, "/v1//orders", nil), // an unclean path reaches the API as sent
+	} {
+		other := httptest.NewRecorder()
+		h.ServeHTTP(other, r)
+		if other.Body.String() != "api" {
+			t.Errorf("%s %s = %q, want the API's answer", r.Method, r.URL.Path, other.Body)
+		}
 	}
 }

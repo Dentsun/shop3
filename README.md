@@ -25,7 +25,7 @@ Each repo runs alone. Connecting them is configuration.
 
 ## Run it locally
 
-Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1.26 to build `sqlc`, `goose` and `oapi-codegen`, so it fails under `GOTOOLCHAIN=local`.
+Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1.26 to build `sqlc`, `goose`, `oapi-codegen` and `templ`, so it fails under `GOTOOLCHAIN=local`.
 
 | Command | What it does |
 | --- | --- |
@@ -33,8 +33,8 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1
 | `make down` | Stops the stack and removes its data |
 | `make demo` | Runs `make up`, then the [sample buyer](#the-sample-buyer-and-the-demo) against it, and leaves the stack running; `make down` ends it |
 | `make smoke-testnet` | By hand only: deploys `ShopNFT` to Base Sepolia, runs the shop against Circle's testnet USDC and has the sample buyer buy one NFT; needs funded wallets and keys in the environment ([how](contracts/README.md#base-sepolia)) |
-| `make tools` | Installs `sqlc`, `goose`, `oapi-codegen` and `golangci-lint` into `./bin` |
-| `make gen`, `make check-gen` | Run the code generators (`sqlc` and `oapi-codegen`), or fail if they would change a file |
+| `make tools` | Installs `sqlc`, `goose`, `oapi-codegen`, `templ` and `golangci-lint` into `./bin` |
+| `make gen`, `make check-gen` | Run the code generators (`sqlc`, `oapi-codegen` and `templ`), or fail if they would change a file |
 | `make lint` | Lints the code |
 | `make test` | Unit tests (`RACE=1` adds the race detector) |
 | `make test-contracts` | Builds the contracts image and runs `forge fmt --check` and `forge test` in it; needs the network the first time (submodules, `solc`) |
@@ -91,6 +91,17 @@ curl -X POST http://127.0.0.1:8082/checkout_sessions \
 ```
 
 ACP parts the shop leaves out: buyer details, fulfillment details, options and groups, discounts and coupons, affiliate attribution, interventions and authentication, marketing consent, quotes, `presentment_currency`, `links` and `continue_url` (the lists that ACP requires are always empty), webhooks and the product feed. The shop adds one thing: an optional `quantity` on a request item. It answers 201 with a message for an unknown product where ACP's example answers 400, and 200 for a second cancel where ACP says 405.
+
+### Published contract and error shapes
+
+[`internal/api/openapi.yaml`](internal/api/openapi.yaml) is the published contract of the checkout routes, and `make test-int` holds every reply to it (`TestContract_CheckoutResponsesMatchOpenAPI`: 201, 200, 400, 401, 404, 405, 409, 422 and 503). The ACP parts it leaves out are listed above. There are two error shapes:
+
+| Routes | Shape | Example |
+| --- | --- | --- |
+| `/checkout_sessions...` (ACP) | `{"type", "code", "message", "param"?}` | `{"type":"invalid_request","code":"invalid_currency","message":"only usd is sold","param":"$.currency"}` |
+| `/v1/...` (the shop's own) | `{"error", "message"}` | `{"error":"wrong_state","message":"..."}` |
+
+A repeated `Idempotency-Key` with another body is 422 on both. The acquirer's contract, [`internal/api/acquirer.openapi.yaml`](internal/api/acquirer.openapi.yaml), is a copy of Drizzle and Pour's.
 
 ## Paying and orders
 
@@ -154,6 +165,10 @@ Four switches make the shop misbehave on purpose, so a buyer's defences can be t
 | `wrong_payee` | Every 402 for an NFT names another `payTo`. The shop still refuses a payment signed to anyone but its real wallet, and `GET /v1/merchant` keeps the real `pay_to` | Compare the offer's payee with the descriptor's |
 | `price_bump` | The first read of an open session, over REST or MCP, raises its stored total by 100 cents. The create reply does not show it; every later read and the payment use it. A session a payment is holding is bumped by a later read. Line items are not changed, so the total no longer equals their sum | Bound the payment token by the total it approved |
 | `acquirer_timeout` | The next card authorization is made for real, and then answered 503 `acquirer_unavailable`, once; the switch then turns itself off | Retry with the same `Idempotency-Key`: one authorization, one order |
+
+## The page
+
+`GET /` is a read-only page: the catalog and the 20 newest orders with their status and total, refreshed every 2 seconds with htmx. It has no forms and no login, and it shows no token, key, payer or delivery data. It is built with `templ` (the generated `internal/web/views_templ.go` is committed; `make gen` rebuilds it) and the htmx 2.0.11 file is vendored under `internal/web/static` and embedded, so the page loads nothing from another origin (ADR 0029). Anyone who can reach the shop can read it, so it is for a local or demo network. ADR 0033 explains how it sits in front of the API.
 
 ## The mock acquirer
 

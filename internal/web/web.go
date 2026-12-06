@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"strings"
 
 	"github.com/Dentsun/shop3/internal/catalog"
 	"github.com/Dentsun/shop3/internal/db"
@@ -31,14 +32,23 @@ type Deps struct {
 	DB      db.DBTX
 }
 
-// New returns the page routes in front of d.API: what the page does not serve goes to it unchanged.
+// New returns the page in front of d.API: `GET /` and `GET /static/...` are the page's, and every other request goes
+// to d.API unchanged. A plain switch, not a ServeMux, so the API never sees a path cleaned or redirected (ADR 0033).
 func New(d Deps) http.Handler {
-	mux := http.NewServeMux()
-	mux.Handle("/", d.API)
-	mux.Handle("GET /{$}", secure(http.HandlerFunc(d.index)))
 	assets, _ := fs.Sub(static, "static")
-	mux.Handle("GET /static/", secure(http.StripPrefix("/static/", http.FileServerFS(assets))))
-	return mux
+	files := secure(http.StripPrefix("/static/", http.FileServerFS(assets)))
+	index := secure(http.HandlerFunc(d.index))
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		read := r.Method == http.MethodGet || r.Method == http.MethodHead
+		switch {
+		case read && r.URL.Path == "/":
+			index.ServeHTTP(w, r)
+		case read && strings.HasPrefix(r.URL.Path, "/static/"):
+			files.ServeHTTP(w, r)
+		default:
+			d.API.ServeHTTP(w, r)
+		}
+	})
 }
 
 // secure sets the headers every page response gets: nothing is cached, and only the shop's own script runs.
