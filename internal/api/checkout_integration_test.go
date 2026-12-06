@@ -25,6 +25,7 @@ type shop struct {
 	pool   *pgxpool.Pool
 	clock  *clock.Fake
 	router http.Handler
+	stack
 }
 
 type session struct {
@@ -40,8 +41,9 @@ type session struct {
 		Amount int64  `json:"amount"`
 	} `json:"totals"`
 	Messages []struct {
-		Code  string `json:"code"`
-		Param string `json:"param"`
+		Code    string `json:"code"`
+		Param   string `json:"param"`
+		Content string `json:"content"`
 	} `json:"messages"`
 }
 
@@ -49,16 +51,11 @@ func (s session) total() int64 { return s.Totals[len(s.Totals)-1].Amount }
 
 func newShop(t *testing.T, apiKeys ...string) *shop {
 	t.Helper()
-	pool := dbtest.New(t)
-	sh := &shop{t: t, pool: pool, clock: clock.NewFake(time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC))}
-	sh.router = sh.routerOn(pool, apiKeys...)
-	sh.seed(3500)
-	return sh
+	return newShopOn(t, dbtest.New(t), shopOptions{apiKeys: apiKeys})
 }
 
 func (sh *shop) routerOn(pool *pgxpool.Pool, apiKeys ...string) http.Handler {
-	svc := checkout.NewService(sh.clock, "SHOP30000000001", "mock")
-	return NewRouter(pool, nil, NewCheckout(svc, pool, apiKeys), nil)
+	return sh.build(pool, shopOptions{apiKeys: apiKeys}).router
 }
 
 func (sh *shop) seed(teePrice int64) {
@@ -75,6 +72,15 @@ func (sh *shop) seed(teePrice int64) {
 }
 
 func (sh *shop) call(h http.Handler, method, path, key, body string, extra ...string) *httptest.ResponseRecorder {
+	rec := sh.callAllowing5xx(h, method, path, key, body, extra...)
+	if rec.Code >= 500 {
+		sh.t.Errorf("%s %s: status %d", method, path, rec.Code)
+	}
+	return rec
+}
+
+// callAllowing5xx is call for a test that expects a 503 or 500; a deadlock still fails it.
+func (sh *shop) callAllowing5xx(h http.Handler, method, path, key, body string, extra ...string) *httptest.ResponseRecorder {
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	defer cancel()
 	req := httptest.NewRequest(method, path, strings.NewReader(body)).WithContext(ctx)
@@ -87,8 +93,8 @@ func (sh *shop) call(h http.Handler, method, path, key, body string, extra ...st
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
-	if rec.Code >= 500 || ctx.Err() != nil {
-		sh.t.Errorf("%s %s: status %d, context %v (a timeout here means the request deadlocked on the pool)", method, path, rec.Code, ctx.Err())
+	if ctx.Err() != nil {
+		sh.t.Errorf("%s %s: context %v (a timeout here means the request deadlocked on the pool)", method, path, ctx.Err())
 	}
 	return rec
 }

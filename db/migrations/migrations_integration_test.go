@@ -26,7 +26,7 @@ func TestUp_Integration_SecondRunIsANoOp(t *testing.T) {
 func TestUp_Integration_ConcurrentStartsApplyEachMigrationOnce(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.New(t)
-	if _, err := pool.Exec(ctx, `drop table mock_authorizations; drop sequence mock_lifecycle_seq; drop table mock_tokens; drop table idempotency; drop table checkout_sessions; drop table products; drop table goose_db_version`); err != nil {
+	if _, err := pool.Exec(ctx, `drop table payments; drop table orders; drop table mock_authorizations; drop sequence mock_lifecycle_seq; drop table mock_tokens; drop table idempotency; drop table checkout_sessions; drop table products; drop table goose_db_version`); err != nil {
 		t.Fatal(err)
 	}
 	const shops = 12
@@ -59,15 +59,15 @@ func TestUp_Integration_ConcurrentStartsApplyEachMigrationOnce(t *testing.T) {
 			t.Fatalf("concurrent Up: %v", err)
 		}
 	}
-	var v1, v2, v3 int
-	if err := pool.QueryRow(ctx, `select count(*) filter (where version_id = 1), count(*) filter (where version_id = 2), count(*) filter (where version_id = 3)
-		from goose_db_version where is_applied`).Scan(&v1, &v2, &v3); err != nil {
+	var v1, v2, v3, v4 int
+	if err := pool.QueryRow(ctx, `select count(*) filter (where version_id = 1), count(*) filter (where version_id = 2), count(*) filter (where version_id = 3), count(*) filter (where version_id = 4)
+		from goose_db_version where is_applied`).Scan(&v1, &v2, &v3, &v4); err != nil {
 		t.Fatal(err)
 	}
-	if v1 != 1 || v2 != 1 || v3 != 1 {
-		t.Fatalf("versions 1, 2 and 3 applied %d, %d and %d times, want once each", v1, v2, v3)
+	if v1 != 1 || v2 != 1 || v3 != 1 || v4 != 1 {
+		t.Fatalf("versions 1 to 4 applied %d, %d, %d and %d times, want once each", v1, v2, v3, v4)
 	}
-	for _, table := range []string{"products", "checkout_sessions", "idempotency", "mock_tokens", "mock_authorizations"} {
+	for _, table := range []string{"products", "checkout_sessions", "idempotency", "mock_tokens", "mock_authorizations", "orders", "payments"} {
 		if _, err := pool.Exec(ctx, `select 1 from `+table+` limit 1`); err != nil { //nolint:gosec // table names are test literals
 			t.Fatalf("%s table: %v", table, err)
 		}

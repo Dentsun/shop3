@@ -20,3 +20,13 @@ where id = @id;
 update checkout_sessions
 set status = 'canceled', version = version + 1, updated_at = @now
 where id = @id;
+
+-- name: CompleteCheckoutSession :exec
+update checkout_sessions
+set status = 'completed', order_id = @order_id, version = version + 1, updated_at = @now
+where id = @id;
+
+-- name: BumpPaymentAttempt :exec
+update checkout_sessions
+set payment_attempt = payment_attempt + 1, version = version + 1, updated_at = @now
+where id = @id;

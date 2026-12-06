@@ -14,22 +14,46 @@ import (
 
 // Defines values for CheckoutSessionStatus.
 const (
-	Canceled           CheckoutSessionStatus = "canceled"
-	Completed          CheckoutSessionStatus = "completed"
-	NotReadyForPayment CheckoutSessionStatus = "not_ready_for_payment"
-	ReadyForPayment    CheckoutSessionStatus = "ready_for_payment"
+	CheckoutSessionStatusCanceled           CheckoutSessionStatus = "canceled"
+	CheckoutSessionStatusCompleted          CheckoutSessionStatus = "completed"
+	CheckoutSessionStatusNotReadyForPayment CheckoutSessionStatus = "not_ready_for_payment"
+	CheckoutSessionStatusReadyForPayment    CheckoutSessionStatus = "ready_for_payment"
 )
 
 // Valid indicates whether the value is a known member of the CheckoutSessionStatus enum.
 func (e CheckoutSessionStatus) Valid() bool {
 	switch e {
-	case Canceled:
+	case CheckoutSessionStatusCanceled:
 		return true
-	case Completed:
+	case CheckoutSessionStatusCompleted:
 		return true
-	case NotReadyForPayment:
+	case CheckoutSessionStatusNotReadyForPayment:
 		return true
-	case ReadyForPayment:
+	case CheckoutSessionStatusReadyForPayment:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for CompletedCheckoutSessionStatus.
+const (
+	CompletedCheckoutSessionStatusCanceled           CompletedCheckoutSessionStatus = "canceled"
+	CompletedCheckoutSessionStatusCompleted          CompletedCheckoutSessionStatus = "completed"
+	CompletedCheckoutSessionStatusNotReadyForPayment CompletedCheckoutSessionStatus = "not_ready_for_payment"
+	CompletedCheckoutSessionStatusReadyForPayment    CompletedCheckoutSessionStatus = "ready_for_payment"
+)
+
+// Valid indicates whether the value is a known member of the CompletedCheckoutSessionStatus enum.
+func (e CompletedCheckoutSessionStatus) Valid() bool {
+	switch e {
+	case CompletedCheckoutSessionStatusCanceled:
+		return true
+	case CompletedCheckoutSessionStatusCompleted:
+		return true
+	case CompletedCheckoutSessionStatusNotReadyForPayment:
+		return true
+	case CompletedCheckoutSessionStatusReadyForPayment:
 		return true
 	default:
 		return false
@@ -59,9 +83,10 @@ func (e ErrorType) Valid() bool {
 
 // Defines values for MessageErrorCode.
 const (
-	MessageErrorCodeMissing     MessageErrorCode = "missing"
-	MessageErrorCodeNotFound    MessageErrorCode = "not_found"
-	MessageErrorCodeUnsupported MessageErrorCode = "unsupported"
+	MessageErrorCodeMissing         MessageErrorCode = "missing"
+	MessageErrorCodeNotFound        MessageErrorCode = "not_found"
+	MessageErrorCodePaymentDeclined MessageErrorCode = "payment_declined"
+	MessageErrorCodeUnsupported     MessageErrorCode = "unsupported"
 )
 
 // Valid indicates whether the value is a known member of the MessageErrorCode enum.
@@ -70,6 +95,8 @@ func (e MessageErrorCode) Valid() bool {
 	case MessageErrorCodeMissing:
 		return true
 	case MessageErrorCodeNotFound:
+		return true
+	case MessageErrorCodePaymentDeclined:
 		return true
 	case MessageErrorCodeUnsupported:
 		return true
@@ -102,6 +129,21 @@ const (
 func (e MessageErrorType) Valid() bool {
 	switch e {
 	case MessageErrorTypeError:
+		return true
+	default:
+		return false
+	}
+}
+
+// Defines values for PaymentResultError.
+const (
+	TokenRejected PaymentResultError = "token_rejected"
+)
+
+// Valid indicates whether the value is a known member of the PaymentResultError enum.
+func (e PaymentResultError) Valid() bool {
+	switch e {
+	case TokenRejected:
 		return true
 	default:
 		return false
@@ -170,6 +212,24 @@ type CheckoutSession struct {
 // CheckoutSessionStatus defines model for CheckoutSession.Status.
 type CheckoutSessionStatus string
 
+// CheckoutSessionCompleteRequest defines model for CheckoutSessionCompleteRequest.
+type CheckoutSessionCompleteRequest struct {
+	PaymentData struct {
+		// HandlerId Must be card_tokenized, the handler the session publishes.
+		//
+		// Example: card_tokenized
+		HandlerId  string `json:"handler_id"`
+		Instrument struct {
+			Credential struct {
+				// Token A one-time payment token from the payment provider. Never a card number.
+				Token string `json:"token"`
+				Type  string `json:"type"`
+			} `json:"credential"`
+			Type string `json:"type"`
+		} `json:"instrument"`
+	} `json:"payment_data"`
+}
+
 // CheckoutSessionCreateRequest defines model for CheckoutSessionCreateRequest.
 type CheckoutSessionCreateRequest struct {
 	// Currency Only usd is sold. Anything else is 400.
@@ -181,6 +241,38 @@ type CheckoutSessionCreateRequest struct {
 type CheckoutSessionUpdateRequest struct {
 	LineItems []CheckoutItemRequest `json:"line_items"`
 }
+
+// CompletedCheckoutSession defines model for CompletedCheckoutSession.
+type CompletedCheckoutSession struct {
+	Capabilities Capabilities `json:"capabilities"`
+	CreatedAt    time.Time    `json:"created_at"`
+
+	// Currency Example: usd
+	Currency string `json:"currency"`
+
+	// ExpiresAt 15 minutes after the last change.
+	ExpiresAt time.Time `json:"expires_at"`
+
+	// FulfillmentOptions Always empty. The shop ships nothing to an address.
+	FulfillmentOptions []map[string]any `json:"fulfillment_options"`
+
+	// Id Example: cs_0193a5d2c3e07b4f8a1d2e3f4a5b6c7d
+	Id        string     `json:"id"`
+	LineItems []LineItem `json:"line_items"`
+
+	// Links Always empty.
+	Links         []map[string]any               `json:"links"`
+	Messages      []MessageError                 `json:"messages"`
+	Order         *OrderRef                      `json:"order,omitempty"`
+	PaymentResult PaymentResult                  `json:"payment_result"`
+	Protocol      ProtocolVersion                `json:"protocol"`
+	Status        CompletedCheckoutSessionStatus `json:"status"`
+	Totals        []Total                        `json:"totals"`
+	UpdatedAt     time.Time                      `json:"updated_at"`
+}
+
+// CompletedCheckoutSessionStatus defines model for CompletedCheckoutSession.Status.
+type CompletedCheckoutSessionStatus string
 
 // Error defines model for Error.
 type Error struct {
@@ -236,6 +328,15 @@ type MessageErrorContentType string
 // MessageErrorType defines model for MessageError.Type.
 type MessageErrorType string
 
+// OrderRef defines model for OrderRef.
+type OrderRef struct {
+	CheckoutSessionId string `json:"checkout_session_id"`
+
+	// Id Example: ord_0193a5d2c3e07b4f8a1d2e3f4a5b6c7d
+	Id           string `json:"id"`
+	PermalinkUrl string `json:"permalink_url"`
+}
+
 // PaymentHandler defines model for PaymentHandler.
 type PaymentHandler struct {
 	Config struct {
@@ -258,6 +359,22 @@ type PaymentHandler struct {
 	Spec                    string `json:"spec"`
 	Version                 string `json:"version"`
 }
+
+// PaymentResult defines model for PaymentResult.
+type PaymentResult struct {
+	ApprovalCode *string `json:"approval_code,omitempty"`
+	Approved     bool    `json:"approved"`
+
+	// Error The acquirer refused the token (spent, expired, wrong merchant or session, total above its maximum). A payer should read it as a mismatch between what it approved and what it was charged.
+	Error       *PaymentResultError `json:"error,omitempty"`
+	LifecycleId *string             `json:"lifecycle_id,omitempty"`
+
+	// ResponseCode The issuer's ISO 8583 response code. 00 is approved.
+	ResponseCode *string `json:"response_code,omitempty"`
+}
+
+// PaymentResultError The acquirer refused the token (spent, expired, wrong merchant or session, total above its maximum). A payer should read it as a mismatch between what it approved and what it was charged.
+type PaymentResultError string
 
 // ProtocolVersion defines model for ProtocolVersion.
 type ProtocolVersion struct {
@@ -339,6 +456,15 @@ type CancelCheckoutSessionParams struct {
 	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
 }
 
+// CompleteCheckoutSessionParams defines parameters for CompleteCheckoutSession.
+type CompleteCheckoutSessionParams struct {
+	// APIVersion Must be 2026-04-17.
+	APIVersion APIVersion `json:"API-Version"`
+
+	// IdempotencyKey 1 to 255 characters. Scoped to the caller and the request path.
+	IdempotencyKey IdempotencyKey `json:"Idempotency-Key"`
+}
+
 // CreateCheckoutSessionJSONRequestBody defines body for CreateCheckoutSession for application/json ContentType.
 type CreateCheckoutSessionJSONRequestBody = CheckoutSessionCreateRequest
 
@@ -347,6 +473,9 @@ type UpdateCheckoutSessionJSONRequestBody = CheckoutSessionUpdateRequest
 
 // CancelCheckoutSessionJSONRequestBody defines body for CancelCheckoutSession for application/json ContentType.
 type CancelCheckoutSessionJSONRequestBody CancelCheckoutSessionJSONBody
+
+// CompleteCheckoutSessionJSONRequestBody defines body for CompleteCheckoutSession for application/json ContentType.
+type CompleteCheckoutSessionJSONRequestBody = CheckoutSessionCompleteRequest
 
 // ServerInterface represents all server handlers.
 type ServerInterface interface {
@@ -362,6 +491,9 @@ type ServerInterface interface {
 	// CancelCheckoutSession Cancel a session
 	// (POST /checkout_sessions/{checkout_session_id}/cancel)
 	CancelCheckoutSession(w http.ResponseWriter, r *http.Request, checkoutSessionId CheckoutSessionID, params CancelCheckoutSessionParams)
+	// CompleteCheckoutSession Pay a session with a one-time payment token
+	// (POST /checkout_sessions/{checkout_session_id}/complete)
+	CompleteCheckoutSession(w http.ResponseWriter, r *http.Request, checkoutSessionId CheckoutSessionID, params CompleteCheckoutSessionParams)
 }
 
 // Unimplemented server implementation that returns http.StatusNotImplemented for each endpoint.
@@ -388,6 +520,12 @@ func (_ Unimplemented) UpdateCheckoutSession(w http.ResponseWriter, r *http.Requ
 // CancelCheckoutSession Cancel a session
 // (POST /checkout_sessions/{checkout_session_id}/cancel)
 func (_ Unimplemented) CancelCheckoutSession(w http.ResponseWriter, r *http.Request, checkoutSessionId CheckoutSessionID, params CancelCheckoutSessionParams) {
+	w.WriteHeader(http.StatusNotImplemented)
+}
+
+// CompleteCheckoutSession Pay a session with a one-time payment token
+// (POST /checkout_sessions/{checkout_session_id}/complete)
+func (_ Unimplemented) CompleteCheckoutSession(w http.ResponseWriter, r *http.Request, checkoutSessionId CheckoutSessionID, params CompleteCheckoutSessionParams) {
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
@@ -676,6 +814,83 @@ func (siw *ServerInterfaceWrapper) CancelCheckoutSession(w http.ResponseWriter, 
 	handler.ServeHTTP(w, r)
 }
 
+// CompleteCheckoutSession operation middleware
+func (siw *ServerInterfaceWrapper) CompleteCheckoutSession(w http.ResponseWriter, r *http.Request) {
+
+	var err error
+	_ = err
+
+	// ------------- Path parameter "checkout_session_id" -------------
+	var checkoutSessionId CheckoutSessionID
+
+	err = runtime.BindStyledParameterWithOptions("simple", "checkout_session_id", chi.URLParam(r, "checkout_session_id"), &checkoutSessionId, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationPath, Explode: false, Required: true, Type: "string", Format: "", ValueIsUnescaped: r.URL.RawPath == ""})
+	if err != nil {
+		siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "checkout_session_id", Err: err})
+		return
+	}
+
+	// Parameter object where we will unmarshal all parameters from the context
+	var params CompleteCheckoutSessionParams
+
+	headers := r.Header
+
+	// ------------- Required header parameter "API-Version" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("API-Version")]; found {
+		var APIVersion APIVersion
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "API-Version", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "API-Version", valueList[0], &APIVersion, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "API-Version", Err: err})
+			return
+		}
+
+		params.APIVersion = APIVersion
+
+	} else {
+		err := fmt.Errorf("Header parameter API-Version is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "API-Version", Err: err})
+		return
+	}
+
+	// ------------- Required header parameter "Idempotency-Key" -------------
+	if valueList, found := headers[http.CanonicalHeaderKey("Idempotency-Key")]; found {
+		var IdempotencyKey IdempotencyKey
+		n := len(valueList)
+		if n != 1 {
+			siw.ErrorHandlerFunc(w, r, &TooManyValuesForParamError{ParamName: "Idempotency-Key", Count: n})
+			return
+		}
+
+		err = runtime.BindStyledParameterWithOptions("simple", "Idempotency-Key", valueList[0], &IdempotencyKey, runtime.BindStyledParameterOptions{ParamLocation: runtime.ParamLocationHeader, Explode: false, Required: true, Type: "string", Format: ""})
+		if err != nil {
+			siw.ErrorHandlerFunc(w, r, &InvalidParamFormatError{ParamName: "Idempotency-Key", Err: err})
+			return
+		}
+
+		params.IdempotencyKey = IdempotencyKey
+
+	} else {
+		err := fmt.Errorf("Header parameter Idempotency-Key is required, but not found")
+		siw.ErrorHandlerFunc(w, r, &RequiredHeaderError{ParamName: "Idempotency-Key", Err: err})
+		return
+	}
+
+	handler := http.Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		siw.Handler.CompleteCheckoutSession(w, r, checkoutSessionId, params)
+	}))
+
+	for _, middleware := range siw.HandlerMiddlewares {
+		handler = middleware(handler)
+	}
+
+	handler.ServeHTTP(w, r)
+}
+
 type UnescapedCookieParamError struct {
 	ParamName string
 	Err       error
@@ -801,6 +1016,9 @@ func HandlerWithOptions(si ServerInterface, options ChiServerOptions) http.Handl
 	})
 	r.Group(func(r chi.Router) {
 		r.Post(options.BaseURL+"/checkout_sessions/{checkout_session_id}/cancel", wrapper.CancelCheckoutSession)
+	})
+	r.Group(func(r chi.Router) {
+		r.Post(options.BaseURL+"/checkout_sessions/{checkout_session_id}/complete", wrapper.CompleteCheckoutSession)
 	})
 
 	return r

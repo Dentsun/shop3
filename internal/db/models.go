@@ -60,6 +60,35 @@ type MockToken struct {
 	UsedAt            *time.Time
 }
 
+type Order struct {
+	ID                string
+	Kind              string
+	CheckoutSessionID string
+	Items             []byte
+	TotalMinor        int64
+	Status            string
+	LifecycleID       *string
+	ApprovalCode      *string
+	CaptureID         *string
+	ShippedAt         *time.Time
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
+type Payment struct {
+	ID             string
+	OrderID        *string
+	SessionID      string
+	Rail           string
+	IdempotencyKey string
+	Status         string
+	ResponseCode   *string
+	AmountMinor    int64
+	PaymentToken   *string
+	CreatedAt      time.Time
+	UpdatedAt      time.Time
+}
+
 type Product struct {
 	ID          string
 	Kind        string

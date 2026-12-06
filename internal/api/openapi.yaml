@@ -7,7 +7,8 @@ info:
     Left out: buyer details, fulfillment, discounts, interventions, affiliate attribution and the feed.
     Added by the shop: an optional `quantity` on a request item. A request may carry other ACP fields
     (`buyer`, `capabilities`, `fulfillment_details`); they are ignored. An item's name and price always come
-    from the shop's catalog, never from the request. `complete` is not in this file yet.
+    from the shop's catalog, never from the request. `complete` takes a one-time payment token, never a card
+    number.
 security:
   - bearerAuth: []
 paths:
@@ -125,6 +126,64 @@ paths:
           $ref: '#/components/responses/IdempotencyConflict'
         '500':
           $ref: '#/components/responses/ServerError'
+  /checkout_sessions/{checkout_session_id}/complete:
+    parameters:
+      - $ref: '#/components/parameters/CheckoutSessionID'
+      - $ref: '#/components/parameters/APIVersion'
+      - $ref: '#/components/parameters/IdempotencyKey'
+    post:
+      operationId: completeCheckoutSession
+      summary: Pay a session with a one-time payment token
+      description: >
+        Charges the token through the acquirer and makes the order. A decline (any response code, including 91) and a
+        refused token answer 200 with the session still ready_for_payment and a payment_result that says why; a
+        decline also carries a payment_declined message. The next attempt needs a new token. The acquirer being
+        unreachable answers 503 and stores nothing, so the same request can be repeated with the same key.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/CheckoutSessionCompleteRequest'
+      responses:
+        '200':
+          description: >
+            Approved (status completed, with order and payment_result), declined or token refused (status
+            ready_for_payment, with payment_result).
+          headers:
+            Idempotent-Replayed:
+              $ref: '#/components/headers/IdempotentReplayed'
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CompletedCheckoutSession'
+        '400':
+          $ref: '#/components/responses/BadRequest'
+        '401':
+          $ref: '#/components/responses/Unauthorized'
+        '404':
+          $ref: '#/components/responses/NotFound'
+        '409':
+          description: The session is not ready_for_payment (completed, canceled, expired or not ready). The body is the session.
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CheckoutSession'
+        '422':
+          $ref: '#/components/responses/IdempotencyConflict'
+        '500':
+          $ref: '#/components/responses/ServerError'
+        '503':
+          description: The acquirer timed out or is down (code acquirer_unavailable). Not stored; repeat with the same Idempotency-Key.
+          headers:
+            Retry-After:
+              schema:
+                type: string
+                enum: ['1']
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
 components:
   securitySchemes:
     bearerAuth:
@@ -287,6 +346,76 @@ components:
           type: string
           format: date-time
           description: 15 minutes after the last change.
+    CheckoutSessionCompleteRequest:
+      type: object
+      required: [payment_data]
+      properties:
+        payment_data:
+          type: object
+          required: [handler_id, instrument]
+          properties:
+            handler_id:
+              type: string
+              description: Must be card_tokenized, the handler the session publishes.
+              example: card_tokenized
+            instrument:
+              type: object
+              required: [type, credential]
+              properties:
+                type:
+                  type: string
+                credential:
+                  type: object
+                  required: [type, token]
+                  properties:
+                    type:
+                      type: string
+                    token:
+                      type: string
+                      minLength: 1
+                      maxLength: 512
+                      description: A one-time payment token from the payment provider. Never a card number.
+    CompletedCheckoutSession:
+      allOf:
+        - $ref: '#/components/schemas/CheckoutSession'
+        - type: object
+          required: [payment_result]
+          properties:
+            order:
+              $ref: '#/components/schemas/OrderRef'
+            payment_result:
+              $ref: '#/components/schemas/PaymentResult'
+    OrderRef:
+      type: object
+      required: [id, checkout_session_id, permalink_url]
+      properties:
+        id:
+          type: string
+          example: ord_0193a5d2c3e07b4f8a1d2e3f4a5b6c7d
+        checkout_session_id:
+          type: string
+        permalink_url:
+          type: string
+          format: uri
+    PaymentResult:
+      type: object
+      required: [approved]
+      properties:
+        approved:
+          type: boolean
+        response_code:
+          type: string
+          description: The issuer's ISO 8583 response code. 00 is approved.
+        approval_code:
+          type: string
+        lifecycle_id:
+          type: string
+        error:
+          type: string
+          enum: [token_rejected]
+          description: >
+            The acquirer refused the token (spent, expired, wrong merchant or session, total above its maximum). A payer
+            should read it as a mismatch between what it approved and what it was charged.
     ProtocolVersion:
       type: object
       required: [version]
@@ -399,7 +528,7 @@ components:
           enum: [error]
         code:
           type: string
-          enum: [missing, not_found, unsupported]
+          enum: [missing, not_found, unsupported, payment_declined]
         content_type:
           type: string
           enum: [plain]
