@@ -360,3 +360,21 @@ func TestWalletKey_MatchesDefaultWallet(t *testing.T) {
 		t.Fatalf("key derives %s, want %s", got, wallet)
 	}
 }
+
+func TestLoad_ChainLogRange(t *testing.T) {
+	t.Setenv("SHOP3_CHAIN_LOG_RANGE", "")
+	cfg, err := Load()
+	if err != nil || cfg.ChainLogRange != 100 {
+		t.Fatalf("default: %d %v", cfg.ChainLogRange, err)
+	}
+	t.Setenv("SHOP3_CHAIN_LOG_RANGE", "2000")
+	if cfg, err = Load(); err != nil || cfg.ChainLogRange != 2000 {
+		t.Fatalf("set: %d %v", cfg.ChainLogRange, err)
+	}
+	for _, bad := range []string{"0", "-5", "abc", "100001"} {
+		t.Setenv("SHOP3_CHAIN_LOG_RANGE", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHOP3_CHAIN_LOG_RANGE") {
+			t.Fatalf("%q: want an error naming SHOP3_CHAIN_LOG_RANGE, got %v", bad, err)
+		}
+	}
+}

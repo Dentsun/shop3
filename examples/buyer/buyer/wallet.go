@@ -100,6 +100,22 @@ func (c *Client) Purchase(ctx context.Context, productID, deliverTo, payment str
 	return c.do(ctx, http.MethodPost, c.URL+"/v1/nfts/"+productID+"/purchase", body, header)
 }
 
+// PurchaseUntilDone is Purchase, resent every interval for as long as the shop answers 202 (the sale is still being
+// confirmed). A repeat of the same payment never charges twice: it returns the stored receipt.
+func (c *Client) PurchaseUntilDone(ctx context.Context, productID, deliverTo, payment string, every time.Duration) (Reply, error) {
+	for {
+		r, err := c.Purchase(ctx, productID, deliverTo, payment)
+		if err != nil || r.Status != http.StatusAccepted {
+			return r, err
+		}
+		select {
+		case <-ctx.Done():
+			return r, ctx.Err()
+		case <-time.After(every):
+		}
+	}
+}
+
 // Receipt is the body of a successful purchase.
 type Receipt struct {
 	OrderID   string `json:"order_id"`

@@ -56,3 +56,25 @@ Account 3 is `0x90F79bf6EB2c4f870365E785982E1f101E93b906`; it holds test ETH fro
 docker compose -f deploy/compose/compose.yml exec -T anvil cast call 0x057ef64E23666F000b34aE31332854aCBd1c8544 "name()(string)"
 docker compose -f deploy/compose/compose.yml exec -T anvil cast send --unlocked --from 0xf39Fd6e51aad88F6F4ce6aB8827279cffFb92266 0x5FbDB2315678afecb367f032d93F642f64180aa3 "mint(address,uint256)" 0x15d34AAf54267DB7D7c367839AAf71A00a2C6A65 5000000
 ```
+
+## Base Sepolia
+
+`make smoke-testnet` (ADR 0011, ADR 0026) is run by hand, never in `make test-e2e` or CI. It deploys `ShopNFT` to Base Sepolia (chain 84532) from the shop's wallet, runs the shop against Circle's testnet USDC and has the sample buyer buy one NFT with a second wallet. It passes when the shop's USDC rose by the price, the NFT is at the buyer's address, and sending the same payment again returned the stored receipt.
+
+Before you run it:
+
+1. Fund the shop wallet with Base Sepolia ETH (gas for the deploy, the settlement and the mint) from a faucet, and the buyer wallet with testnet USDC from [Circle's faucet](https://faucet.circle.com) (20 USDC per address every 2 hours; the buyer needs at least 2).
+2. Export these in your shell. The keys are 64 hex digits and never go in a file in this repo; the script passes them to Docker by name and never prints them.
+
+| Variable | Value |
+| --- | --- |
+| `SHOP3_CHAIN_RPC_URL` | A Base Sepolia JSON-RPC URL, for example Base's public `https://sepolia.base.org` |
+| `SHOP3_TOKEN_ADDRESS` | Circle's testnet USDC on Base Sepolia, from [Circle's contract address list](https://developers.circle.com/stablecoins/usdc-contract-addresses): `0x036CbD53842c5426634e7929541eC2318f3dCF7e` |
+| `SHOP3_WALLET_ADDRESS`, `SHOP3_WALLET_KEY` | The shop's wallet and its key |
+| `BUYER_WALLET_KEY` | The buyer's key |
+| `SHOP3_NFT_ADDRESS` | Optional: an earlier deployment to reuse, so a re-run spends no gas on a deploy |
+| `SHOP3_CHAIN_LOG_RANGE` | Optional: blocks per `eth_getLogs` call, 100 by default; lower it for a provider that allows fewer |
+
+3. Stop any `make up` stack first: the script starts Postgres on `SHOP3_PG_PORT` (5434) and the shop on `SHOP3_HTTP_PORT` (8082), under its own Compose project, and removes both when it ends.
+
+The token's signing domain is read from the token (`USDC`, version `2`), never coded. A failed run names the check or call that failed, and a failure can be a faucet or RPC problem rather than a bug.
