@@ -1,0 +1,210 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"context"
+	"net/http"
+	"os"
+	"slices"
+	"strconv"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/google/uuid"
+
+	"github.com/Dentsun/shop3/examples/buyer/buyer"
+)
+
+// Test cards of the shop's built-in mock acquirer: approved, and declined with 51 (insufficient funds).
+const (
+	cardApproved = "4000000000000002"
+	cardDeclined = "4000000000000010"
+)
+
+func shopURL() string {
+	port := os.Getenv("SHOP3_HTTP_PORT")
+	if port == "" {
+		port = "8082"
+	}
+	return "http://127.0.0.1:" + port
+}
+
+func connectBuyer(t *testing.T) (*buyer.Client, context.Context) {
+	t.Helper()
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	t.Cleanup(cancel)
+	c, err := buyer.Connect(ctx, shopURL())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = c.Close() })
+	return c, ctx
+}
+
+// TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder is P1 end to end through the sample buyer.
+func TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder(t *testing.T) {
+	c, ctx := connectBuyer(t)
+	s, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: "tee-black-m", Quantity: 1})
+	if err != nil || s.Status != "ready_for_payment" {
+		t.Fatalf("%+v %v", s, err)
+	}
+
+	badToken, err := c.Tokenize(ctx, s, cardDeclined)
+	if err != nil {
+		t.Fatal(err)
+	}
+	track("declined card's payment token", badToken)
+	declined, err := c.Complete(ctx, s.ID, badToken, uuid.NewString())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if declined.HTTPStatus != http.StatusOK || declined.Status != "ready_for_payment" || declined.Order != nil ||
+		declined.PaymentResult.Approved || declined.PaymentResult.ResponseCode != "51" {
+		t.Fatalf("a declined card: %+v", declined)
+	}
+	var open buyer.Session
+	getJSON(t, "/checkout_sessions/"+s.ID, http.StatusOK, &open)
+	if open.Status != "ready_for_payment" {
+		t.Fatalf("the session after a decline: %s", open.Status)
+	}
+
+	goodToken, err := c.Tokenize(ctx, s, cardApproved)
+	if err != nil {
+		t.Fatal(err)
+	}
+	track("approved card's payment token", goodToken)
+	key := uuid.NewString()
+	first, err := c.Complete(ctx, s.ID, goodToken, key)
+	if err != nil || first.Order == nil || first.Status != "completed" || !first.PaymentResult.Approved {
+		t.Fatalf("the approved card: %+v %v", first, err)
+	}
+
+	twice, err := c.Complete(ctx, s.ID, goodToken, key)
+	if err != nil || twice.Order == nil || twice.Order.ID != first.Order.ID || !twice.Replayed {
+		t.Fatalf("the same payment sent twice: %+v %v", twice, err)
+	}
+
+	const copies = 20
+	orderIDs := make([]string, copies)
+	failures := make([]error, copies)
+	var wg sync.WaitGroup
+	for i := range copies {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			got, err := c.Complete(ctx, s.ID, goodToken, key)
+			switch {
+			case err != nil:
+				failures[i] = err
+			case got.HTTPStatus != http.StatusOK || got.Order == nil:
+				failures[i] = &unexpected{got}
+			default:
+				orderIDs[i] = got.Order.ID
+			}
+		}()
+	}
+	wg.Wait()
+	for i := range copies {
+		if failures[i] != nil || orderIDs[i] != first.Order.ID {
+			t.Fatalf("copy %d: order %q, error %v; want order %s", i, orderIDs[i], failures[i], first.Order.ID)
+		}
+	}
+
+	if other, err := c.Complete(ctx, s.ID, goodToken, uuid.NewString()); err != nil || other.HTTPStatus != http.StatusConflict || other.Order != nil {
+		t.Fatalf("the completed session paid again under a new key: %+v %v", other, err)
+	}
+
+	var order map[string]any
+	getJSON(t, "/v1/orders/"+first.Order.ID, http.StatusOK, &order)
+	if order["checkout_session_id"] != s.ID || order["total_minor"] != float64(3500) {
+		t.Fatalf("order %v", order)
+	}
+}
+
+type unexpected struct{ got buyer.Completion }
+
+func (u *unexpected) Error() string {
+	return "unexpected reply: status " + strconv.Itoa(u.got.HTTPStatus) + " " + u.got.Status
+}
+
+// TestB3_PlainX402WalletBuysAnNFTWithNoGateway is P2 end to end through the sample buyer, whose signer shares no code
+// with the shop's verifier.
+func TestB3_PlainX402WalletBuysAnNFTWithNoGateway(t *testing.T) {
+	if os.Getenv("SHOP3_TOKEN_ADDRESS") != "" {
+		t.Skip("an external token may not allow open mint")
+	}
+	c, ctx := connectBuyer(t)
+	stamps, err := c.Search(ctx, buyer.SearchArgs{Query: "stamp", Kind: "nft"})
+	if err != nil || len(stamps) < 2 {
+		t.Fatalf("%d stamps: %v", len(stamps), err)
+	}
+	// The same payment for a differently priced NFT fails the value check (402), so the 409 needs an equal price.
+	wanted := stamps[0]
+	i := slices.IndexFunc(stamps[1:], func(p buyer.Product) bool { return *p.PriceBase == *wanted.PriceBase }) + 1
+	if i == 0 {
+		t.Fatal("no second NFT at the first one's price")
+	}
+	other := stamps[i]
+
+	unpaid, err := c.Purchase(ctx, wanted.ID, "", "")
+	if err != nil || unpaid.Status != http.StatusPaymentRequired || unpaid.Header.Get("PAYMENT-REQUIRED") == "" {
+		t.Fatalf("the unpaid request: %+v %v", unpaid, err)
+	}
+	offer, err := c.Quote(ctx, wanted)
+	if err != nil {
+		t.Fatal(err)
+	}
+	price := *wanted.PriceBase
+
+	wallet, err := buyer.NewWallet("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	track("buyer wallet key", wallet.KeyHex())
+	const funded = 5_000_000
+	if err := buyer.Fund(ctx, chainURL(), usdcAddress(), wallet.Address(), funded); err != nil {
+		t.Fatal(err)
+	}
+	shopBefore := usdcBalance(t, chainShop)
+
+	payment, err := wallet.Sign(offer, time.Unix(validBefore(t), 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	trackPayment(t, payment)
+	reply, err := c.Purchase(ctx, wanted.ID, "", payment)
+	if err != nil {
+		t.Fatal(err)
+	}
+	receipt, err := reply.Receipt()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := usdcBalance(t, chainShop) - shopBefore; got != price {
+		t.Fatalf("the shop's wallet gained %d, want %d", got, price)
+	}
+	if got := usdcBalance(t, wallet.Address().Hex()); got != funded-price {
+		t.Fatalf("the buyer holds %d, want %d", got, funded-price)
+	}
+	token, err := strconv.ParseInt(receipt.TokenID, 10, 64)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if owner := wordAddr(chainCall(t, shopNFTAddress, selOwnerOf+uintWord(token))); !strings.EqualFold(owner, wallet.Address().Hex()) {
+		t.Fatalf("token %d is at %s, want the buyer %s", token, owner, wallet.Address())
+	}
+
+	again, err := c.Purchase(ctx, wanted.ID, "", payment)
+	if err != nil || again.Status != http.StatusOK || string(again.Body) != string(reply.Body) || again.Header.Get("PAYMENT-RESPONSE") != reply.Header.Get("PAYMENT-RESPONSE") {
+		t.Fatalf("the same payment sent again: %+v %v", again, err)
+	}
+	if refused, err := c.Purchase(ctx, other.ID, "", payment); err != nil || refused.Status != http.StatusConflict {
+		t.Fatalf("the same payment for another product: %+v %v", refused, err)
+	}
+	if got := usdcBalance(t, chainShop) - shopBefore; got != price {
+		t.Fatalf("a repeat moved USDC again: the shop gained %d, want %d", got, price)
+	}
+}

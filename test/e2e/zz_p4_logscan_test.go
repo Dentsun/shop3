@@ -1,0 +1,112 @@
+//go:build e2e
+
+package e2e
+
+import (
+	"encoding/base64"
+	"encoding/json"
+	"os"
+	"os/exec"
+	"sort"
+	"strings"
+	"sync"
+	"testing"
+)
+
+// This file is named zz_ so its test runs after every other one, which is when the secrets they used are known.
+
+// Anvil account 3: the shop wallet of the local stack, allowed in .gitleaks.toml.
+const shopWalletKey = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6" //nolint:gosec // Anvil's published development key
+
+var tracked = struct {
+	sync.Mutex
+	secrets map[string]string // value -> what it is
+}{secrets: map[string]string{
+	// The shop's fixed development keys, and the test cards, which must never be logged either.
+	"dev-admin-key-not-a-secret-0000":       "the admin key",
+	e2eAPIKey:                               "the acquirer API key",
+	shopWalletKey:                           "the shop wallet key",
+	strings.TrimPrefix(shopWalletKey, "0x"): "the shop wallet key without its prefix",
+	approvedPAN:                             "the approved test card number",
+	cardDeclined:                            "the declined test card number",
+}}
+
+// track registers a secret a test used; P4 fails if it appears in a log line.
+func track(what, secret string) {
+	tracked.Lock()
+	defer tracked.Unlock()
+	tracked.secrets[secret] = what
+}
+
+// trackPayment registers a PAYMENT-SIGNATURE header, and the signature inside it, which is what a log line would more
+// likely carry.
+func trackPayment(t *testing.T, header string) {
+	t.Helper()
+	track("a PAYMENT-SIGNATURE header", header)
+	raw, err := base64.StdEncoding.DecodeString(header)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var p struct {
+		Payload struct {
+			Signature string `json:"signature"`
+		} `json:"payload"`
+	}
+	if err := json.Unmarshal(raw, &p); err != nil || len(p.Payload.Signature) < 130 {
+		t.Fatalf("payment %s: %v", raw, err)
+	}
+	track("a payment signature", p.Payload.Signature)
+	track("a payment signature", strings.TrimPrefix(p.Payload.Signature, "0x"))
+}
+
+// leaks names what each secret found in logs is, never the secret itself, so a failure does not print it.
+func leaks(logs string, secrets map[string]string) []string {
+	found := map[string]bool{}
+	for secret, what := range secrets {
+		if secret != "" && strings.Contains(logs, secret) {
+			found[what] = true
+		}
+	}
+	out := make([]string, 0, len(found))
+	for what := range found {
+		out = append(out, what)
+	}
+	sort.Strings(out)
+	return out
+}
+
+func TestP4_ScannerFindsASecretAndNamesItWithoutPrintingIt(t *testing.T) {
+	logs := `{"msg":"fine"}` + "\n" + `{"msg":"oops","token":"tok_abc123"}`
+	got := leaks(logs, map[string]string{"tok_abc123": "a payment token", "other": "another secret"})
+	if len(got) != 1 || got[0] != "a payment token" {
+		t.Fatalf("leaks = %v", got)
+	}
+	if len(leaks(`{"msg":"fine"}`, map[string]string{"tok_abc123": "a payment token"})) != 0 {
+		t.Fatal("a clean log was flagged")
+	}
+}
+
+// TestP4_NoPaymentTokenSignatureOrKeyInTheComposeLogs scans every service's log of the run. `make test-e2e` sets
+// SHOP3_E2E_COMPOSE_PROJECT; a run against another stack skips it.
+func TestP4_NoPaymentTokenSignatureOrKeyInTheComposeLogs(t *testing.T) {
+	project := os.Getenv("SHOP3_E2E_COMPOSE_PROJECT")
+	if project == "" {
+		t.Skip("SHOP3_E2E_COMPOSE_PROJECT is not set: run the scan through make test-e2e")
+	}
+	out, err := exec.Command("docker", "compose", "-f", "../../deploy/compose/compose.yml", "-p", project, "logs", "--no-color").CombinedOutput() //nolint:gosec // fixed arguments; the project name is the Makefile's
+	if err != nil {
+		t.Fatalf("read the Compose logs: %v: %s", err, out)
+	}
+	logs := string(out)
+	if !strings.Contains(logs, "shop3 listening") {
+		t.Fatal("the scan did not see the shop's log, so it proves nothing")
+	}
+	tracked.Lock()
+	defer tracked.Unlock()
+	if len(tracked.secrets) < 8 {
+		t.Fatalf("only %d secrets tracked: the tests that make payments did not run", len(tracked.secrets))
+	}
+	if found := leaks(logs, tracked.secrets); len(found) != 0 {
+		t.Fatalf("these appear in the logs of the run: %s", strings.Join(found, ", "))
+	}
+}
