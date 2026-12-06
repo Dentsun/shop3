@@ -31,6 +31,8 @@ const (
 	// the shop wallet is Anvil account 3.
 	defaultMockUSDC   = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
 	defaultShopWallet = "0x90F79bf6EB2c4f870365E785982E1f101E93b906" //nolint:gosec // a public Anvil address, not a credential
+	// ShopNFT is the shop wallet's first deployment on a fresh Anvil (ADR 0016).
+	defaultShopNFT = "0x057ef64E23666F000b34aE31332854aCBd1c8544" //nolint:gosec // a public Anvil address, not a credential
 )
 
 // merchantIDPattern is the acquirer contract's MerchantId: no leading or trailing space.
@@ -40,8 +42,10 @@ var mccPattern = regexp.MustCompile(`^[0-9]{4}$`)
 
 var addressPattern = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 
+var walletKeyPattern = regexp.MustCompile(`^(0x)?[0-9a-fA-F]{64}$`)
+
 // Config holds the validated settings. Its print forms leave out DatabaseURL, which carries a password,
-// APIKeys, AcquirerAPIKey and AdminKey.
+// APIKeys, AcquirerAPIKey, AdminKey and WalletKey.
 type Config struct {
 	DatabaseURL string
 	HTTPPort    int
@@ -68,6 +72,11 @@ type Config struct {
 	// TokenAddress is the USDC contract the shop is paid in, and WalletAddress the shop's own wallet that receives it.
 	TokenAddress  string
 	WalletAddress string
+	// NFTAddress is the ShopNFT contract the shop mints from.
+	NFTAddress string
+	// WalletKey is the private key of WalletAddress: 64 hex digits, with or without 0x. It signs the settlement and
+	// mint transactions, so it is required when ChainRPCURL is set and is never printed or echoed in an error.
+	WalletKey string
 }
 
 // Load reads and validates the environment. Errors name the variable and never echo the database URL or a key.
@@ -79,7 +88,8 @@ func Load() (Config, error) {
 		ShipDelay:      defaultShipDelay, AdminKey: os.Getenv("SHOP3_ADMIN_KEY"),
 		MerchantName: envOr("SHOP3_MERCHANT_NAME", defaultMerchantName), MCC: envOr("SHOP3_MCC", defaultMCC),
 		ChainRPCURL: os.Getenv("SHOP3_CHAIN_RPC_URL"), TokenAddress: envOr("SHOP3_TOKEN_ADDRESS", defaultMockUSDC),
-		WalletAddress: envOr("SHOP3_WALLET_ADDRESS", defaultShopWallet),
+		WalletAddress: envOr("SHOP3_WALLET_ADDRESS", defaultShopWallet), NFTAddress: envOr("SHOP3_NFT_ADDRESS", defaultShopNFT),
+		WalletKey: os.Getenv("SHOP3_WALLET_KEY"),
 	}
 	for _, key := range strings.Split(os.Getenv("SHOP3_API_KEYS"), ",") {
 		if key = strings.TrimSpace(key); key != "" {
@@ -96,13 +106,16 @@ func Load() (Config, error) {
 	if !mccPattern.MatchString(cfg.MCC) {
 		return Config{}, errors.New("SHOP3_MCC must be four digits")
 	}
-	for name, addr := range map[string]string{"SHOP3_TOKEN_ADDRESS": cfg.TokenAddress, "SHOP3_WALLET_ADDRESS": cfg.WalletAddress} {
+	for name, addr := range map[string]string{"SHOP3_TOKEN_ADDRESS": cfg.TokenAddress, "SHOP3_WALLET_ADDRESS": cfg.WalletAddress, "SHOP3_NFT_ADDRESS": cfg.NFTAddress} {
 		if !addressPattern.MatchString(addr) {
 			return Config{}, fmt.Errorf("%s must be a 0x address of 40 hex digits", name)
 		}
 	}
 	if u, err := url.Parse(cfg.ChainRPCURL); cfg.ChainRPCURL != "" && (err != nil || (u.Scheme != "http" && u.Scheme != "https") || u.Host == "") {
 		return Config{}, errors.New("SHOP3_CHAIN_RPC_URL must be an http:// or https:// URL with a host")
+	}
+	if cfg.ChainRPCURL != "" && !walletKeyPattern.MatchString(cfg.WalletKey) {
+		return Config{}, errors.New("SHOP3_WALLET_KEY is required with SHOP3_CHAIN_RPC_URL and must be 64 hex digits")
 	}
 	if cfg.Acquirer != "mock" && cfg.Acquirer != "network-sim" {
 		return Config{}, fmt.Errorf("SHOP3_ACQUIRER must be mock or network-sim, got %q", cfg.Acquirer)

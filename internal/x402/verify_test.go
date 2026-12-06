@@ -274,3 +274,46 @@ func TestRequired_CarriesTheTerms(t *testing.T) {
 		t.Fatalf("error not carried: %+v", pr)
 	}
 }
+
+func TestVerify_CarriesTheBoundsAndTheSignatureForSettling(t *testing.T) {
+	got, err := verifierAt(vecValidBefore-30).Verify(header(t, vecPayload()), vecPrice)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ValidAfter != "0" || got.ValidBefore != "1800000060" || got.Signature != vecSignature {
+		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestVerifyIgnoringWindow_AcceptsAnExpiredPaymentButNotAForgedOne(t *testing.T) {
+	late := verifierAt(vecValidBefore + 1000)
+	h := header(t, vecPayload())
+	if _, err := late.Verify(h, vecPrice); err == nil {
+		t.Fatal("Verify accepted an expired payment")
+	}
+	if _, err := late.VerifyIgnoringWindow(h, vecPrice); err != nil {
+		t.Fatalf("window-free verify refused a signed payment: %v", err)
+	}
+	forged := vecPayload()
+	forged.Payload.Signature = "0x" + strings.Repeat("11", 64) + "1b"
+	_, err := late.VerifyIgnoringWindow(header(t, forged), vecPrice)
+	wantRefusal(t, err, CodeSignature, false)
+	wrongPrice := late
+	_, err = wrongPrice.VerifyIgnoringWindow(h, vecPrice+1)
+	wantRefusal(t, err, CodeValue, false)
+}
+
+func TestEncodeSettlement_IsBase64OfTheSettleResponse(t *testing.T) {
+	enc, err := EncodeSettlement(Settlement{Success: false, ErrorReason: CodeInsufficientFunds, Network: "eip155:31337", Payer: vecFrom})
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := base64.StdEncoding.DecodeString(enc)
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["success"] != false || m["errorReason"] != "insufficient_funds" || m["transaction"] != "" || m["network"] != "eip155:31337" || m["payer"] != vecFrom {
+		t.Fatalf("got %s", raw)
+	}
+}

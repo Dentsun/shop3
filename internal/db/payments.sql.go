@@ -10,8 +10,46 @@ import (
 	"time"
 )
 
+const deliverX402Payment = `-- name: DeliverX402Payment :execrows
+update payments set status = 'delivered', mint_tx = $1, updated_at = $2
+where id = $3 and status = 'settled'
+`
+
+type DeliverX402PaymentParams struct {
+	MintTx *string
+	Now    time.Time
+	ID     string
+}
+
+func (q *Queries) DeliverX402Payment(ctx context.Context, arg DeliverX402PaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, deliverX402Payment, arg.MintTx, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const failX402Payment = `-- name: FailX402Payment :execrows
+update payments set status = 'failed', response_code = $1, signature = null, updated_at = $2
+where id = $3 and status = 'pending'
+`
+
+type FailX402PaymentParams struct {
+	ResponseCode *string
+	Now          time.Time
+	ID           string
+}
+
+func (q *Queries) FailX402Payment(ctx context.Context, arg FailX402PaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, failX402Payment, arg.ResponseCode, arg.Now, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const getPayment = `-- name: GetPayment :one
-select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to from payments where id = $1
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx from payments where id = $1
 `
 
 func (q *Queries) GetPayment(ctx context.Context, id string) (Payment, error) {
@@ -34,12 +72,17 @@ func (q *Queries) GetPayment(ctx context.Context, id string) (Payment, error) {
 		&i.Nonce,
 		&i.ProductID,
 		&i.DeliverTo,
+		&i.ValidAfter,
+		&i.ValidBefore,
+		&i.Signature,
+		&i.SettleTx,
+		&i.MintTx,
 	)
 	return i, err
 }
 
 const getPaymentByKey = `-- name: GetPaymentByKey :one
-select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to from payments where idempotency_key = $1
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx from payments where idempotency_key = $1
 `
 
 func (q *Queries) GetPaymentByKey(ctx context.Context, idempotencyKey string) (Payment, error) {
@@ -62,6 +105,82 @@ func (q *Queries) GetPaymentByKey(ctx context.Context, idempotencyKey string) (P
 		&i.Nonce,
 		&i.ProductID,
 		&i.DeliverTo,
+		&i.ValidAfter,
+		&i.ValidBefore,
+		&i.Signature,
+		&i.SettleTx,
+		&i.MintTx,
+	)
+	return i, err
+}
+
+const getPaymentByOrder = `-- name: GetPaymentByOrder :one
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx from payments where order_id = $1::text
+`
+
+func (q *Queries) GetPaymentByOrder(ctx context.Context, orderID string) (Payment, error) {
+	row := q.db.QueryRow(ctx, getPaymentByOrder, orderID)
+	var i Payment
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.SessionID,
+		&i.Rail,
+		&i.IdempotencyKey,
+		&i.Status,
+		&i.ResponseCode,
+		&i.AmountMinor,
+		&i.PaymentToken,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AmountBase,
+		&i.Payer,
+		&i.Nonce,
+		&i.ProductID,
+		&i.DeliverTo,
+		&i.ValidAfter,
+		&i.ValidBefore,
+		&i.Signature,
+		&i.SettleTx,
+		&i.MintTx,
+	)
+	return i, err
+}
+
+const getX402PaymentByPayerNonce = `-- name: GetX402PaymentByPayerNonce :one
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx from payments where payer = $1 and nonce = $2
+`
+
+type GetX402PaymentByPayerNonceParams struct {
+	Payer *string
+	Nonce *string
+}
+
+func (q *Queries) GetX402PaymentByPayerNonce(ctx context.Context, arg GetX402PaymentByPayerNonceParams) (Payment, error) {
+	row := q.db.QueryRow(ctx, getX402PaymentByPayerNonce, arg.Payer, arg.Nonce)
+	var i Payment
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.SessionID,
+		&i.Rail,
+		&i.IdempotencyKey,
+		&i.Status,
+		&i.ResponseCode,
+		&i.AmountMinor,
+		&i.PaymentToken,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.AmountBase,
+		&i.Payer,
+		&i.Nonce,
+		&i.ProductID,
+		&i.DeliverTo,
+		&i.ValidAfter,
+		&i.ValidBefore,
+		&i.Signature,
+		&i.SettleTx,
+		&i.MintTx,
 	)
 	return i, err
 }
@@ -98,8 +217,8 @@ func (q *Queries) InsertPendingPayment(ctx context.Context, arg InsertPendingPay
 }
 
 const insertX402Payment = `-- name: InsertX402Payment :execrows
-insert into payments (id, rail, idempotency_key, status, payer, nonce, product_id, deliver_to, amount_base, created_at, updated_at)
-values ($1, 'x402', $2, 'pending', $3, $4, $5, $6, $7, $8, $8)
+insert into payments (id, rail, idempotency_key, status, payer, nonce, product_id, deliver_to, amount_base, valid_after, valid_before, signature, created_at, updated_at)
+values ($1, 'x402', $2, 'pending', $3, $4, $5, $6, $7, $8, $9, $10, $11, $11)
 on conflict do nothing
 `
 
@@ -111,6 +230,9 @@ type InsertX402PaymentParams struct {
 	ProductID      *string
 	DeliverTo      *string
 	AmountBase     *int64
+	ValidAfter     *string
+	ValidBefore    *string
+	Signature      *string
 	Now            time.Time
 }
 
@@ -124,12 +246,39 @@ func (q *Queries) InsertX402Payment(ctx context.Context, arg InsertX402PaymentPa
 		arg.ProductID,
 		arg.DeliverTo,
 		arg.AmountBase,
+		arg.ValidAfter,
+		arg.ValidBefore,
+		arg.Signature,
 		arg.Now,
 	)
 	if err != nil {
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const listOpenX402Payments = `-- name: ListOpenX402Payments :many
+select id from payments where rail = 'x402' and status in ('pending', 'settled') order by created_at, id
+`
+
+func (q *Queries) ListOpenX402Payments(ctx context.Context) ([]string, error) {
+	rows, err := q.db.Query(ctx, listOpenX402Payments)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
 
 const listPendingCardPayments = `-- name: ListPendingCardPayments :many
@@ -183,6 +332,40 @@ func (q *Queries) ResolvePayment(ctx context.Context, arg ResolvePaymentParams) 
 		arg.Now,
 		arg.ID,
 	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const setPaymentOrder = `-- name: SetPaymentOrder :exec
+update payments set order_id = $1 where id = $2
+`
+
+type SetPaymentOrderParams struct {
+	OrderID *string
+	ID      string
+}
+
+func (q *Queries) SetPaymentOrder(ctx context.Context, arg SetPaymentOrderParams) error {
+	_, err := q.db.Exec(ctx, setPaymentOrder, arg.OrderID, arg.ID)
+	return err
+}
+
+const settleX402Payment = `-- name: SettleX402Payment :execrows
+update payments set status = 'settled', settle_tx = $1, signature = null, updated_at = $2
+where id = $3 and status = 'pending'
+`
+
+type SettleX402PaymentParams struct {
+	SettleTx *string
+	Now      time.Time
+	ID       string
+}
+
+// The signature is a credential kept only while pending, so settling clears it.
+func (q *Queries) SettleX402Payment(ctx context.Context, arg SettleX402PaymentParams) (int64, error) {
+	result, err := q.db.Exec(ctx, settleX402Payment, arg.SettleTx, arg.Now, arg.ID)
 	if err != nil {
 		return 0, err
 	}

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -45,32 +46,58 @@ type orderItemJSON struct {
 	ProductID       string `json:"product_id"`
 	Name            string `json:"name"`
 	Quantity        int    `json:"quantity"`
-	UnitAmountMinor int64  `json:"unit_amount_minor"`
+	UnitAmountMinor *int64 `json:"unit_amount_minor,omitempty"` // goods, in cents
+	UnitAmountBase  *int64 `json:"unit_amount_base,omitempty"`  // NFTs, in USDC base units
 }
 
-// OrderJSON is the order body REST and MCP both return.
+// OrderJSON is the order body REST and MCP both return. A goods order has the session, currency and minor total;
+// an NFT order has instead the base-unit total, where the token goes, the token ID (a decimal string, set once
+// the mint is confirmed) and both transaction hashes.
 type OrderJSON struct {
 	ID                string          `json:"id"`
 	Kind              string          `json:"kind"`
-	CheckoutSessionID string          `json:"checkout_session_id"`
+	CheckoutSessionID string          `json:"checkout_session_id,omitempty"`
 	Status            string          `json:"status"`
-	Currency          string          `json:"currency"`
+	Currency          string          `json:"currency,omitempty"`
 	Items             []orderItemJSON `json:"items"`
-	TotalMinor        int64           `json:"total_minor"`
+	TotalMinor        *int64          `json:"total_minor,omitempty"`
 	CreatedAt         time.Time       `json:"created_at"`
 	ShippedAt         *time.Time      `json:"shipped_at,omitempty"`
+	TotalBase         *int64          `json:"total_base,omitempty"`
+	DeliverTo         string          `json:"deliver_to,omitempty"`
+	TokenID           string          `json:"token_id,omitempty"`
+	SettleTx          string          `json:"settle_tx,omitempty"`
+	MintTx            string          `json:"mint_tx,omitempty"`
 }
 
 // OrderBody maps an order to its body.
 func OrderBody(o orders.Order) OrderJSON {
+	if o.NFT != nil {
+		return nftOrderBody(o)
+	}
 	items := make([]orderItemJSON, 0, len(o.Items))
 	for _, it := range o.Items {
-		items = append(items, orderItemJSON{ProductID: it.ProductID, Name: it.Name, Quantity: it.Quantity, UnitAmountMinor: it.UnitAmount})
+		items = append(items, orderItemJSON{ProductID: it.ProductID, Name: it.Name, Quantity: it.Quantity, UnitAmountMinor: &it.UnitAmount})
 	}
 	return OrderJSON{
 		ID: o.ID, Kind: o.Kind, CheckoutSessionID: o.CheckoutSessionID, Status: o.Status, Currency: "usd",
-		Items: items, TotalMinor: o.TotalMinor, CreatedAt: o.CreatedAt, ShippedAt: o.ShippedAt,
+		Items: items, TotalMinor: &o.TotalMinor, CreatedAt: o.CreatedAt, ShippedAt: o.ShippedAt,
 	}
+}
+
+func nftOrderBody(o orders.Order) OrderJSON {
+	items := make([]orderItemJSON, 0, len(o.NFT.Items))
+	for _, it := range o.NFT.Items {
+		items = append(items, orderItemJSON{ProductID: it.ProductID, Name: it.Name, Quantity: it.Quantity, UnitAmountBase: &it.UnitAmountBase})
+	}
+	body := OrderJSON{
+		ID: o.ID, Kind: o.Kind, Status: o.Status, Items: items, CreatedAt: o.CreatedAt,
+		TotalBase: &o.NFT.TotalBase, DeliverTo: o.NFT.DeliverTo, SettleTx: o.NFT.SettleTx, MintTx: o.NFT.MintTx,
+	}
+	if o.NFT.TokenID != nil {
+		body.TokenID = strconv.FormatInt(*o.NFT.TokenID, 10)
+	}
+	return body
 }
 
 func (o *Orders) mount(r chi.Router) {

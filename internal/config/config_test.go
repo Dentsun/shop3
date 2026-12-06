@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/ethereum/go-ethereum/crypto"
 )
 
 func TestLoad_Defaults(t *testing.T) {
@@ -245,6 +247,8 @@ func TestLoad_RejectsBadMerchantDescriptorVariables(t *testing.T) {
 const (
 	usdc   = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
 	wallet = "0x90F79bf6EB2c4f870365E785982E1f101E93b906"
+	// Anvil's published key for account 3, public everywhere (ADR 0024); .gitleaks.toml allows exactly this value.
+	anvilWalletKey = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6" //nolint:gosec // public test key
 )
 
 func TestLoad_ChainDefaults(t *testing.T) {
@@ -262,6 +266,7 @@ func TestLoad_ChainDefaults(t *testing.T) {
 
 func TestLoad_ReadsChainVariables(t *testing.T) {
 	t.Setenv("SHOP3_CHAIN_RPC_URL", "http://anvil:8545")
+	t.Setenv("SHOP3_WALLET_KEY", anvilWalletKey)
 	t.Setenv("SHOP3_TOKEN_ADDRESS", wallet)
 	t.Setenv("SHOP3_WALLET_ADDRESS", usdc)
 	cfg, err := Load()
@@ -278,6 +283,7 @@ func TestLoad_RejectsBadChainVariables(t *testing.T) {
 		"SHOP3_CHAIN_RPC_URL":  "ftp://hunter2@host",
 		"SHOP3_TOKEN_ADDRESS":  "0x1234",
 		"SHOP3_WALLET_ADDRESS": "90F79bf6EB2c4f870365E785982E1f101E93b906",
+		"SHOP3_NFT_ADDRESS":    "0x1234",
 	}
 	for name, bad := range cases {
 		t.Run(name, func(t *testing.T) {
@@ -292,6 +298,7 @@ func TestLoad_RejectsBadChainVariables(t *testing.T) {
 
 func TestConfig_NeverPrintsTheChainURL(t *testing.T) {
 	t.Setenv("SHOP3_CHAIN_RPC_URL", "https://rpc.example/v2/hunter2")
+	t.Setenv("SHOP3_WALLET_KEY", anvilWalletKey)
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -300,5 +307,56 @@ func TestConfig_NeverPrintsTheChainURL(t *testing.T) {
 	slog.New(slog.NewJSONHandler(&buf, nil)).Info("cfg", "config", cfg)
 	if out := fmt.Sprintf("%v %+v %#v %s", cfg, cfg, cfg, buf.String()); strings.Contains(out, "hunter2") {
 		t.Fatalf("chain URL leaked: %s", out)
+	}
+}
+
+func TestConfig_WalletKeyRedactedAndRequiredWithChain(t *testing.T) {
+	t.Setenv("SHOP3_CHAIN_RPC_URL", "http://anvil:8545")
+	t.Setenv("SHOP3_WALLET_KEY", "")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHOP3_WALLET_KEY") {
+		t.Fatalf("a chain without a key: got %v", err)
+	}
+	t.Setenv("SHOP3_WALLET_KEY", "0xnot-a-key-hunter2")
+	if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHOP3_WALLET_KEY") || strings.Contains(err.Error(), "hunter2") {
+		t.Fatalf("a bad key must be refused without echoing it: got %v", err)
+	}
+
+	t.Setenv("SHOP3_WALLET_KEY", anvilWalletKey)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var buf bytes.Buffer
+	slog.New(slog.NewJSONHandler(&buf, nil)).Info("cfg", "config", cfg)
+	if out := fmt.Sprintf("%v %+v %#v %s", cfg, cfg, cfg, buf.String()); strings.Contains(out, anvilWalletKey[2:]) {
+		t.Fatalf("wallet key leaked: %s", out)
+	}
+
+	t.Setenv("SHOP3_CHAIN_RPC_URL", "")
+	t.Setenv("SHOP3_WALLET_KEY", "")
+	if _, err := Load(); err != nil {
+		t.Fatalf("no chain, no key needed: %v", err)
+	}
+}
+
+func TestLoad_NFTAddressDefault(t *testing.T) {
+	t.Setenv("SHOP3_NFT_ADDRESS", "")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.NFTAddress != "0x057ef64E23666F000b34aE31332854aCBd1c8544" {
+		t.Fatalf("got %s", cfg.NFTAddress)
+	}
+}
+
+// The key Compose passes must be the one for the default shop wallet, or the shop refuses to start.
+func TestWalletKey_MatchesDefaultWallet(t *testing.T) {
+	key, err := crypto.HexToECDSA(strings.TrimPrefix(anvilWalletKey, "0x"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got := crypto.PubkeyToAddress(key.PublicKey).Hex(); got != wallet {
+		t.Fatalf("key derives %s, want %s", got, wallet)
 	}
 }

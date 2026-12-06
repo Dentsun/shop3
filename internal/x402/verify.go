@@ -42,6 +42,9 @@ const (
 	CodeValidBefore    = "invalid_exact_evm_payload_authorization_valid_before"
 	CodeSignature      = "invalid_exact_evm_payload_signature"
 	CodePaymentUsed    = "payment_already_used"
+	// Settlement failures (published names): the payer is short, or the transaction failed for another reason.
+	CodeInsufficientFunds       = "insufficient_funds"
+	CodeInvalidTransactionState = "invalid_transaction_state"
 )
 
 var messages = map[string]string{
@@ -56,6 +59,9 @@ var messages = map[string]string{
 	CodeValidBefore:    "the authorization has expired",
 	CodeSignature:      "the signature does not recover to the authorization's from address",
 	CodePaymentUsed:    "this signed payment was already accepted",
+
+	CodeInsufficientFunds:       "the payer does not hold enough USDC for the payment",
+	CodeInvalidTransactionState: "the settlement transaction failed on the chain",
 }
 
 // Refusal says which check a payment failed. Malformed means the header was not a payment at all (a 400, not a 402).
@@ -67,7 +73,12 @@ type Refusal struct {
 func (r *Refusal) Error() string { return r.Code }
 
 // Message is a sentence for the payer.
-func (r *Refusal) Message() string { return messages[r.Code] }
+func (r *Refusal) Message() string {
+	if m, ok := messages[r.Code]; ok {
+		return m
+	}
+	return "the payment could not be settled"
+}
 
 // Refuse returns the refusal for code, for a check that runs outside Verify.
 func Refuse(code string) *Refusal { return &Refusal{Code: code} }
@@ -126,11 +137,16 @@ func (t Terms) Digest(a Authorization) [32]byte {
 }
 
 // Verified is a payment that passed every check that needs no database. Payer and Nonce are lower-case hex, the
-// one form that is stored, so one signed payment cannot be accepted twice under two spellings.
+// one form that is stored, so one signed payment cannot be accepted twice under two spellings. ValidAfter and
+// ValidBefore are the authorization's bounds as decimal text, and Signature its lower-case hex: what the settle
+// step needs to submit it.
 type Verified struct {
-	Payer string
-	Nonce string
-	Value int64
+	Payer       string
+	Nonce       string
+	Value       int64
+	ValidAfter  string
+	ValidBefore string
+	Signature   string
 }
 
 // Verifier checks signed payments against the shop's terms.
@@ -146,6 +162,17 @@ type Verifier struct {
 // index can make it hold under concurrent requests.
 // price is the product's price in token base units. The error is a *Refusal.
 func (v Verifier) Verify(header string, price int64) (Verified, error) {
+	return v.verify(header, price, true)
+}
+
+// VerifyIgnoringWindow runs every check of Verify except the time window. It is for a payment the shop may have
+// accepted before: the stored receipt must still be reachable after the window closed, but only by a payer who
+// can prove the signature (the payer's address alone must not buy a receipt).
+func (v Verifier) VerifyIgnoringWindow(header string, price int64) (Verified, error) {
+	return v.verify(header, price, false)
+}
+
+func (v Verifier) verify(header string, price int64, checkWindow bool) (Verified, error) {
 	p, err := decodePayment(header)
 	if err != nil {
 		return Verified{}, err
@@ -168,18 +195,22 @@ func (v Verifier) Verify(header string, price int64) (Verified, error) {
 	case !a.Value.IsInt64() || a.Value.Int64() != price:
 		return Verified{}, Refuse(CodeValue)
 	}
-	now := big.NewInt(v.Clock.Now().Unix())
-	switch {
-	case now.Cmp(a.ValidAfter) <= 0:
-		return Verified{}, Refuse(CodeValidAfter)
-	case now.Cmp(a.ValidBefore) >= 0:
-		return Verified{}, Refuse(CodeValidBefore)
+	if now := big.NewInt(v.Clock.Now().Unix()); checkWindow {
+		switch {
+		case now.Cmp(a.ValidAfter) <= 0:
+			return Verified{}, Refuse(CodeValidAfter)
+		case now.Cmp(a.ValidBefore) >= 0:
+			return Verified{}, Refuse(CodeValidBefore)
+		}
 	}
 	digest := v.Terms.Digest(a)
 	if !signedBy(a.From, digest, p.Payload.Signature) {
 		return Verified{}, Refuse(CodeSignature)
 	}
-	return Verified{Payer: strings.ToLower(a.From.Hex()), Nonce: "0x" + common.Bytes2Hex(a.Nonce[:]), Value: price}, nil
+	return Verified{
+		Payer: strings.ToLower(a.From.Hex()), Nonce: "0x" + common.Bytes2Hex(a.Nonce[:]), Value: price,
+		ValidAfter: a.ValidAfter.String(), ValidBefore: a.ValidBefore.String(), Signature: strings.ToLower(p.Payload.Signature),
+	}, nil
 }
 
 func decodePayment(header string) (PaymentPayload, error) {

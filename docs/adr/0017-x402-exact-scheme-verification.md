@@ -38,6 +38,8 @@ Steps 1 to 3 are the offer's scheme, chain and token, and run before the authori
 
 **Interim answers, replaced by the settle task.** This task stops after recording. A payment that passes is answered `202 {"payment_id", "status": "pending"}` with no `PAYMENT-RESPONSE` header, so no client takes it for a delivery. A repeat of the same signed payment is `402 payment_already_used`; the settle task turns that into the stored receipt when product and address match, and `409` when they differ. The order row is not made yet either: the order and the payment are meant to commit together, and the settle task makes the order in `Record`'s transaction. Until then a recorded payment is only a pending `payments` row that nothing settles.
 
+Superseded by ADR 0024.
+
 **Schema.** Migration `00005`: `session_id` and `amount_minor` become nullable, because an x402 payment has no session and is priced in base units, and a check ties each rail to its own columns (a card row has no x402 columns and an x402 row has no session, no `_minor` amount and no payment token). No `0` is ever stored in a `_minor` column for an x402 payment (the shop never converts one unit to the other). The `idempotency_key` column, still unique and not null, holds `x402:<payer>:<nonce>` for these rows. The status stays `pending`; the settle task adds the others.
 
 **Descriptor.** `GET /v1/merchant` gains the `x402` block ADR 0015 deferred: `{network, asset, pay_to, deliver_to: true}`, filled from the same terms the 402 uses, so the two cannot disagree.
@@ -60,5 +62,5 @@ Steps 1 to 3 are the offer's scheme, chain and token, and run before the authori
 - A recorded payment is not settled until the settle task lands; running only this task, an accepted payment leaves a `pending` row and the payer's authorization unused.
 - The shop needs a reachable chain RPC at start when `SHOP3_CHAIN_RPC_URL` is set, and the deploy step finished (Compose orders this).
 - `deliver_to` is not part of the signature; anyone who holds the signed header can name another address, so the header must only travel over TLS (the shop's known limit, unchanged).
-- The window check is strict and leaves no margin for settle latency, so an authorization that is close to expiry can be accepted as a pending row that can never settle. The settle task or the reconciler must fail or expire such rows, or add a settle buffer.
+- The window check is strict and leaves no margin for settle latency, so an authorization that is close to expiry can be accepted as a pending row that can never settle. ADR 0024 settles this: the shop stops submitting within 15 seconds of `validBefore` and fails such a payment only once the chain's own clock is past `validBefore`.
 - The check codes are the protocol's strings, so an x402 client that understands them can react; `payment_already_used` is the one exception.
