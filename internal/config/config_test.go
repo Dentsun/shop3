@@ -94,13 +94,34 @@ func TestLoad_ReadsCheckoutVariables(t *testing.T) {
 	t.Setenv("SHOP3_API_KEYS", " key-one, key-two ,,")
 	t.Setenv("SHOP3_MERCHANT_ID", "M-1")
 	t.Setenv("SHOP3_ACQUIRER", "network-sim")
+	t.Setenv("SHOP3_ACQUIRER_URL", "http://127.0.0.1:8091/")
 	t.Setenv("SHOP3_ACQUIRER_API_KEY", "merchant-key-1")
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(cfg.APIKeys) != 2 || cfg.APIKeys[0] != "key-one" || cfg.APIKeys[1] != "key-two" || cfg.MerchantID != "M-1" || cfg.Acquirer != "network-sim" || cfg.AcquirerAPIKey != "merchant-key-1" {
+	if len(cfg.APIKeys) != 2 || cfg.APIKeys[0] != "key-one" || cfg.APIKeys[1] != "key-two" || cfg.MerchantID != "M-1" || cfg.Acquirer != "network-sim" || cfg.AcquirerAPIKey != "merchant-key-1" || cfg.AcquirerURL != "http://127.0.0.1:8091" {
 		t.Fatalf("got %d keys, merchant %q, acquirer %q", len(cfg.APIKeys), cfg.MerchantID, cfg.Acquirer)
+	}
+}
+
+func TestLoad_NetworkSimNeedsAnHTTPURLWithAHost(t *testing.T) {
+	t.Setenv("SHOP3_ACQUIRER", "network-sim")
+	for _, bad := range []string{"", "127.0.0.1:8091", "ftp://sim:21", "http://", "http://user:pw@sim:8091", "http://sim:8091/v1/acquirer?x=1"} {
+		t.Run(bad, func(t *testing.T) {
+			t.Setenv("SHOP3_ACQUIRER_URL", bad)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHOP3_ACQUIRER_URL") || strings.Contains(err.Error(), "pw") {
+				t.Fatalf("want an error naming SHOP3_ACQUIRER_URL that leaves the URL out, got %v", err)
+			}
+		})
+	}
+}
+
+func TestLoad_MockIgnoresAcquirerURL(t *testing.T) {
+	t.Setenv("SHOP3_ACQUIRER", "mock")
+	t.Setenv("SHOP3_ACQUIRER_URL", "not a url")
+	if _, err := Load(); err != nil {
+		t.Fatal(err)
 	}
 }
 
@@ -126,11 +147,11 @@ func TestLoad_RejectsBadCheckoutVariables(t *testing.T) {
 }
 
 func TestConfig_NeverPrintsAPIKeys(t *testing.T) {
-	cfg := Config{APIKeys: []string{"sk-hunter3"}, AcquirerAPIKey: "acq-hunter4", HTTPPort: 8082}
+	cfg := Config{APIKeys: []string{"sk-hunter3"}, AcquirerAPIKey: "acq-hunter4", AcquirerURL: "http://acq-hunter5:8091", HTTPPort: 8082}
 	var logged bytes.Buffer
 	slog.New(slog.NewJSONHandler(&logged, nil)).Info("config", "config", cfg)
 	for _, out := range []string{fmt.Sprintf("%v", cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg), logged.String()} {
-		if strings.Contains(out, "hunter3") || strings.Contains(out, "hunter4") {
+		if strings.Contains(out, "hunter3") || strings.Contains(out, "hunter4") || strings.Contains(out, "hunter5") {
 			t.Fatalf("API key leaked: %s", out)
 		}
 	}

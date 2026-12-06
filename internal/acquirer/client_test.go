@@ -127,6 +127,7 @@ func TestClient_MapsContractErrors(t *testing.T) {
 	}{
 		{"token rejected", 422, `{"error":"token_rejected","message":"` + marker + `"}`, CodeTokenRejected},
 		{"idempotency conflict", 409, `{"error":"idempotency_conflict","message":"` + marker + `"}`, CodeIdempotencyConflict},
+		{"not found", 404, `{"error":"not_found","message":"` + marker + `"}`, CodeNotFound},
 		{"unauthorized", 401, `{"error":"unauthorized","message":"` + marker + `"}`, CodeUnauthorized},
 		{"merchant mismatch", 403, `{"error":"merchant_mismatch","message":"` + marker + `"}`, CodeMerchantMismatch},
 		{"invalid request", 400, `{"error":"invalid_request","message":"` + marker + `"}`, CodeInvalidRequest},

@@ -92,15 +92,9 @@ func run() error {
 	if cfg.AdminKey == "" {
 		slog.Warn("SHOP3_ADMIN_KEY is empty: the ship and faults routes refuse every request")
 	}
-	if cfg.Acquirer != "mock" {
-		return errors.New("SHOP3_ACQUIRER=network-sim is not available yet; use mock")
-	}
-	mockHandler := mock.New(pool, clock.System{}, mock.Config{MerchantID: cfg.MerchantID, APIKey: cfg.AcquirerAPIKey})
-	// The shop reaches its built-in mock through the handler itself, not a socket, so the reconciler works before
-	// the listener is up and a payment cannot run out of connections to itself.
+	acq, mockHandler := newAcquirer(cfg, pool)
 	hazards := faults.New() // every test hazard starts off (ADR 0028)
-	acq := faults.WrapAcquirer(
-		acquirer.NewHTTP(cfg.Acquirer, "http://mock-acquirer.invalid", cfg.AcquirerAPIKey, &http.Client{Transport: acquirer.InProcess(mockHandler)}), hazards)
+	acq = faults.WrapAcquirer(acq, hazards)
 	sessions := checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer).WithFaults(hazards)
 	payments := orders.NewService(pool, clock.System{}, sessions, acq, orders.Config{
 		PublicURL: cfg.PublicURL, ShipDelay: cfg.ShipDelay, FingerprintSecret: cfg.AcquirerAPIKey,
@@ -201,4 +195,16 @@ func prepareDatabase(ctx context.Context, pool *pgxpool.Pool, store *catalog.Sto
 		return 0, err
 	}
 	return len(products), nil
+}
+
+// newAcquirer returns the shop's acquirer client and, for the built-in mock, the handler to mount at /mock-acquirer.
+// With network-sim it returns no handler, so the shop serves no acquirer of its own.
+func newAcquirer(cfg config.Config, pool *pgxpool.Pool) (acquirer.Acquirer, http.Handler) {
+	if cfg.Acquirer == "network-sim" {
+		return acquirer.NewHTTP(cfg.Acquirer, cfg.AcquirerURL, cfg.AcquirerAPIKey, &http.Client{}), nil
+	}
+	// The shop reaches its built-in mock through the handler itself, not a socket, so the reconciler works before
+	// the listener is up and a payment cannot run out of connections to itself.
+	mockHandler := mock.New(pool, clock.System{}, mock.Config{MerchantID: cfg.MerchantID, APIKey: cfg.AcquirerAPIKey})
+	return acquirer.NewHTTP(cfg.Acquirer, "http://mock-acquirer.invalid", cfg.AcquirerAPIKey, &http.Client{Transport: acquirer.InProcess(mockHandler)}), mockHandler
 }
