@@ -685,7 +685,7 @@ func TestComplete_ReconcilerAndRequestShareOnePendingPayment(t *testing.T) {
 	}
 	reconcile := func(t *testing.T, sh *shop) {
 		t.Helper()
-		if err := sh.orders.Reconcile(context.Background()); err != nil {
+		if err := sh.reconcile(); err != nil {
 			t.Errorf("reconcile: %v", err)
 		}
 	}
