@@ -126,10 +126,10 @@ func (s *Service) stepDue(ctx context.Context, orderID string, step func(context
 	_ = tx.Rollback(ctx)
 	countErr := s.countFailure(ctx, orderID, expected, terminal, err)
 	if errors.Is(err, ErrAcquirerUnavailable) {
-		slog.WarnContext(ctx, "acquirer unavailable, order stays "+expected, "order", orderID)
+		slog.WarnContext(ctx, "acquirer unavailable", "order", orderID, "step_status", expected)
 		return countErr
 	}
-	return errors.Join(fmt.Errorf("order %s: %w", orderID, err), countErr)
+	return errors.Join(err, countErr)
 }
 
 // countFailure counts a failed attempt at the step an order still waits on, on its own connection because the

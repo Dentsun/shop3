@@ -3,9 +3,12 @@
 package api
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
+	"log/slog"
 	"strings"
 	"sync"
 	"testing"
@@ -378,6 +381,20 @@ func TestReconciler_CapsRetries_TerminalState(t *testing.T) {
 	}
 
 	t.Run("capture", func(t *testing.T) {
+		var logs bytes.Buffer
+		prev := slog.Default()
+		slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+		t.Cleanup(func() { slog.SetDefault(prev) })
+		terminalLines := func() (lines []map[string]any) {
+			for _, line := range bytes.Split(bytes.TrimSpace(logs.Bytes()), []byte("\n")) {
+				var rec map[string]any
+				if json.Unmarshal(line, &rec) == nil && rec["msg"] == "order step failed for good" {
+					lines = append(lines, rec)
+				}
+			}
+			return lines
+		}
+
 		sh := newPayShop(t)
 		_, id := sh.pay()
 		sh.clock.Advance(testShipDelay + time.Second)
@@ -388,6 +405,9 @@ func TestReconciler_CapsRetries_TerminalState(t *testing.T) {
 		if status, _ := sh.orderStatus(id); status != "paid" || sh.failures(id) != 9 {
 			t.Fatalf("after 9 passes: %s with %d failures", status, sh.failures(id))
 		}
+		if n := len(terminalLines()); n != 0 {
+			t.Fatalf("after 9 passes the terminal step was logged %d times", n)
+		}
 		_ = sh.reconcile()
 		if status, _ := sh.orderStatus(id); status != "capture_failed" || sh.failures(id) != 10 {
 			t.Fatalf("after 10 passes: %s with %d failures", status, sh.failures(id))
@@ -396,6 +416,19 @@ func TestReconciler_CapsRetries_TerminalState(t *testing.T) {
 		_ = sh.reconcile()
 		if got := sh.calls().since(before); got != (calls{}) {
 			t.Fatalf("a terminal order was retried: %+v", got)
+		}
+		lines := terminalLines()
+		if len(lines) != 1 {
+			t.Fatalf("the terminal step was logged %d times, want once: %s", len(lines), logs.String())
+		}
+		// P4: the line carries the order, the status and the acquirer's code, nothing more.
+		rec := lines[0]
+		delete(rec, "time")
+		delete(rec, "level")
+		delete(rec, "msg")
+		want := map[string]any{"order": id, "status": "capture_failed", "code": acquirer.CodeNotFound}
+		if fmt.Sprint(rec) != fmt.Sprint(want) {
+			t.Fatalf("terminal line %v, want %v", rec, want)
 		}
 	})
 

@@ -403,7 +403,7 @@ func (s *Service) Ship(ctx context.Context, tx pgx.Tx, id string) (Order, error)
 	}
 	now := s.clock.Now()
 	if err := q.MarkOrderShipped(ctx, db.MarkOrderShippedParams{ID: cur.ID, CaptureID: &capture.CaptureID, Now: &now}); err != nil {
-		return Order{}, fmt.Errorf("mark order shipped: %w", err)
+		return Order{}, fmt.Errorf("mark order %s shipped: %w", cur.ID, err)
 	}
 	cur.Status, cur.CaptureID, cur.ShippedAt = statusShipped, capture.CaptureID, &now
 	return cur, nil
@@ -486,7 +486,7 @@ func (s *Service) markRefunded(ctx context.Context, tx pgx.Tx, cur Order) (Order
 	}
 	n, err := db.New(tx).MarkOrderRefunded(ctx, db.MarkOrderRefundedParams{ID: cur.ID, CaptureID: captureID, Now: s.clock.Now()})
 	if err != nil {
-		return Order{}, fmt.Errorf("mark order refunded: %w", err)
+		return Order{}, fmt.Errorf("mark order %s refunded: %w", cur.ID, err)
 	}
 	if n != 1 { // the row lock makes this impossible; fail rather than report a refund that was not recorded
 		return Order{}, fmt.Errorf("mark order %s refunded: it is not refunding", cur.ID)
