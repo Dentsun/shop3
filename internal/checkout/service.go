@@ -162,7 +162,7 @@ func (s *Service) Get(ctx context.Context, q db.DBTX, id string) (Session, error
 // payment is holding is not bumped by this read, and the next read bumps it; the bump never waits for a lock.
 func (s *Service) Read(ctx context.Context, q db.DBTX, id string) (Session, error) {
 	if s.faults.PriceBump() && idPattern.MatchString(id) {
-		if _, err := db.New(q).BumpCheckoutSessionTotal(ctx, db.BumpCheckoutSessionTotalParams{
+		if err := db.New(q).BumpCheckoutSessionTotal(ctx, db.BumpCheckoutSessionTotalParams{
 			ID: id, Amount: faults.PriceBumpMinor, Now: s.clock.Now(),
 		}); err != nil {
 			return Session{}, fmt.Errorf("price bump: %w", err)

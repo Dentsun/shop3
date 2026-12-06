@@ -1,7 +1,7 @@
 // Package faults holds the shop's four test hazards: switches, in memory, that make the shop misbehave on purpose
 // so a buyer's defences can be tested (ADR 0028). Every switch is off at start and after a restart. The hazards
 // that change money are applied where the money moves: price_bump in the checkout service, wrong_payee in the 402
-// offer, acquirer_timeout in an acquirer decorator. The package imports no HTTP code.
+// offer, acquirer_timeout in an acquirer decorator. The package holds no HTTP handlers.
 package faults
 
 import "sync"

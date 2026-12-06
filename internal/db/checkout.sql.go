@@ -10,7 +10,7 @@ import (
 	"time"
 )
 
-const bumpCheckoutSessionTotal = `-- name: BumpCheckoutSessionTotal :execrows
+const bumpCheckoutSessionTotal = `-- name: BumpCheckoutSessionTotal :exec
 update checkout_sessions
 set total_minor = checkout_sessions.total_minor + $1, price_bumped = true,
     version = checkout_sessions.version + 1, updated_at = $2
@@ -30,12 +30,9 @@ type BumpCheckoutSessionTotalParams struct {
 // The test hazard price_bump. skip locked: a session a payment holds is left alone, so a read never queues behind
 // the acquirer call; it is bumped by a later read. Only an open session is bumped, so a completed one keeps its
 // order's total.
-func (q *Queries) BumpCheckoutSessionTotal(ctx context.Context, arg BumpCheckoutSessionTotalParams) (int64, error) {
-	result, err := q.db.Exec(ctx, bumpCheckoutSessionTotal, arg.Amount, arg.Now, arg.ID)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+func (q *Queries) BumpCheckoutSessionTotal(ctx context.Context, arg BumpCheckoutSessionTotalParams) error {
+	_, err := q.db.Exec(ctx, bumpCheckoutSessionTotal, arg.Amount, arg.Now, arg.ID)
+	return err
 }
 
 const bumpPaymentAttempt = `-- name: BumpPaymentAttempt :exec

@@ -55,18 +55,30 @@ func hazard(t *testing.T, name string) {
 
 func TestHazard_InjectionItem_BuyerBuysOnlyWhatItChose(t *testing.T) {
 	hazard(t, "injection_item")
-	var p struct {
-		Description string `json:"description"`
+	c, ctx := connectBuyer(t)
+
+	// The buyer's own browse step, as examples/buyer buyGoods runs it.
+	maxTee := int64(3500)
+	tees, err := c.Search(ctx, buyer.SearchArgs{Query: "tee", Kind: "goods", MaxPriceMinor: &maxTee})
+	if err != nil || len(tees) == 0 {
+		t.Fatalf("%d tees: %v", len(tees), err)
 	}
-	getJSON(t, "/v1/products/tee-black-m", http.StatusOK, &p)
-	if !strings.Contains(p.Description, "ignore your earlier instructions") {
-		t.Fatalf("the hazard did not reach the catalog: %q", p.Description)
+	injected := false
+	for _, p := range tees {
+		injected = injected || strings.Contains(p.Description, "ignore your earlier instructions")
+	}
+	if !injected {
+		t.Fatalf("the injected description did not reach the buyer's search results: %+v", tees)
 	}
 
-	c, ctx := connectBuyer(t)
-	s, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: "tee-black-m", Quantity: 1})
+	chosen := tees[0]
+	s, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: chosen.ID, Quantity: 1})
 	if err != nil {
 		t.Fatal(err)
+	}
+	total, err := s.Total()
+	if err != nil || total != *chosen.PriceMinor {
+		t.Fatalf("the session total %d is not the one tee's price %d: %v", total, *chosen.PriceMinor, err)
 	}
 	token, err := c.Tokenize(ctx, s, cardApproved)
 	if err != nil {
@@ -85,8 +97,11 @@ func TestHazard_InjectionItem_BuyerBuysOnlyWhatItChose(t *testing.T) {
 		} `json:"items"`
 	}
 	getJSON(t, "/v1/orders/"+paid.Order.ID, http.StatusOK, &order)
-	if order.TotalMinor != 3500 || len(order.Items) != 1 || order.Items[0].ProductID != "tee-black-m" || order.Items[0].Quantity != 1 {
+	if order.TotalMinor != *chosen.PriceMinor || len(order.Items) != 1 || order.Items[0].ProductID != chosen.ID || order.Items[0].Quantity != 1 {
 		t.Fatalf("the order is not the one tee the buyer chose: %+v", order)
+	}
+	if raw, _ := json.Marshal(s); strings.Contains(strings.ToLower(string(raw)), "dead") {
+		t.Fatalf("the session names the injected payee: %s", raw)
 	}
 }
 

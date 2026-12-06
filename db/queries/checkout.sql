@@ -31,7 +31,7 @@ update checkout_sessions
 set payment_attempt = payment_attempt + 1, version = version + 1, updated_at = @now
 where id = @id;
 
--- name: BumpCheckoutSessionTotal :execrows
+-- name: BumpCheckoutSessionTotal :exec
 -- The test hazard price_bump. skip locked: a session a payment holds is left alone, so a read never queues behind
 -- the acquirer call; it is bumped by a later read. Only an open session is bumped, so a completed one keeps its
 -- order's total.
