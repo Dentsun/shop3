@@ -37,6 +37,13 @@ const (
 // service, the hazard switches. Its catalog sells one tee.
 func newShopStack(t *testing.T, pool *pgxpool.Pool, clk *clock.Fake, keys []string) (http.Handler, *faults.Switches) {
 	t.Helper()
+	handler := mock.New(pool, clk, mock.Config{MerchantID: testMerchant, APIKey: testAPIKey})
+	return newShopStackOn(t, pool, clk, keys, acquirer.NewHTTP("mock", "http://mock.invalid", testAPIKey, &http.Client{Transport: acquirer.InProcess(handler)}))
+}
+
+// newShopStackOn is newShopStack with any acquirer; its name is the payment provider the sessions publish.
+func newShopStackOn(t *testing.T, pool *pgxpool.Pool, clk *clock.Fake, keys []string, inner acquirer.Acquirer) (http.Handler, *faults.Switches) {
+	t.Helper()
 	price := int64(3500)
 	err := catalog.NewStore(pool).Seed(t.Context(), []catalog.Product{
 		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "tee", Category: "tees", PriceMinor: &price},
@@ -45,9 +52,8 @@ func newShopStack(t *testing.T, pool *pgxpool.Pool, clk *clock.Fake, keys []stri
 		t.Fatal(err)
 	}
 	sw := faults.New()
-	handler := mock.New(pool, clk, mock.Config{MerchantID: testMerchant, APIKey: testAPIKey})
-	acq := faults.WrapAcquirer(acquirer.NewHTTP("mock", "http://mock.invalid", testAPIKey, &http.Client{Transport: acquirer.InProcess(handler)}), sw)
-	sessions := checkout.NewService(clk, testMerchant, "mock").WithFaults(sw)
+	acq := faults.WrapAcquirer(inner, sw)
+	sessions := checkout.NewService(clk, testMerchant, inner.Name()).WithFaults(sw)
 	svc := orders.NewService(pool, clk, sessions, acq, orders.Config{PublicURL: shopPublicURL, ShipDelay: time.Minute, FingerprintSecret: testAPIKey})
 	return api.NewRouter(pool, nil, api.NewCheckout(sessions, svc, pool, keys), nil, nil, nil, nil, nil), sw
 }
