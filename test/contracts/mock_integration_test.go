@@ -27,7 +27,7 @@ import (
 )
 
 const (
-	mountPrefix = "/mock-acquirer"
+	mockPrefix  = "/mock-acquirer"
 	tokensPath  = "/v1/acquirer/payment_tokens" //nolint:gosec // a URL path, not a credential
 	authPath    = "/v1/acquirer/authorizations"
 	reversePath = "/v1/acquirer/reversals"
@@ -42,10 +42,14 @@ var t0 = time.Date(2026, 12, 5, 10, 0, 0, 0, time.UTC)
 
 // rig serves the mock behind the shop's router, as in production, and checks every reply against the contract.
 type rig struct {
-	doc  *openapi3.T
-	h    http.Handler
-	clk  *clock.Fake
-	keys atomic.Int64
+	doc *openapi3.T
+	// prefix is where the acquirer is mounted on h, and apiKey the merchant key it accepts.
+	prefix, apiKey string
+	h              http.Handler
+	clk            clock.Clock
+	expiry         string // the test card's expiry, YYMM
+	nonce          string // keeps keys unique across runs against a network-sim that remembers them
+	keys           atomic.Int64
 }
 
 type reply struct {
@@ -82,7 +86,7 @@ type authReply struct {
 func newRig(t *testing.T, pool *pgxpool.Pool, clk *clock.Fake) *rig {
 	t.Helper()
 	h := mock.New(pool, clk, mock.Config{MerchantID: testMerchant, APIKey: testAPIKey})
-	return &rig{doc: loadAcquirerContract(t), h: api.NewRouter(pool, nil, nil, nil, h, nil, nil, nil), clk: clk}
+	return &rig{doc: loadAcquirerContract(t), h: api.NewRouter(pool, nil, nil, nil, h, nil, nil, nil), clk: clk, prefix: mockPrefix, apiKey: testAPIKey, expiry: "2812"}
 }
 
 // req is one call. A zero bearer sends the right key and "-" sends none; skipCheck is for requests the contract
@@ -92,20 +96,22 @@ type req struct {
 	skipCheck               bool
 }
 
-func (g *rig) key(prefix string) string { return fmt.Sprintf("%s-%d", prefix, g.keys.Add(1)) }
+func (g *rig) key(prefix string) string {
+	return fmt.Sprintf("%s-%s%d", prefix, g.nonce, g.keys.Add(1))
+}
 
 func (g *rig) newRequest(t *testing.T, r req) *http.Request {
 	t.Helper()
 	ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
 	t.Cleanup(cancel)
-	hr := httptest.NewRequest(http.MethodPost, mountPrefix+r.path, strings.NewReader(r.body)).WithContext(ctx)
+	hr := httptest.NewRequest(http.MethodPost, g.prefix+r.path, strings.NewReader(r.body)).WithContext(ctx)
 	hr.Header.Set("Content-Type", "application/json")
 	if r.key != "" {
 		hr.Header.Set("Idempotency-Key", r.key)
 	}
 	switch r.bearer {
 	case "":
-		hr.Header.Set("Authorization", "Bearer "+testAPIKey)
+		hr.Header.Set("Authorization", "Bearer "+g.apiKey)
 	case "-":
 	default:
 		hr.Header.Set("Authorization", "Bearer "+r.bearer)
@@ -183,7 +189,7 @@ func mustJSON(v any) string {
 
 func (g *rig) tokenBody(card, session string, max int64, expires time.Time) string {
 	return mustJSON(map[string]any{
-		"card": map[string]any{"number": card, "expiry": "2812"},
+		"card": map[string]any{"number": card, "expiry": g.expiry},
 		"allowance": map[string]any{
 			"merchant_id": testMerchant, "checkout_session_id": session, "max_amount_minor": max,
 			"currency": "USD", "expires_at": expires.Format(time.RFC3339),
