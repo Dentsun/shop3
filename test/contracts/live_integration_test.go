@@ -51,11 +51,19 @@ func newLiveRig(t *testing.T) (g *rig, card string) {
 	}
 	proxy := httputil.NewSingleHostReverseProxy(target) //nolint:gosec // the target is the developer's own env var in a test
 	g = &rig{doc: loadAcquirerContract(t), h: proxy, clk: clock.System{}, apiKey: key, expiry: expiry, nonce: strconv.FormatInt(time.Now().UnixNano(), 36) + "-"}
-	liveWarmed.Do(func() { g.waitUntilIssuerKnowsCard(t, card) })
+	liveWarm.Lock()
+	defer liveWarm.Unlock()
+	if !liveWarmed {
+		g.waitUntilIssuerKnowsCard(t, card)
+		liveWarmed = true // set only on success, so a failed warm-up is retried rather than skipped by later tests
+	}
 	return g, card
 }
 
-var liveWarmed sync.Once
+var (
+	liveWarm   sync.Mutex
+	liveWarmed bool
+)
 
 // waitUntilIssuerKnowsCard taps the card until the issuer stops answering 14: a card just issued reaches the policy
 // service through Kafka, so its first taps can be declined. An approval is reversed so it holds no funds.
@@ -65,6 +73,9 @@ func (g *rig) waitUntilIssuerKnowsCard(t *testing.T, card string) {
 	for {
 		session := g.key("warm")
 		r := g.authorize(t, g.key("auth"), g.newToken(t, card, session, liveAmount), session, liveAmount)
+		if r.Status != http.StatusOK {
+			t.Fatalf("warm-up authorize: %d %s", r.Status, r.Body)
+		}
 		var a authReply
 		r.into(t, &a)
 		if a.ResponseCode != "14" {
