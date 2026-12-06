@@ -34,10 +34,11 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0024 Settle, mint and the reconciler
 - 0025 The sample buyer, `make demo` and the log scan
 - 0026 The Base Sepolia smoke script, and bounded log lookups
+- 0028 Hazards: what each test switch does
+- 0031 Hazards: the switches API and how they are wired
 
 ## Sprint 2 decisions
 
-- 0028 Hazards: what each test switch does
 - 0029 The page: templ and htmx, bare bones, polling every 2 seconds
 - 0030 The `network-sim` adapter's done-when, and capped reconciler retries
 
