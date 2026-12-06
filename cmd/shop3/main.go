@@ -19,6 +19,8 @@ import (
 	"github.com/Dentsun/shop3/db/migrations"
 	"github.com/Dentsun/shop3/internal/api"
 	"github.com/Dentsun/shop3/internal/catalog"
+	"github.com/Dentsun/shop3/internal/checkout"
+	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/config"
 	"github.com/Dentsun/shop3/internal/telemetry"
 )
@@ -68,10 +70,13 @@ func run() error {
 		return err
 	}
 	slog.Info("catalog seeded", "products", seeded)
+	if len(cfg.APIKeys) == 0 {
+		slog.Warn("SHOP3_API_KEYS is empty: the checkout routes are open to anyone")
+	}
 
 	srv := &http.Server{
 		Addr:              net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
-		Handler:           api.NewRouter(pool, store, telemetry.Middleware),
+		Handler:           api.NewRouter(pool, store, api.NewCheckout(checkout.NewService(clock.System{}, cfg.MerchantID, cfg.Acquirer), pool, cfg.APIKeys), telemetry.Middleware),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)

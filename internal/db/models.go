@@ -4,6 +4,37 @@
 
 package db
 
+import (
+	"time"
+)
+
+type CheckoutSession struct {
+	ID              string
+	Status          string
+	Currency        string
+	LineItems       []byte
+	Messages        []byte
+	TotalMinor      int64
+	MerchantID      string
+	PaymentProvider string
+	PaymentAttempt  int32
+	ExpiresAt       time.Time
+	OrderID         *string
+	Version         int32
+	CreatedAt       time.Time
+	UpdatedAt       time.Time
+}
+
+type Idempotency struct {
+	Caller      string
+	Route       string
+	Key         string
+	Fingerprint []byte
+	Status      int32
+	Body        []byte
+	CreatedAt   time.Time
+}
+
 type Product struct {
 	ID          string
 	Kind        string

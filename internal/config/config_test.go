@@ -73,3 +73,61 @@ func TestConfig_NeverPrintsDatabasePassword(t *testing.T) {
 		}
 	}
 }
+
+func TestLoad_CheckoutDefaults(t *testing.T) {
+	for _, name := range []string{"SHOP3_API_KEYS", "SHOP3_MERCHANT_ID", "SHOP3_ACQUIRER"} {
+		t.Setenv(name, "")
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.APIKeys) != 0 || cfg.MerchantID != "SHOP30000000001" || cfg.Acquirer != "mock" {
+		t.Fatalf("defaults: keys %d, merchant %q, acquirer %q", len(cfg.APIKeys), cfg.MerchantID, cfg.Acquirer)
+	}
+}
+
+func TestLoad_ReadsCheckoutVariables(t *testing.T) {
+	t.Setenv("SHOP3_API_KEYS", " key-one, key-two ,,")
+	t.Setenv("SHOP3_MERCHANT_ID", "M-1")
+	t.Setenv("SHOP3_ACQUIRER", "network-sim")
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(cfg.APIKeys) != 2 || cfg.APIKeys[0] != "key-one" || cfg.APIKeys[1] != "key-two" || cfg.MerchantID != "M-1" || cfg.Acquirer != "network-sim" {
+		t.Fatalf("got %d keys, merchant %q, acquirer %q", len(cfg.APIKeys), cfg.MerchantID, cfg.Acquirer)
+	}
+}
+
+func TestLoad_RejectsBadCheckoutVariables(t *testing.T) {
+	tests := map[string]string{
+		"SHOP3_MERCHANT_ID": " padded ",
+		"SHOP3_ACQUIRER":    "stripe",
+	}
+	for name, bad := range tests {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv(name, bad)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), name) {
+				t.Fatalf("want an error naming %s, got %v", name, err)
+			}
+		})
+	}
+	t.Run("merchant id longer than 15", func(t *testing.T) {
+		t.Setenv("SHOP3_MERCHANT_ID", "1234567890123456")
+		if _, err := Load(); err == nil {
+			t.Fatal("want an error")
+		}
+	})
+}
+
+func TestConfig_NeverPrintsAPIKeys(t *testing.T) {
+	cfg := Config{APIKeys: []string{"sk-hunter3"}, HTTPPort: 8082}
+	var logged bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("config", "config", cfg)
+	for _, out := range []string{fmt.Sprintf("%v", cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg), logged.String()} {
+		if strings.Contains(out, "hunter3") {
+			t.Fatalf("API key leaked: %s", out)
+		}
+	}
+}

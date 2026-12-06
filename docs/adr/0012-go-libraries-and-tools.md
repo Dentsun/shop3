@@ -8,6 +8,8 @@ Picked by Claude on 2026-12-05, on Denton's delegation of 2026-12-04.
 
 Amended by ADR 0018: the goose library v3.27.0 is imported to run migrations at start; the CLI stays v3.30.2.
 
+Amended by ADR 0020: `oapi-codegen/runtime` is pinned at v1.8.0, which builds on Go 1.25.4 (models and chi-server only, no strict server).
+
 Shop3 is Go everywhere: one module on Go 1.25.4, the same version as Drizzle and Pour and Allowance. The first build task needs a library set, the tools that generate code and run migrations, and the container images. Each entry below was checked against its current documentation on 2026-12-05 (pkg.go.dev for pgx, chi, otelhttp and oapi-codegen; the sqlc, goose, testcontainers, golangci-lint and OpenTelemetry docs sites): the version exists and the API used matches.
 
 ## Decision
@@ -23,7 +25,7 @@ Libraries (in `go.mod` only once a task imports them):
 | `go.opentelemetry.io/otel`, `.../otel/sdk`, `.../otel/trace`, `.../otlptrace/otlptracehttp` | v1.46.0 | Traces, with an OTLP HTTP exporter attached only when an endpoint variable is set. Imported now |
 | `go.opentelemetry.io/contrib/instrumentation/net/http/otelhttp` | v0.70.0 | HTTP middleware that continues an incoming `traceparent`. Imported now |
 | `github.com/testcontainers/testcontainers-go` and `.../modules/postgres` | v0.44.0 | Integration tests start their own Postgres on a random port. Tests only. Imported now |
-| `github.com/oapi-codegen/runtime` | v1.9.1 (see Consequences) | Runtime for generated handlers. Not imported yet: it arrives with the first generated code. Its go.mod requires Go 1.26.0, so the task that imports it must settle the version first |
+| `github.com/oapi-codegen/runtime` | v1.8.0 (ADR 0020; v1.9.1 was first pinned) | Runtime for generated handlers, imported by the checkout task. v1.9.1 requires Go 1.26.0, so ADR 0020 settled on v1.8.0 |
 
 Tools, installed by `make tools` into `./bin` (never globally):
 
@@ -56,6 +58,6 @@ CI installs the tools the same way as a developer (`make tools`, with `GOTOOLCHA
 ## Consequences
 
 - `sqlc`, `goose` and `oapi-codegen` need Go 1.26 to build, so they stay command-line tools. Several library pins are held below their newest release for the same reason; do not bump them without checking that the module still builds on Go 1.25.4.
-- `oapi-codegen/runtime` v1.9.1 requires Go 1.26.0 (v1.8.0 requires Go 1.24.0). Importing v1.9.1 would raise the module's `go` directive, so the task that adds generated code must choose between a runtime release that builds on Go 1.25.4 and moving the module to Go 1.26, and record it in its own ADR.
+- `oapi-codegen/runtime` v1.9.1 requires Go 1.26.0 (v1.8.0 requires Go 1.24.0). ADR 0020 chose v1.8.0, so the module stays on Go 1.25.4.
 - A library enters `go.mod` in the task that first imports it, and each later dependency gets its own ADR.
 - Tool versions live at the top of the Makefile; changing one is a one-line change that CI picks up through its cache key.
