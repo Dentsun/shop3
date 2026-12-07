@@ -103,6 +103,34 @@ func (q *Queries) GetOrder(ctx context.Context, id string) (Order, error) {
 	return i, err
 }
 
+const getOrderForPage = `-- name: GetOrderForPage :one
+select id, kind, status, items, total_minor, total_base from orders where id = $1
+`
+
+type GetOrderForPageRow struct {
+	ID         string
+	Kind       string
+	Status     string
+	Items      []byte
+	TotalMinor *int64
+	TotalBase  *int64
+}
+
+// Explicit columns, as above: the order page must never be able to read deliver_to, the session or the card fields.
+func (q *Queries) GetOrderForPage(ctx context.Context, id string) (GetOrderForPageRow, error) {
+	row := q.db.QueryRow(ctx, getOrderForPage, id)
+	var i GetOrderForPageRow
+	err := row.Scan(
+		&i.ID,
+		&i.Kind,
+		&i.Status,
+		&i.Items,
+		&i.TotalMinor,
+		&i.TotalBase,
+	)
+	return i, err
+}
+
 const insertNFTOrder = `-- name: InsertNFTOrder :exec
 insert into orders (id, kind, items, total_base, status, deliver_to, created_at, updated_at)
 values ($1, 'nft', $2, $3, 'paid', $4, $5, $5)
