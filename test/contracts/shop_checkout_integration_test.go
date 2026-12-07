@@ -29,12 +29,13 @@ import (
 
 const (
 	shopContractPath = "../../internal/api/openapi.yaml"
-	shopAPIKey       = "shop-test-api-key-not-a-secret-0000" //nolint:gosec // throwaway test value
+	shopAPIKey       = "shop-test-api-key-not-a-secret-0000"   //nolint:gosec // throwaway test value
+	shopAdminKey     = "shop-test-admin-key-not-a-secret-0000" //nolint:gosec // throwaway test value
 	shopPublicURL    = "https://shop.test"
 )
 
-// newShopStack is the shop's checkout routes wired as in main: the mock behind an in-process transport, one orders
-// service, the hazard switches. Its catalog sells one tee.
+// newShopStack is the shop's checkout and order routes wired as in main: the mock behind an in-process transport, one
+// orders service, the hazard switches. The order routes take shopAdminKey. Its catalog sells one tee.
 func newShopStack(t *testing.T, pool *pgxpool.Pool, clk *clock.Fake, keys []string) (http.Handler, *faults.Switches) {
 	t.Helper()
 	handler := mock.New(pool, clk, mock.Config{MerchantID: testMerchant, APIKey: testAPIKey})
@@ -55,7 +56,7 @@ func newShopStackOn(t *testing.T, pool *pgxpool.Pool, clk *clock.Fake, keys []st
 	acq := faults.WrapAcquirer(inner, sw)
 	sessions := checkout.NewService(clk, testMerchant, inner.Name()).WithFaults(sw)
 	svc := orders.NewService(pool, clk, sessions, acq, orders.Config{PublicURL: shopPublicURL, ShipDelay: time.Minute, FingerprintSecret: testAPIKey})
-	return api.NewRouter(pool, nil, api.NewCheckout(sessions, svc, pool, keys), nil, nil, nil, nil, nil), sw
+	return api.NewRouter(pool, nil, api.NewCheckout(sessions, svc, pool, keys), api.NewOrders(svc, pool, shopAdminKey), nil, nil, nil, nil), sw
 }
 
 // shopClient sends requests to the checkout routes and holds every request and reply to openapi.yaml.
@@ -221,4 +222,25 @@ func jsonField(t *testing.T, body []byte, path string) string {
 	}
 	s, _ := v.(string)
 	return s
+}
+
+// The test stack serves the admin order routes, and orderRig drives them: a paid order is shipped and refunded, and a
+// repeat of either under a new key answers the same order.
+func TestShopStack_AdminRoutesShipAndRefund(t *testing.T) {
+	pool := dbtest.New(t)
+	clk := clock.NewFake(t0)
+	h, _ := newShopStack(t, pool, clk, []string{shopAPIKey})
+	rig := newOrderRig(t, newRig(t, pool, clk), h, pool)
+
+	orderID, lifecycle := rig.pay(mock.CardApproved)
+	if lifecycle == "" {
+		t.Fatal("the paid order has no lifecycle")
+	}
+	rig.step("ship", orderID, "shipped")
+	rig.step("ship", orderID, "shipped")
+	rig.step("refund", orderID, "refunded")
+	rig.step("refund", orderID, "refunded")
+	if n := count(t, pool, "select count(*) from orders where id = $1 and status = 'refunded' and capture_id is not null", orderID); n != 1 {
+		t.Fatalf("order %s is not refunded with its capture kept", orderID)
+	}
 }
