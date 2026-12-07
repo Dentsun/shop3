@@ -6,6 +6,8 @@ status: accepted
 
 Picked by Claude on Denton's direction (grilling session, 2026-12-05).
 
+Partly superseded by ADR 0037 (the read-only rule).
+
 The shop gets a page at `/` so a person watching a demo can see the catalog and orders appear without reading JSON. Denton asked for pages that are bare bones and cheap. Allowance already builds its pages with `templ` and htmx (allowance ADR 0020), and Drizzle and Pour's dashboard will too, so the three repos share one page stack.
 
 ## Decision

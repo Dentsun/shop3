@@ -47,6 +47,6 @@ The OFL allows bundling the fonts with software as long as the licence travels w
 
 ## Revisit when
 
-- People can buy from the page: then a bag, a session cookie and CSRF rules arrive, and ADR 0029's read-only rule is superseded in full.
+- People can buy from the page: then a bag, a session cookie and CSRF rules arrive, and ADR 0029's read-only rule is superseded in full. Answered by ADR 0037 (the bag, the page session and CSRF).
 - Product photos exist: the CSP needs `img-src 'self'`.
 - The catalog grows past a few hundred products.
