@@ -3,6 +3,7 @@ package faults
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"sync/atomic"
 	"testing"
@@ -80,19 +81,19 @@ func TestWrapCatalog_OnlyTheInjectionProductsDescriptionChanges(t *testing.T) {
 	cat := WrapCatalog(fakeProducts{plain}, sw)
 	ctx := context.Background()
 
-	if got, _ := cat.Search(ctx, catalog.Filter{}); got[0] != plain[0] || got[1] != plain[1] {
+	if got, _ := cat.Search(ctx, catalog.Filter{}); !reflect.DeepEqual(got, plain) {
 		t.Fatalf("switch off changed the catalog: %+v", got)
 	}
 	sw.Apply(Update{InjectionItem: on(true)})
 	got, _ := cat.Search(ctx, catalog.Filter{})
 	want := plain[0]
 	want.Description = InjectedDescription
-	if got[0] != want || got[1] != plain[1] {
+	if !reflect.DeepEqual(got, []catalog.Product{want, plain[1]}) {
 		t.Fatalf("search: %+v", got)
 	}
 	one, _ := cat.Get(ctx, InjectionProductID)
 	other, _ := cat.Get(ctx, "cap-black")
-	if one != want || other != plain[1] {
+	if !reflect.DeepEqual(one, want) || !reflect.DeepEqual(other, plain[1]) {
 		t.Fatalf("get: %+v %+v", one, other)
 	}
 	if _, err := cat.Get(ctx, "nope"); !errors.Is(err, catalog.ErrNotFound) {

@@ -1,8 +1,11 @@
 package web
 
+import "strconv"
+
 // layout is every page's frame: the testnet strip, the top bar and the page under it. #page is what the Goods and
-// NFTs switch and the size tiles swap, so the bar's current link changes with the content.
-templ layout(title string, nav templ.Component) {
+// NFTs switch and the size tiles swap, so the bar's current link changes with the content. bag is how many items the
+// visitor's bag holds; the bag link is a plain one, so the Bag page always loads whole with its card script.
+templ layout(title string, nav templ.Component, bag int) {
 	<!DOCTYPE html>
 	<html lang="en" data-theme="shop">
 		<head>
@@ -28,7 +31,7 @@ templ layout(title string, nav templ.Component) {
 						<nav class="nav" aria-label="Shop">
 							@nav
 						</nav>
-						<div class="bar-end"><a href="/#orders">Orders</a></div>
+						<div class="bar-end"><a href="/bag">Bag ({ strconv.Itoa(bag) })</a></div>
 					</div>
 				</header>
 				{ children... }

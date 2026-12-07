@@ -3,7 +3,7 @@ package web
 // shopView is the grid. The sort menu is a <details>: it opens without script, and each choice swaps #shop for a
 // freshly rendered, closed one.
 templ shopView(s shopPage) {
-	@layout(shopTitle(s.Query.Kind), kindNav(s.Query.Kind)) {
+	@layout(shopTitle(s.Query.Kind), kindNav(s.Query.Kind), s.Bag) {
 		<div id="shop">
 			<div class="sortbar">
 				<div class="wrap sortbar-row">

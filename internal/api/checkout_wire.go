@@ -2,6 +2,7 @@ package api
 
 import (
 	"github.com/Dentsun/shop3/internal/checkout"
+	"github.com/Dentsun/shop3/internal/orders"
 )
 
 // acpVersion is the Agentic Commerce Protocol release the checkout routes follow.
@@ -9,7 +10,7 @@ const acpVersion = "2026-04-17"
 
 // Payment handler values, as ACP's published example publishes them. The shop serves none of these URLs.
 const (
-	handlerID        = "card_tokenized"
+	handlerID        = orders.CardHandlerID
 	handlerName      = "dev.acp.tokenized.card"
 	handlerVersion   = "2026-01-22"
 	handlerSpec      = "https://acp.dev/handlers/tokenized.card"

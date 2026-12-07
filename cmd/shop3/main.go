@@ -29,6 +29,7 @@ import (
 	"github.com/Dentsun/shop3/internal/clock"
 	"github.com/Dentsun/shop3/internal/config"
 	"github.com/Dentsun/shop3/internal/faults"
+	"github.com/Dentsun/shop3/internal/idempotency"
 	"github.com/Dentsun/shop3/internal/mcp"
 	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/orders"
@@ -92,6 +93,14 @@ func run() error {
 	if cfg.AdminKey == "" {
 		slog.Warn("SHOP3_ADMIN_KEY is empty: the ship and faults routes refuse every request")
 	}
+	// The browser tokenizes the card (ADR 0038): at the mock on the shop's own origin, or at network-sim.
+	acquirerBase := "/mock-acquirer"
+	if cfg.Acquirer == "network-sim" {
+		acquirerBase = cfg.AcquirerBrowserURL
+		if os.Getenv("SHOP3_ACQUIRER_BROWSER_URL") == "" {
+			slog.Warn("SHOP3_ACQUIRER_BROWSER_URL is unset: the Bag page sends cards to SHOP3_ACQUIRER_URL")
+		}
+	}
 	acq, mockHandler := newAcquirer(cfg, pool)
 	hazards := faults.New() // every test hazard starts off (ADR 0028)
 	acq = faults.WrapAcquirer(acq, hazards)
@@ -146,7 +155,11 @@ func run() error {
 	srv := &http.Server{
 		Addr: net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
 		// The page sits in front of the router, so NewRouter keeps its signature (ADR 0033).
-		Handler:           web.New(web.Deps{API: router, Catalog: products, DB: pool}),
+		Handler: web.New(web.Deps{
+			API: router, Catalog: products, DB: pool, Sessions: sessions, Payments: payments, Keys: idempotency.New(pool),
+			Clock: clock.System{}, PageKey: []byte(cfg.PageKey), SecureCookie: strings.HasPrefix(cfg.PublicURL, "https://"),
+			AcquirerBase: acquirerBase,
+		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	serveErr := make(chan error, 1)

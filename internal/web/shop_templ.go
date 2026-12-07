@@ -161,7 +161,7 @@ func shopView(s shopPage) templ.Component {
 			}
 			return nil
 		})
-		templ_7745c5c3_Err = layout(shopTitle(s.Query.Kind), kindNav(s.Query.Kind)).Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
+		templ_7745c5c3_Err = layout(shopTitle(s.Query.Kind), kindNav(s.Query.Kind), s.Bag).Render(templ.WithChildren(ctx, templ_7745c5c3_Var2), templ_7745c5c3_Buffer)
 		if templ_7745c5c3_Err != nil {
 			return templ_7745c5c3_Err
 		}

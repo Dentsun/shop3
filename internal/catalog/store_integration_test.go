@@ -39,7 +39,7 @@ func fixture() []catalog.Product {
 func snapshot(t *testing.T, pool *pgxpool.Pool) []string {
 	t.Helper()
 	rows, err := pool.Query(context.Background(), `select concat_ws('|', id, xmin::text, kind, name, description,
-		category, image, price_minor, price_base, active) from products order by id`)
+		category, image, price_minor, price_base, active, array_to_string(sizes, ',')) from products order by id`)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -173,6 +173,61 @@ func TestSeed_Integration_ChangedFileUpdatesAndDeactivates(t *testing.T) {
 	}
 	if !activeOf(t, pool, "b") {
 		t.Error("b did not come back")
+	}
+}
+
+func TestStore_SizesRoundTrip(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.New(t)
+	store := catalog.NewStore(pool)
+	tee := goods("tee", "Tee", "d", "tees", 100)
+	tee.Sizes = []string{"S", "M", "L"}
+	if err := store.Seed(ctx, []catalog.Product{tee, goods("cap", "Cap", "d", "caps", 100), nft("stamp-01", "Stamp", 1_000_000)}); err != nil {
+		t.Fatal(err)
+	}
+	sizesOf := func(id string) []string {
+		got, err := store.Get(ctx, id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got.Sizes
+	}
+	if got := sizesOf("tee"); !slices.Equal(got, tee.Sizes) {
+		t.Errorf("Get(tee) sizes %v, want %v in order", got, tee.Sizes)
+	}
+	if len(sizesOf("cap")) != 0 || len(sizesOf("stamp-01")) != 0 {
+		t.Error("a product listed without sizes came back with some")
+	}
+	found, err := store.Search(ctx, catalog.Filter{Query: "tee"})
+	if err != nil || len(found) != 1 || !slices.Equal(found[0].Sizes, tee.Sizes) {
+		t.Errorf("Search(tee) = %+v, %v; want the sizes too", found, err)
+	}
+
+	// A sizes-only edit rewrites the row; the same list again does not.
+	before := snapshot(t, pool)
+	if err := store.Seed(ctx, []catalog.Product{tee, goods("cap", "Cap", "d", "caps", 100), nft("stamp-01", "Stamp", 1_000_000)}); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(before, snapshot(t, pool)) {
+		t.Error("reseeding the same sizes rewrote a row")
+	}
+	tee.Sizes = []string{"M", "L"}
+	if err := store.Seed(ctx, []catalog.Product{tee, goods("cap", "Cap", "d", "caps", 100), nft("stamp-01", "Stamp", 1_000_000)}); err != nil {
+		t.Fatal(err)
+	}
+	if got := sizesOf("tee"); !slices.Equal(got, tee.Sizes) {
+		t.Errorf("after a sizes edit: %v, want %v", got, tee.Sizes)
+	}
+
+	// The table refuses what Parse refuses, for a seed that skipped Parse.
+	bad := nft("stamp-02", "Stamp 2", 1_000_000)
+	bad.Sizes = []string{"M"}
+	if err := store.Seed(ctx, []catalog.Product{bad}); err == nil {
+		t.Error("an NFT with sizes was stored")
+	}
+	tee.Sizes = []string{"1", "2", "3", "4", "5", "6", "7", "8", "9", "10", "11"}
+	if err := store.Seed(ctx, []catalog.Product{tee}); err == nil {
+		t.Error("eleven sizes were stored")
 	}
 }
 

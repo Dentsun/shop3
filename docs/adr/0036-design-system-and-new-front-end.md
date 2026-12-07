@@ -42,7 +42,7 @@ The OFL allows bundling the fonts with software as long as the licence travels w
 
 - The binary grows by about 90 KB of fonts. A token change is a new copy of `tokens.css` from the handoff, the same in all three repos.
 - The product page and the shop sort and page the catalog in memory per request (marked `shortcut:`); fine for tens of products.
-- Sizes are read from the "(M)" in product names until the catalog has a variant field.
+- Sizes were read from the "(M)" in product names until the catalog had a variant field. Answered by the `sizes` field on goods products (`catalog.yaml`, migration `00009_product_sizes.sql`): the product page reads that field and no name is parsed.
 - The order page is as public as the order list: anyone who can reach the shop can read an order's lines and total. That was already true of the API's order route, which shows more.
 
 ## Revisit when

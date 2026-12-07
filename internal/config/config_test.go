@@ -4,12 +4,22 @@ import (
 	"bytes"
 	"fmt"
 	"log/slog"
+	"os"
 	"strings"
 	"testing"
 	"time"
 
 	"github.com/ethereum/go-ethereum/crypto"
 )
+
+// testPageKey is a throwaway page key. Every Load needs one, so TestMain sets it for the tests that are about
+// something else.
+const testPageKey = "config-test-page-key-not-a-secret-000" //nolint:gosec // throwaway test value
+
+func TestMain(m *testing.M) {
+	_ = os.Setenv("SHOP3_PAGE_KEY", testPageKey)
+	os.Exit(m.Run())
+}
 
 func TestLoad_Defaults(t *testing.T) {
 	t.Setenv("SHOP3_DATABASE_URL", "")
@@ -102,6 +112,9 @@ func TestLoad_ReadsCheckoutVariables(t *testing.T) {
 	}
 	if len(cfg.APIKeys) != 2 || cfg.APIKeys[0] != "key-one" || cfg.APIKeys[1] != "key-two" || cfg.MerchantID != "M-1" || cfg.Acquirer != "network-sim" || cfg.AcquirerAPIKey != "merchant-key-1" || cfg.AcquirerURL != "http://127.0.0.1:8091" {
 		t.Fatalf("got %d keys, merchant %q, acquirer %q", len(cfg.APIKeys), cfg.MerchantID, cfg.Acquirer)
+	}
+	if cfg.AcquirerBrowserURL != "http://127.0.0.1:8091" || cfg.PageKey != testPageKey {
+		t.Fatal("the browser URL does not default to SHOP3_ACQUIRER_URL, or the page key was not read")
 	}
 }
 
@@ -397,5 +410,56 @@ func TestLoad_ChainLogRange(t *testing.T) {
 		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHOP3_CHAIN_LOG_RANGE") {
 			t.Fatalf("%q: want an error naming SHOP3_CHAIN_LOG_RANGE, got %v", bad, err)
 		}
+	}
+}
+
+func TestConfig_PageKeyRequired(t *testing.T) {
+	short := strings.Repeat("k", 31)
+	for name, value := range map[string]string{"missing": "", "31 bytes": short} {
+		t.Run(name, func(t *testing.T) {
+			t.Setenv("SHOP3_PAGE_KEY", value)
+			_, err := Load()
+			if err == nil || !strings.Contains(err.Error(), "SHOP3_PAGE_KEY") || (value != "" && strings.Contains(err.Error(), value)) {
+				t.Fatalf("want an error naming SHOP3_PAGE_KEY that leaves the value out, got %v", err)
+			}
+		})
+	}
+	t.Setenv("SHOP3_PAGE_KEY", short+"k")
+	if cfg, err := Load(); err != nil || cfg.PageKey != short+"k" {
+		t.Fatalf("a 32-byte key: %v", err)
+	}
+}
+
+func TestConfig_AcquirerBrowserURL_Validated(t *testing.T) {
+	t.Setenv("SHOP3_ACQUIRER", "network-sim")
+	t.Setenv("SHOP3_ACQUIRER_URL", "http://network-sim:8091")
+	for _, bad := range []string{"http://user:pw@sim:8091", "http://sim:8091?x=1", "http://sim:8091#f", "http://", "ftp://sim:21", "sim:8091"} {
+		t.Run(bad, func(t *testing.T) {
+			t.Setenv("SHOP3_ACQUIRER_BROWSER_URL", bad)
+			if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHOP3_ACQUIRER_BROWSER_URL") || strings.Contains(err.Error(), "pw") {
+				t.Fatalf("want an error naming SHOP3_ACQUIRER_BROWSER_URL that leaves the URL out, got %v", err)
+			}
+		})
+	}
+
+	t.Setenv("SHOP3_ACQUIRER_BROWSER_URL", "")
+	cfg, err := Load()
+	if err != nil || cfg.AcquirerBrowserURL != "http://network-sim:8091" {
+		t.Fatalf("unset: %q %v, want SHOP3_ACQUIRER_URL", cfg.AcquirerBrowserURL, err)
+	}
+	t.Setenv("SHOP3_ACQUIRER_BROWSER_URL", "http://localhost:8091/")
+	if cfg, err = Load(); err != nil || cfg.AcquirerBrowserURL != "http://localhost:8091" {
+		t.Fatalf("set: %q %v", cfg.AcquirerBrowserURL, err)
+	}
+	var logged bytes.Buffer
+	slog.New(slog.NewJSONHandler(&logged, nil)).Info("cfg", "config", cfg)
+	if out := fmt.Sprintf("%v %+v %#v %s", cfg, cfg, cfg, logged.String()); strings.Contains(out, "localhost:8091") || strings.Contains(out, testPageKey) {
+		t.Fatalf("the browser URL or the page key is printed: %s", out)
+	}
+
+	t.Setenv("SHOP3_ACQUIRER", "mock")
+	t.Setenv("SHOP3_ACQUIRER_BROWSER_URL", "ftp://ignored")
+	if cfg, err = Load(); err != nil || cfg.AcquirerBrowserURL != "" {
+		t.Fatalf("mock: %q %v, want the browser URL ignored", cfg.AcquirerBrowserURL, err)
 	}
 }

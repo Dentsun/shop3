@@ -19,7 +19,7 @@ func (q *Queries) DeactivateProductsNotIn(ctx context.Context, ids []string) err
 }
 
 const getActiveProduct = `-- name: GetActiveProduct :one
-select id, kind, name, description, category, image, price_minor, price_base, active from products where id = $1 and active
+select id, kind, name, description, category, image, price_minor, price_base, active, sizes from products where id = $1 and active
 `
 
 func (q *Queries) GetActiveProduct(ctx context.Context, id string) (Product, error) {
@@ -35,12 +35,13 @@ func (q *Queries) GetActiveProduct(ctx context.Context, id string) (Product, err
 		&i.PriceMinor,
 		&i.PriceBase,
 		&i.Active,
+		&i.Sizes,
 	)
 	return i, err
 }
 
 const searchProducts = `-- name: SearchProducts :many
-select id, kind, name, description, category, image, price_minor, price_base, active from products
+select id, kind, name, description, category, image, price_minor, price_base, active, sizes from products
 where active
   and ($1::text is null or kind = $1)
   and ($2::bigint is null or price_minor <= $2)
@@ -82,6 +83,7 @@ func (q *Queries) SearchProducts(ctx context.Context, arg SearchProductsParams) 
 			&i.PriceMinor,
 			&i.PriceBase,
 			&i.Active,
+			&i.Sizes,
 		); err != nil {
 			return nil, err
 		}
@@ -94,17 +96,17 @@ func (q *Queries) SearchProducts(ctx context.Context, arg SearchProductsParams) 
 }
 
 const upsertProduct = `-- name: UpsertProduct :exec
-insert into products (id, kind, name, description, category, image, price_minor, price_base, active)
-values ($1, $2, $3, $4, $5, $6, $7, $8, true)
+insert into products (id, kind, name, description, category, image, price_minor, price_base, sizes, active)
+values ($1, $2, $3, $4, $5, $6, $7, $8, $9::text[], true)
 on conflict (id) do update
 set kind = excluded.kind, name = excluded.name, description = excluded.description,
     category = excluded.category, image = excluded.image,
-    price_minor = excluded.price_minor, price_base = excluded.price_base, active = true
+    price_minor = excluded.price_minor, price_base = excluded.price_base, sizes = excluded.sizes, active = true
 where (products.kind, products.name, products.description, products.category, products.image,
-       products.price_minor, products.price_base, products.active)
+       products.price_minor, products.price_base, products.sizes, products.active)
       is distinct from
       (excluded.kind, excluded.name, excluded.description, excluded.category, excluded.image,
-       excluded.price_minor, excluded.price_base, true)
+       excluded.price_minor, excluded.price_base, excluded.sizes, true)
 `
 
 type UpsertProductParams struct {
@@ -116,6 +118,7 @@ type UpsertProductParams struct {
 	Image       string
 	PriceMinor  *int64
 	PriceBase   *int64
+	Sizes       []string
 }
 
 func (q *Queries) UpsertProduct(ctx context.Context, arg UpsertProductParams) error {
@@ -128,6 +131,7 @@ func (q *Queries) UpsertProduct(ctx context.Context, arg UpsertProductParams) er
 		arg.Image,
 		arg.PriceMinor,
 		arg.PriceBase,
+		arg.Sizes,
 	)
 	return err
 }

@@ -29,6 +29,7 @@ const (
 	defaultLogRange     = 100
 	maxLogRange         = 100_000
 	maxMerchantNameLen  = 100
+	minPageKeyLen       = 32
 	// The local chain's deterministic addresses (ADR 0016): MockUSDC is the first transaction of Anvil account 0, and
 	// the shop wallet is Anvil account 3.
 	defaultMockUSDC   = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
@@ -47,7 +48,7 @@ var addressPattern = regexp.MustCompile(`^0x[0-9a-fA-F]{40}$`)
 var walletKeyPattern = regexp.MustCompile(`^(0x)?[0-9a-fA-F]{64}$`)
 
 // Config holds the validated settings. Its print forms leave out DatabaseURL, which carries a password,
-// APIKeys, AcquirerAPIKey, AcquirerURL, AdminKey and WalletKey.
+// APIKeys, AcquirerAPIKey, AcquirerURL, AcquirerBrowserURL, AdminKey, WalletKey and PageKey.
 type Config struct {
 	DatabaseURL string
 	HTTPPort    int
@@ -63,6 +64,10 @@ type Config struct {
 	// AcquirerURL is network-sim's base URL, without a trailing slash and stopping before /v1/acquirer. Only network-sim
 	// uses it, so it is required then and ignored for the mock. It is never printed.
 	AcquirerURL string
+	// AcquirerBrowserURL is where the Bag page's script sends the card in network-sim mode, because the browser may
+	// reach network-sim by another name than the shop does (ADR 0038). It defaults to AcquirerURL and is empty for the
+	// mock, which the browser reaches on the shop's own origin. It is never printed.
+	AcquirerBrowserURL string
 	// ShipDelay is how long a paid goods order waits before the reconciler ships it.
 	ShipDelay time.Duration
 	// AdminKey is the bearer key the ship route needs. Empty means the route answers 401 to everyone.
@@ -84,6 +89,8 @@ type Config struct {
 	// WalletKey is the private key of WalletAddress: 64 hex digits, with or without 0x. It signs the settlement and
 	// mint transactions, so it is required when ChainRPCURL is set and is never printed or echoed in an error.
 	WalletKey string
+	// PageKey signs the page-session cookie (ADR 0037): at least 32 bytes, required, and never printed.
+	PageKey string
 }
 
 // Load reads and validates the environment. Errors name the variable and never echo the database URL or a key.
@@ -96,7 +103,10 @@ func Load() (Config, error) {
 		MerchantName: envOr("SHOP3_MERCHANT_NAME", defaultMerchantName), MCC: envOr("SHOP3_MCC", defaultMCC),
 		ChainRPCURL: os.Getenv("SHOP3_CHAIN_RPC_URL"), TokenAddress: envOr("SHOP3_TOKEN_ADDRESS", defaultMockUSDC),
 		WalletAddress: envOr("SHOP3_WALLET_ADDRESS", defaultShopWallet), NFTAddress: envOr("SHOP3_NFT_ADDRESS", defaultShopNFT),
-		WalletKey: os.Getenv("SHOP3_WALLET_KEY"),
+		WalletKey: os.Getenv("SHOP3_WALLET_KEY"), PageKey: os.Getenv("SHOP3_PAGE_KEY"),
+	}
+	if len(cfg.PageKey) < minPageKeyLen {
+		return Config{}, fmt.Errorf("SHOP3_PAGE_KEY is required: at least %d characters (see env.example)", minPageKeyLen)
 	}
 	for _, key := range strings.Split(os.Getenv("SHOP3_API_KEYS"), ",") {
 		if key = strings.TrimSpace(key); key != "" {
@@ -162,6 +172,12 @@ func Load() (Config, error) {
 	if cfg.Acquirer == "network-sim" {
 		if cfg.AcquirerURL, err = parseBaseURL("SHOP3_ACQUIRER_URL", os.Getenv("SHOP3_ACQUIRER_URL")); err != nil {
 			return Config{}, err
+		}
+		cfg.AcquirerBrowserURL = cfg.AcquirerURL
+		if raw := os.Getenv("SHOP3_ACQUIRER_BROWSER_URL"); raw != "" {
+			if cfg.AcquirerBrowserURL, err = parseBaseURL("SHOP3_ACQUIRER_BROWSER_URL", raw); err != nil {
+				return Config{}, err
+			}
 		}
 	}
 

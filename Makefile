@@ -22,10 +22,10 @@ RACE ?=
 # Per test binary. Go's default is 10m, the same as the agent shell's cap, so a hang was cut off before Go could print where it hung.
 TEST_TIMEOUT ?= 5m
 
-.PHONY: help tools gen check-gen lint test test-contracts test-int up down demo test-e2e smoke-testnet
+.PHONY: help tools gen check-gen lint test test-contracts test-int test-ui test-cross-app up down demo test-e2e smoke-testnet
 
 help:
-	@echo "targets: tools gen check-gen lint test test-contracts test-int test-e2e up down demo smoke-testnet"
+	@echo "targets: tools gen check-gen lint test test-contracts test-int test-ui test-cross-app test-e2e up down demo smoke-testnet"
 
 # sqlc, goose and oapi-codegen need Go 1.26 or newer; go install downloads it unless GOTOOLCHAIN=local.
 tools:
@@ -89,10 +89,23 @@ demo: up
 	go run ./examples/buyer -shop http://127.0.0.1:$${SHOP3_HTTP_PORT:-8082} -faucet-rpc http://127.0.0.1:$${SHOP3_ANVIL_PORT:-8547}
 	@echo "The stack is still running: make down stops it."
 
+# The browser tests of the shop's pages (ADR 0039) against a stack that is already up: `make up`, then this. The browser
+# is the Chromium already installed for the pinned Playwright; nothing here downloads one. PW_HEADED=1 shows the window.
+test-ui:
+	cd test/ui && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci && npx playwright test --project=local --project=unit
+
+# By hand (ADR 0039, test/ui/README.md): the cross-app purchase journey against a running Drizzle stack and a shop on
+# network-sim. The issued card goes to an owner-only file that the P4 scan reads once the journey is over and that is
+# removed afterwards. The scan reads the shop's Compose logs when SHOP3_E2E_COMPOSE_PROJECT names the project; without
+# it the scan skips and says so. Needs DRIZZLE_CTL and the other variables in test/ui/README.md.
+test-cross-app:
+	@set -e; root=$$(pwd -W 2>/dev/null || pwd); secret="$$root/test/ui/.issued-card"; 	trap 'rm -f "$$secret"' EXIT; : > "$$secret"; chmod 600 "$$secret"; 	export SHOP3_CROSS_APP=1 SHOP3_UI_SECRET_FILE="$$secret"; 	status=0; 	(cd test/ui && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci && npx playwright test --project=cross-app) || status=$$?; 	if [ -s "$$secret" ]; then go test -tags e2e -count=1 -v -run 'TestP4_CrossAppRun' ./test/e2e/... || status=$$?; fi; 	exit $$status
+
 # On failure the Postgres and deploy logs are printed, not the shop's: P4 withholds a leaked secret from its own output. The stack is always brought down; the test status is kept.
+# The UI tests run first, in the same block, so a failure there also prints the logs and the P4 scan reads their traffic.
 test-e2e: $(CONTRACT_LIBS)
 	status=0; \
-	{ $(COMPOSE_E2E) up -d --build --wait && SHOP3_E2E_COMPOSE_PROJECT=shop3-e2e go test -tags e2e -count=1 ./test/e2e/...; } || { status=$$?; $(COMPOSE_E2E) logs --no-color --tail=200 postgres contracts-deploy; }; \
+	{ $(COMPOSE_E2E) up -d --build --wait && SHOP3_UI_BASE_URL=http://localhost:$${SHOP3_HTTP_PORT:-8082} $(MAKE) --no-print-directory test-ui && SHOP3_E2E_COMPOSE_PROJECT=shop3-e2e go test -tags e2e -count=1 ./test/e2e/...; } || { status=$$?; $(COMPOSE_E2E) logs --no-color --tail=200 postgres contracts-deploy; }; \
 	$(COMPOSE_E2E) down -v; \
 	exit $$status
 

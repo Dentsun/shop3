@@ -80,6 +80,13 @@ type Order struct {
 	AcquirerFailures  int32
 }
 
+type PageSession struct {
+	ID                string
+	CheckoutSessionID *string
+	CreatedAt         time.Time
+	UpdatedAt         time.Time
+}
+
 type Payment struct {
 	ID             string
 	OrderID        *string
@@ -114,4 +121,5 @@ type Product struct {
 	PriceMinor  *int64
 	PriceBase   *int64
 	Active      bool
+	Sizes       []string
 }

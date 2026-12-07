@@ -54,6 +54,8 @@ services:
       SHOP3_HTTP_PORT: "8082"
       # A development value, so the end-to-end test can call the ship route.
       SHOP3_ADMIN_KEY: dev-admin-key-not-a-secret-0000
+      # A development value: the shop refuses to start without a page key, and the P4 scan tracks this one.
+      SHOP3_PAGE_KEY: dev-page-key-not-a-secret-0000-0000
       # The shop reads the token's name and version from the chain at start, so it waits for the deploy step.
       SHOP3_CHAIN_RPC_URL: http://anvil:8545
       SHOP3_TOKEN_ADDRESS: ${SHOP3_TOKEN_ADDRESS:-}

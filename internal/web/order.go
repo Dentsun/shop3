@@ -17,6 +17,7 @@ type orderPage struct {
 	Lines  []orderLine
 	Total  string
 	Refund string // the amount sent back, with a minus sign, once the order is refunded
+	Bag    int
 }
 
 type orderLine struct{ Name, Amount string }

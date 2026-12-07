@@ -1,9 +1,9 @@
 package web
 
-// productView is one product. There is no "Add to bag": the shop has no bag for people yet, and agents buy through
-// the API, so the page names the product ID they use instead.
+// productView is one product. Goods have an "Add to bag" form for people (ADR 0037); it sits inside #page, so a size
+// swap brings the form of the size chosen. The page also names the product ID agents buy with through the API.
 templ productView(p productPage) {
-	@layout(p.Product.Name+" · Shop3", backNav("Back to shop", p.Back)) {
+	@layout(p.Product.Name+" · Shop3", backNav("Back to shop", p.Back), p.Bag) {
 		<main class="wrap product">
 			<div class="product-art">
 				@art(p.Product)
@@ -24,6 +24,13 @@ templ productView(p productPage) {
 							}
 						</div>
 					</div>
+				}
+				if !p.Product.NFT {
+					<form method="post" action="/bag">
+						<input type="hidden" name="product_id" value={ p.Product.ID }/>
+						<input type="hidden" name="key" value={ p.AddKey }/>
+						<button type="submit" class="btn">Add to bag</button>
+					</form>
 				}
 				<div class="stack-12">
 					<span class="label">Product ID <code>{ p.Product.ID }</code></span>

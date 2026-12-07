@@ -4,7 +4,7 @@ import "strconv"
 
 // homeView is the front page. Its motion is CSS only, runs once and is off under prefers-reduced-motion.
 templ homeView(h homePage) {
-	@layout("Shop3", kindNav("")) {
+	@layout("Shop3", kindNav(""), h.Bag) {
 		<section class="hero">
 			<div class="hero-grid"></div>
 			<div class="wrap hero-copy">
