@@ -47,7 +47,7 @@ The shop migrates its database and seeds the catalog before it listens, so it ex
 
 ## The catalog
 
-The catalog is 20 clothing goods (priced in USD cents, `price_minor`) and 10 NFTs (priced in USDC base units, `price_base`; USDC has six decimals). It lives in [`internal/catalog/catalog.yaml`](internal/catalog/catalog.yaml), is compiled into the binary and is loaded on every start: new products are added, changed ones are updated, and products dropped from the file become inactive (never deleted). To change the catalog, edit the file and rebuild; an invalid or empty file stops the start. Never reuse a product ID for a different product.
+The catalog is 20 clothing goods (priced in USD cents, `price_minor`) and 10 NFTs (priced in USDC base units, `price_base`; USDC has six decimals). It lives in [`internal/catalog/catalog.yaml`](internal/catalog/catalog.yaml), is compiled into the binary and is loaded on every start: new products are added, changed ones are updated, and products dropped from the file become inactive (never deleted). To change the catalog, edit the file and rebuild; an invalid or empty file stops the start. Never reuse a product ID for a different product. A goods product may list `sizes` (1 to 10 entries of 1 to 8 characters, no repeats; never on an NFT): they are stored in the `sizes` column and are the only source of the size choice on the product page. Each clothing size is still its own product with its own ID, so `tee-black-m` lists `[M]`; the page groups products in one category whose names match once their own size is taken off. A name is never read for a size.
 
 | Endpoint | What it returns |
 | --- | --- |
