@@ -15,6 +15,7 @@ import (
 // productRow is one product as the pages show it.
 type productRow struct {
 	ID, Name, Category, Description, Price string
+	Sizes                                  []string
 	NFT                                    bool
 	Stamp                                  int // 1 to 10: the stamp colour of an NFT until real art exists
 }
@@ -34,7 +35,7 @@ func productRows(ps []catalog.Product) []productRow {
 	slices.Sort(nftIDs)
 	rows := make([]productRow, len(ps))
 	for i, p := range ps {
-		rows[i] = productRow{ID: p.ID, Name: p.Name, Category: p.Category, Description: p.Description, Price: total(p.PriceMinor, p.PriceBase), NFT: p.Kind == catalog.KindNFT}
+		rows[i] = productRow{ID: p.ID, Name: p.Name, Category: p.Category, Description: p.Description, Price: total(p.PriceMinor, p.PriceBase), Sizes: p.Sizes, NFT: p.Kind == catalog.KindNFT}
 		if rows[i].NFT {
 			n, _ := slices.BinarySearch(nftIDs, p.ID)
 			rows[i].Stamp = n%10 + 1

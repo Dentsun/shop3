@@ -34,10 +34,10 @@ func cents(n int64) *int64 { return &n }
 // fixture has 10 goods (one tee in three sizes) and 10 NFTs whose names sort wrongly as plain text.
 func fixture() fakeCatalog {
 	f := fakeCatalog{
-		{ID: "tee-black-s", Kind: catalog.KindGoods, Name: "Black Tee (S)", Description: "Plain black cotton tee, small.", Category: "tees", PriceMinor: cents(3500)},
-		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "Plain black cotton tee, medium.", Category: "tees", PriceMinor: cents(3500)},
-		{ID: "tee-black-l", Kind: catalog.KindGoods, Name: "Black Tee (L)", Description: "Plain black cotton tee, large.", Category: "tees", PriceMinor: cents(3500)},
-		{ID: "hoodie-grey-m", Kind: catalog.KindGoods, Name: "Grey Zip Hoodie (M)", Description: "Zip hoodie.", Category: "hoodies", PriceMinor: cents(6000)},
+		{ID: "tee-black-s", Kind: catalog.KindGoods, Name: "Black Tee (S)", Description: "Plain black cotton tee, small.", Category: "tees", PriceMinor: cents(3500), Sizes: []string{"S"}},
+		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "Plain black cotton tee, medium.", Category: "tees", PriceMinor: cents(3500), Sizes: []string{"M"}},
+		{ID: "tee-black-l", Kind: catalog.KindGoods, Name: "Black Tee (L)", Description: "Plain black cotton tee, large.", Category: "tees", PriceMinor: cents(3500), Sizes: []string{"L"}},
+		{ID: "hoodie-grey-m", Kind: catalog.KindGoods, Name: "Grey Zip Hoodie (M)", Description: "Zip hoodie.", Category: "hoodies", PriceMinor: cents(6000), Sizes: []string{"M"}},
 		{ID: "cap-black", Kind: catalog.KindGoods, Name: "Black Cap", Description: "Cap.", Category: "caps", PriceMinor: cents(1800)},
 		{ID: "cap-khaki", Kind: catalog.KindGoods, Name: "Khaki Cap", Description: "Cap.", Category: "caps", PriceMinor: cents(2000)},
 		{ID: "socks-grey", Kind: catalog.KindGoods, Name: "Grey Wool Socks", Description: "Socks.", Category: "socks", PriceMinor: cents(900)},
