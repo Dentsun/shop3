@@ -39,7 +39,8 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1
 | `make test` | Unit tests (`RACE=1` adds the race detector) |
 | `make test-contracts` | Builds the contracts image and runs `forge fmt --check` and `forge test` in it; needs the network the first time (submodules, `solc`) |
 | `make test-int` | Runs `make test-contracts`, then the integration tests, each with its own Postgres container |
-| `make test-ui` | Runs the browser tests of the pages ([below](#the-page)) against a stack that is already up (`make up`); needs Node |
+| `make test-ui` | Runs the browser tests of the pages ([below](#the-page)) and the unit tests of the journey's helpers, against a stack that is already up (`make up`); needs Node |
+| `make test-cross-app` | By hand only: the cross-app purchase journey against a running Drizzle stack and a shop on network-sim ([below](#the-cross-app-journey)) |
 | `make test-e2e` | Starts its own stack (project `shop3-e2e`), runs the browser tests, then the end-to-end tests (B1 to B3 and the P4 log scan), stops it again. Stop the `make up` stack first: the ports are the same |
 
 The shop answers on `127.0.0.1:8082`: `GET /healthz` says the process is up, and `GET /readyz` also checks Postgres. Postgres is published on `127.0.0.1:5434`. Compose publishes both on localhost only (the binary itself listens on all interfaces).
@@ -196,6 +197,34 @@ The card never reaches the shop (ADR 0038). The card inputs have no `name` and s
 - `PW_HEADED=1 make test-ui` opens the browser window. In VS Code the Playwright extension runs the same files.
 - The browser is the Chromium that Playwright 1.65.2 expects (build 1255) in `%LOCALAPPDATA%\ms-playwright` (`~/.cache/ms-playwright` on Linux and macOS). A run never downloads one, and `npx playwright install` is not part of the setup. If the build is missing, the run fails with Playwright's "Executable doesn't exist" message; install it once by hand.
 - `SHOP3_UI_ADMIN_KEY` overrides the stack's development admin key, which the order test uses to ship an order.
+
+### The cross-app journey
+
+The `cross-app` project (`test/ui/tests/cross-app/`) is acceptance scenario B5: one serial test that buys from the Bag page with a card Drizzle issued, then follows the purchase through Drizzle's dashboard and a day close. It skips itself unless `SHOP3_CROSS_APP=1`, so the shop's own suites stay green without Drizzle. What it proves that neither repo's suite can: each of those fakes the other side, and here the card the issuer made is the card the shop's page tokenizes, and the hold, the clearing record and the posting are the real ones.
+
+1. Sign up on the dashboard with a per-run address.
+2. Issue a card and read its number. Drizzle's dashboard has no card page yet, so `drizzlectl card issue` does it, and the test asks accounts-api for the account ID (no dashboard page shows it).
+3. Fund it with `drizzlectl fund` (the dashboard has no Add funds yet).
+4. On the shop: size L of the Black Tee into the bag, the card and expiry into the Bag page, Pay. A fresh card can be declined until the issuer has seen it, so the test pays again from the same page for up to 90 seconds.
+5. The order page shows Paid.
+6. The dashboard shows one hold for that amount. Its reference is the lifecycle ID, which the test keeps to find the purchase in the clearing file.
+7. Wait until the order is shipped (the shop captures then), top up treasury (`drizzlectl treasury topup`, or a positive net blocks the day), and run `drizzlectl close-day`. The day must end `settled`.
+8. The network-sim clearing file of that date holds one purchase for the lifecycle; the dashboard no longer shows the hold and shows one purchase; a second `close-day` closes a later date, whose file holds nothing for the lifecycle, and the dashboard still shows one purchase. No count is global: other runs leave records in the same files.
+
+A second test in the same run checks that no request from the Bag page to the shop carried the card number or expiry, and that the card did go to the tokenizer, so the check could see it.
+
+Run it with `make test-cross-app` (or `SHOP3_CROSS_APP=1 npx playwright test --project=cross-app` in `test/ui`, with `PW_HEADED=1` to watch). It needs Drizzle's services and chain stacks up, treasury reachable by `drizzlectl`, and the shop started with `SHOP3_ACQUIRER=network-sim`, `SHOP3_ACQUIRER_URL` and `SHOP3_ACQUIRER_BROWSER_URL` set, the last one's origin in network-sim's CORS list.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SHOP3_UI_BASE_URL` | `http://localhost:8082` | The shop the browser opens |
+| `DRIZZLE_DASHBOARD_URL` | `http://localhost:8092` | Drizzle's dashboard |
+| `NETWORK_SIM_URL` | `http://localhost:8091` | network-sim as the browser reaches it; clearing files are read here, and `drizzlectl` gets it as `DRIZZLE_NETWORK_SIM_URL` unless that is set |
+| `DRIZZLE_ACCOUNTS_URL` | `http://127.0.0.1:8090` | accounts-api, for the account ID; `drizzlectl` reads the same variable |
+| `DRIZZLE_CTL` | `drizzlectl` | The command that runs `drizzlectl`: a program and arguments split on spaces, run without a shell, so no spaces in the path. Build it first (`go build -o bin/drizzlectl.exe ./apps/drizzlectl/cmd/drizzlectl` in Drizzle) |
+| `SHOP3_UI_SECRET_FILE` | unset | A file the test writes the issued card number to, owner-only, for the P4 scan |
+
+The card number never goes into a log line or an error message: failures are scrubbed of long digit runs. The test leaves `SHOP3_UI_SECRET_FILE` in place, because the Go scan must read it after the journey; `make test-cross-app` creates the file, runs the journey, runs `TestP4_CrossAppRun_ShopLogsHoldNoIssuedCard` over the logs of the Compose project in `SHOP3_E2E_COMPOSE_PROJECT` (skipped, with a message, when that is unset), and removes the file. The scan reads the file only when its mode is owner-only; Windows keeps no such bits, so the mode check runs elsewhere only. `TestP4_LogScan_CoversIssuedCard` shows a copy of the card planted in a log line fails the scan. Each run issues a new card and leaves a hold on network-sim and a few rows on Drizzle, so use a stack you can throw away.
 
 ## The mock acquirer
 

@@ -38,3 +38,4 @@ contracts/cache/
 test/ui/node_modules/
 test/ui/test-results/
 test/ui/playwright-report/
+test/ui/.issued-card
