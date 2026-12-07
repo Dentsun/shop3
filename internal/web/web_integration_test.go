@@ -81,7 +81,20 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 	if strings.Index(body, orderID(100)) > strings.Index(body, orderID(25)) || strings.Index(body, orderID(25)) > strings.Index(body, orderID(7)) {
 		t.Error("orders are not newest first")
 	}
-	for name, page := range map[string]string{"/": body} {
+	// The order page reads its own explicit columns, so it can show no more than the list does.
+	orderPage := httptest.NewRecorder()
+	h.ServeHTTP(orderPage, httptest.NewRequest(http.MethodGet, "/orders/"+orderID(100), nil))
+	if orderPage.Code != http.StatusOK || !strings.Contains(orderPage.Body.String(), "<span>Stamp × 1</span><span>1.50 USDC</span>") {
+		t.Errorf("GET /orders/%s: %d %s", orderID(100), orderPage.Code, orderPage.Body)
+	}
+	goodsPage := httptest.NewRecorder()
+	h.ServeHTTP(goodsPage, httptest.NewRequest(http.MethodGet, "/orders/"+orderID(1), nil))
+	missing := httptest.NewRecorder()
+	h.ServeHTTP(missing, httptest.NewRequest(http.MethodGet, "/orders/"+orderID(999), nil))
+	if missing.Code != http.StatusNotFound {
+		t.Errorf("unknown order: %d, want 404", missing.Code)
+	}
+	for name, page := range map[string]string{"/": body, "order " + orderID(100): orderPage.Body.String(), "order " + orderID(1): goodsPage.Body.String()} {
 		page = strings.ReplaceAll(page, "/static/tokens.css", "") // the design tokens stylesheet, not a payment token
 		for _, leaked := range []string{deliverTo, approvalCode, "cs_1", "Authorization", "token"} {
 			if strings.Contains(page, leaked) {

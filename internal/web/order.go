@@ -1,0 +1,91 @@
+package web
+
+import (
+	"encoding/json"
+	"fmt"
+
+	"github.com/a-h/templ"
+
+	"github.com/Dentsun/shop3/internal/db"
+)
+
+// orderPage is one order: its lines, total and where it is in its life.
+type orderPage struct {
+	ID     string
+	NFT    bool
+	Status string // as stored
+	Lines  []orderLine
+	Total  string
+	Refund string // the amount sent back, with a minus sign, once the order is refunded
+}
+
+type orderLine struct{ Name, Amount string }
+
+// pageItem reads either kind of stored order line: goods carry unit_amount in cents, NFTs unit_amount_base.
+type pageItem struct {
+	Name           string `json:"name"`
+	Quantity       int    `json:"quantity"`
+	UnitAmount     *int64 `json:"unit_amount"`
+	UnitAmountBase *int64 `json:"unit_amount_base"`
+}
+
+func newOrderPage(o db.GetOrderForPageRow) (orderPage, error) {
+	var items []pageItem
+	if err := json.Unmarshal(o.Items, &items); err != nil {
+		return orderPage{}, fmt.Errorf("decode order %s items: %w", o.ID, err)
+	}
+	p := orderPage{ID: o.ID, NFT: o.Kind == "nft", Status: o.Status, Total: total(o.TotalMinor, o.TotalBase)}
+	for _, it := range items {
+		q := int64(it.Quantity)
+		var amount string
+		switch {
+		case it.UnitAmount != nil:
+			amount = usd(*it.UnitAmount * q)
+		case it.UnitAmountBase != nil:
+			amount = usdc(*it.UnitAmountBase * q)
+		}
+		p.Lines = append(p.Lines, orderLine{Name: fmt.Sprintf("%s × %d", it.Name, it.Quantity), Amount: amount})
+	}
+	if o.Status == "refunded" {
+		p.Refund = minus(p.Total) // refunds are always of the whole total
+	}
+	return p, nil
+}
+
+// Live is true while the order's status can still change on its own, so the page keeps polling it.
+func (o orderPage) Live() bool { return o.Status == "paid" || o.Status == "refunding" }
+
+// Steps is the order's progress line, or nil when the order left the normal path; Exception then names where it is.
+func (o orderPage) Steps() []step {
+	last := "Shipped"
+	if o.NFT {
+		last = "Delivered"
+	}
+	switch o.Status {
+	case "paid":
+		soon := "Shipping soon"
+		if o.NFT {
+			soon = "Delivery soon"
+		}
+		return []step{{"Paid", true}, {soon, false}}
+	case "shipped", "delivered":
+		return []step{{"Paid", true}, {last, true}}
+	}
+	return nil
+}
+
+// Poll makes the status line refresh itself every 2 seconds while the order can still move.
+func (o orderPage) Poll() templ.Attributes {
+	if !o.Live() {
+		return nil
+	}
+	return templ.Attributes{"hx-get": "/orders/" + o.ID, "hx-select": "#status", "hx-swap": "outerHTML", "hx-trigger": "every 2s"}
+}
+
+// Exception is the status word of an order off the normal path.
+func (o orderPage) Exception() status { return orderStatus(o.Status) }
+
+type step struct {
+	Word string
+	Done bool
+}

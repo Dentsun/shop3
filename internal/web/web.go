@@ -1,11 +1,12 @@
 // Package web serves the shop's read-only pages: the front page with the most recent orders refreshed by htmx, the
-// shop grid and a product (ADR 0029, ADR 0036). The pages have no forms, no login and show no token, key,
+// shop grid, a product and an order (ADR 0029, ADR 0036). The pages have no forms, no login and show no token, key,
 // payer or delivery data (P4).
 package web
 
 import (
 	"context"
 	"embed"
+	"errors"
 	"io/fs"
 	"log/slog"
 	"mime"
@@ -13,6 +14,7 @@ import (
 	"strings"
 
 	"github.com/a-h/templ"
+	"github.com/jackc/pgx/v5"
 
 	"github.com/Dentsun/shop3/internal/catalog"
 	"github.com/Dentsun/shop3/internal/db"
@@ -36,7 +38,7 @@ type Deps struct {
 	DB      db.DBTX
 }
 
-// New returns the pages in front of d.API: `GET /`, `/shop`, `/products/{id}` and `/static/...` are
+// New returns the pages in front of d.API: `GET /`, `/shop`, `/products/{id}`, `/orders/{id}` and `/static/...` are
 // the pages', and every other request goes to d.API unchanged. A plain switch, not a ServeMux, so the API never sees
 // a path cleaned or redirected (ADR 0033).
 func New(d Deps) http.Handler {
@@ -45,7 +47,7 @@ func New(d Deps) http.Handler {
 	assets, _ := fs.Sub(static, "static")
 	files := secure(http.StripPrefix("/static/", http.FileServerFS(assets)))
 	home, shop := secure(http.HandlerFunc(d.home)), secure(http.HandlerFunc(d.shop))
-	product := secure(http.HandlerFunc(d.product))
+	product, order := secure(http.HandlerFunc(d.product)), secure(http.HandlerFunc(d.order))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		read := r.Method == http.MethodGet || r.Method == http.MethodHead
 		switch {
@@ -55,6 +57,8 @@ func New(d Deps) http.Handler {
 			shop.ServeHTTP(w, r)
 		case read && strings.HasPrefix(r.URL.Path, "/products/"):
 			product.ServeHTTP(w, r)
+		case read && strings.HasPrefix(r.URL.Path, "/orders/"):
+			order.ServeHTTP(w, r)
 		case read && strings.HasPrefix(r.URL.Path, "/static/"):
 			files.ServeHTTP(w, r)
 		default:
@@ -122,6 +126,24 @@ func (d Deps) product(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render(w, r, productView(p))
+}
+
+func (d Deps) order(w http.ResponseWriter, r *http.Request) {
+	row, err := db.New(d.DB).GetOrderForPage(r.Context(), strings.TrimPrefix(r.URL.Path, "/orders/"))
+	if errors.Is(err, pgx.ErrNoRows) {
+		http.Error(w, "No such order. Check the order ID on the front page.", http.StatusNotFound)
+		return
+	}
+	if err != nil {
+		d.fail(w, r, err)
+		return
+	}
+	p, err := newOrderPage(row)
+	if err != nil {
+		d.fail(w, r, err)
+		return
+	}
+	render(w, r, orderView(p))
 }
 
 func render(w http.ResponseWriter, r *http.Request, c templ.Component) {
