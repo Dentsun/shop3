@@ -92,7 +92,7 @@ func assertFrame(t *testing.T, body string) {
 		`href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2"`,
 		`href="/static/fonts/JetBrainsMonoVariable.woff2" as="font" type="font/woff2"`,
 		"TESTNET ONLY · NO REAL MONEY",
-		`<a href="/#orders">Orders</a>`,
+		`<div class="bar-end"><a href="/bag">Bag (`,
 	)
 	if strings.Contains(body, "style=") || strings.Contains(body, "<style") {
 		t.Error("page has an inline style, which the Content-Security-Policy blocks")

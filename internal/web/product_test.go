@@ -31,7 +31,7 @@ func TestProductPage_SizesFromCatalog(t *testing.T) {
 	}
 }
 
-func TestProductPage_SizesAndNoBag(t *testing.T) {
+func TestProductPage_SizesAndAddToBag(t *testing.T) {
 	rec, body := get(t, newHandler(), "/products/tee-black-m")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("GET /products/tee-black-m: %d", rec.Code)
@@ -47,9 +47,9 @@ func TestProductPage_SizesAndNoBag(t *testing.T) {
 	if strings.Index(body, ">S</a>") > strings.Index(body, ">M</a>") || strings.Index(body, ">M</a>") > strings.Index(body, ">L</a>") {
 		t.Error("sizes are not in S, M, L order")
 	}
-	if strings.Contains(body, "Add to bag") || strings.Contains(body, "Bag (") {
-		t.Error("page offers a bag the shop does not have")
-	}
+	// Goods add the product of the size on show; the form posts only the product and a fresh key.
+	assertContains(t, body, `<form method="post" action="/bag"><input type="hidden" name="product_id" value="tee-black-m"> <input type="hidden" name="key" value="pk_`,
+		`<button type="submit" class="btn">Add to bag</button>`)
 
 	_, cap := get(t, newHandler(), "/products/cap-black")
 	if strings.Contains(cap, `class="sizes"`) {
@@ -57,6 +57,9 @@ func TestProductPage_SizesAndNoBag(t *testing.T) {
 	}
 	_, nft := get(t, newHandler(), "/products/stamp-03")
 	assertContains(t, nft, `<div class="art-nft"><span class="stamp stamp-3"></span></div>`, "1.50 USDC", `href="/shop?kind=nfts&amp;sort=name"`)
+	if strings.Contains(nft, "Add to bag") {
+		t.Error("an NFT offers the bag; NFTs are sold over x402 only")
+	}
 
 	if rec, _ := get(t, newHandler(), "/products/nope"); rec.Code != http.StatusNotFound {
 		t.Errorf("unknown product: %d, want 404", rec.Code)

@@ -83,6 +83,7 @@ type homePage struct {
 	Receipt     receipt
 	Ticker      string
 	Orders      []orderRow
+	Bag         int
 }
 
 type door struct {

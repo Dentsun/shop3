@@ -17,6 +17,8 @@ type productPage struct {
 	Title   string // the name without its size, when the catalog lists one
 	Back    string // the shop page this product is listed on
 	Sizes   []sizeTile
+	AddKey  string // the idempotency key of the Add to bag form, new at each render
+	Bag     int
 }
 
 type sizeTile struct {

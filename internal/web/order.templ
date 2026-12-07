@@ -3,7 +3,7 @@ package web
 // orderView is one order. Status is plain text: a progress line on the normal path, one named word off it. The status
 // and the lines refresh together, so a refund line appears with the word "Refunded".
 templ orderView(o orderPage) {
-	@layout("Order · Shop3", backNav("Keep shopping", "/shop")) {
+	@layout("Order · Shop3", backNav("Keep shopping", "/shop"), o.Bag) {
 		<main class="order">
 			<div class="stack-8">
 				<span class="eyebrow">ORDER</span>

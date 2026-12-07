@@ -1,0 +1,69 @@
+package web
+
+import "strconv"
+
+// bagView is the Bag page (ADR 0037, ADR 0038). The card inputs have no name and sit in no form: static/bag.js sends
+// the card to the acquirer and puts only the token into the pay form, which then submits. Without JavaScript the Pay
+// button stays disabled.
+templ bagView(b bagPage) {
+	@layout("Bag · Shop3", backNav("Keep shopping", shopQuery{Kind: kindGoods, Sort: sortName, Show: shopPageSize}.URL()), b.Bag) {
+		<main class="wrap bag">
+			<h1 class="title">Bag</h1>
+			for _, n := range b.Notices {
+				<p class="notice" role="status">{ n }</p>
+			}
+			if len(b.Lines) == 0 {
+				<p class="muted">Your bag is empty.</p>
+			} else {
+				<div class="bag-row">
+					<section class="bag-lines">
+						for _, l := range b.Lines {
+							<div class="bag-line">
+								<div class="art-goods"><span class="eyebrow">{ l.Label }</span></div>
+								<div class="stack-8">
+									<span>{ l.Name }</span>
+									<span class="muted">{ l.Price } · Quantity { strconv.Itoa(l.Quantity) }</span>
+								</div>
+								<form method="post" action="/bag/remove">
+									<input type="hidden" name="product_id" value={ l.ProductID }/>
+									<input type="hidden" name="key" value={ l.RemoveKey }/>
+									<button type="submit" class="link">Remove</button>
+								</form>
+							</div>
+						}
+					</section>
+					<aside class="bag-sum">
+						<section class="lines">
+							<div><span>Subtotal</span><span>{ b.Total }</span></div>
+							<div><span>Shipping</span><span>Free</span></div>
+							<div class="sum"><span>Total</span><span>{ b.Total }</span></div>
+						</section>
+						if b.Ready {
+							<div
+								id="card"
+								class="stack-12"
+								data-acquirer-base={ b.AcquirerBase }
+								data-session={ b.SessionID }
+								data-merchant={ b.Merchant }
+								data-amount-minor={ strconv.FormatInt(b.AmountMinor, 10) }
+								data-currency={ b.Currency }
+							>
+								<label class="field"><span class="label">Card number</span><input id="card-number" autocomplete="cc-number" inputmode="numeric"/></label>
+								<label class="field"><span class="label">Expiry</span><input id="card-expiry" autocomplete="cc-exp" placeholder="MM/YY"/></label>
+								<p id="card-error" class="neg" role="alert" hidden></p>
+								<button id="pay" type="button" class="btn" disabled>Pay { b.Total }</button>
+								<noscript><p class="neg">Paying by card needs JavaScript. Turn it on to pay.</p></noscript>
+							</div>
+							<form id="pay-form" method="post" action="/bag/pay">
+								<input type="hidden" name="token" value=""/>
+								<input type="hidden" name="key" value={ b.PayKey }/>
+							</form>
+						}
+						<p class="note">Paid with a one-time card token. The shop never sees the card number.</p>
+					</aside>
+				</div>
+				<script src="/static/bag.js" defer></script>
+			}
+		</main>
+	}
+}

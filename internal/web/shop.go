@@ -68,6 +68,7 @@ type shopPage struct {
 	Query shopQuery
 	Items []productRow
 	Total int
+	Bag   int
 }
 
 // newShopPage sorts and cuts the kind's products.
