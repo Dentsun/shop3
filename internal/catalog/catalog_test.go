@@ -3,6 +3,7 @@ package catalog
 import (
 	"errors"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 )
@@ -105,6 +106,57 @@ func TestParse_AcceptsAValidFile(t *testing.T) {
 	}
 	if len(got) != 2 || got[0].Currency() != "usd" || got[1].Currency() != "usdc" {
 		t.Fatalf("got %+v", got)
+	}
+}
+
+func TestCatalog_ParseSizes_Goods(t *testing.T) {
+	const nftOK = "  - id: n-1\n    kind: nft\n    name: N\n    description: d\n    category: c\n    price_base: 1000000\n"
+	got, err := Parse(strings.NewReader("products:\n" + goodsOK + "    sizes: [S, M, L]\n" + nftOK))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := []string{"S", "M", "L"}; !slices.Equal(got[0].Sizes, want) || len(got[1].Sizes) != 0 {
+		t.Fatalf("sizes %v and %v, want %v and none", got[0].Sizes, got[1].Sizes, want)
+	}
+	for name, sizes := range map[string]string{
+		"ten entries":         "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10]",
+		"an 8-character size": "[12345678]",
+	} {
+		if _, err := Parse(strings.NewReader("products:\n" + goodsOK + "    sizes: " + sizes + "\n")); err != nil {
+			t.Errorf("%s: %v", name, err)
+		}
+	}
+}
+
+func TestCatalog_ParseRejectsBadSizes(t *testing.T) {
+	nft := strings.Replace(strings.Replace(goodsOK, "kind: goods", "kind: nft", 1), "price_minor", "price_base", 1)
+	cases := []struct{ name, item, sizes string }{
+		{"duplicate", goodsOK, "[M, M]"},
+		{"empty entry", goodsOK, `["M", ""]`},
+		{"too long", goodsOK, "[123456789]"},
+		{"eleven entries", goodsOK, "[1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11]"},
+		{"on an nft", nft, "[M]"},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Parse(strings.NewReader("products:\n" + tc.item + "    sizes: " + tc.sizes + "\n"))
+			if err == nil || !strings.Contains(err.Error(), "sizes") {
+				t.Fatalf("got %v, want an error about sizes", err)
+			}
+		})
+	}
+}
+
+func TestEmbeddedCatalog_SizedGoodsKeepTheirSize(t *testing.T) {
+	products, err := Embedded()
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string][]string{"tee-black-m": {"M"}, "tee-black-l": {"L"}, "tee-navy-s": {"S"}, "hoodie-red-s": {"S"}, "cap-black": nil, "socks-black-3": nil}
+	for _, p := range products {
+		if w, ok := want[p.ID]; ok && !slices.Equal(p.Sizes, w) {
+			t.Errorf("%s sizes %v, want %v", p.ID, p.Sizes, w)
+		}
 	}
 }
 

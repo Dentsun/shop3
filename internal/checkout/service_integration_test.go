@@ -5,6 +5,7 @@ package checkout_test
 import (
 	"context"
 	"errors"
+	"reflect"
 	"sync"
 	"testing"
 	"time"
@@ -254,4 +255,39 @@ func inTx(ctx context.Context, pool *pgxpool.Pool, fn func(pgx.Tx) (checkout.Ses
 		return checkout.Session{}, err
 	}
 	return s, tx.Commit(ctx)
+}
+
+// P5: sizes are catalog data, not session data. Editing them (or dropping them) leaves an open session as it was.
+func TestCatalog_SizeEditLeavesOpenSessionAlone(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.New(t)
+	svc := checkout.NewService(clock.NewFake(time.Date(2026, 12, 7, 12, 0, 0, 0, time.UTC)), "SHOP30000000001", "mock")
+	store := catalog.NewStore(pool)
+	tee := func(sizes ...string) catalog.Product {
+		return catalog.Product{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "tee", Category: "tees", PriceMinor: price(3500), Sizes: sizes}
+	}
+	if err := store.Seed(ctx, []catalog.Product{tee("M")}); err != nil {
+		t.Fatal(err)
+	}
+	s, err := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "tee-black-m", Quantity: 2}})
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	want, err := svc.Get(ctx, pool, s.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, sizes := range [][]string{{"S", "M", "L"}, nil} {
+		if err := store.Seed(ctx, []catalog.Product{tee(sizes...)}); err != nil {
+			t.Fatal(err)
+		}
+		if p, err := store.Get(ctx, "tee-black-m"); err != nil || len(p.Sizes) != len(sizes) {
+			t.Fatalf("the seed did not change the sizes: %v, %v", p.Sizes, err)
+		}
+		got, err := svc.Get(ctx, pool, s.ID)
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("session changed with the sizes:\n got %+v\nwant %+v\nerr %v", got, want, err)
+		}
+	}
 }

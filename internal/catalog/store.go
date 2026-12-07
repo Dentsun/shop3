@@ -40,6 +40,7 @@ func (s *Store) Seed(ctx context.Context, products []Product) error {
 		err := q.UpsertProduct(ctx, db.UpsertProductParams{
 			ID: p.ID, Kind: p.Kind, Name: p.Name, Description: p.Description, Category: p.Category,
 			Image: p.Image, PriceMinor: p.PriceMinor, PriceBase: p.PriceBase,
+			Sizes: append([]string{}, p.Sizes...), // a nil slice would be NULL, and the column is not null
 		})
 		if err != nil {
 			return fmt.Errorf("seed %s: %w", p.ID, err)
@@ -96,6 +97,6 @@ func GetIn(ctx context.Context, q db.DBTX, id string) (Product, error) {
 func fromRow(r db.Product) Product {
 	return Product{
 		ID: r.ID, Kind: r.Kind, Name: r.Name, Description: r.Description, Category: r.Category,
-		Image: r.Image, PriceMinor: r.PriceMinor, PriceBase: r.PriceBase,
+		Image: r.Image, PriceMinor: r.PriceMinor, PriceBase: r.PriceBase, Sizes: r.Sizes,
 	}
 }

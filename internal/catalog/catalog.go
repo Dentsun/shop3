@@ -8,6 +8,7 @@ import (
 	"fmt"
 	"io"
 	"regexp"
+	"slices"
 	"unicode/utf8"
 
 	"go.yaml.in/yaml/v3"
@@ -22,6 +23,8 @@ const (
 const (
 	maxIDLength    = 64
 	maxQueryLength = 100
+	maxSizes       = 10
+	maxSizeLength  = 8
 )
 
 var (
@@ -46,6 +49,8 @@ type Product struct {
 	Image       string `yaml:"image"`
 	PriceMinor  *int64 `yaml:"price_minor"` // USD cents, goods only
 	PriceBase   *int64 `yaml:"price_base"`  // USDC base units, NFTs only
+	// Sizes the product is sold in, in display order. Goods only; empty means no size choice.
+	Sizes []string `yaml:"sizes"`
 }
 
 // Currency is "usd" for goods and "usdc" for NFTs.
@@ -177,6 +182,26 @@ func validate(p Product) error {
 		}
 	default:
 		return fmt.Errorf("kind %q is not goods or nft", p.Kind)
+	}
+	return validateSizes(p)
+}
+
+func validateSizes(p Product) error {
+	switch {
+	case len(p.Sizes) == 0:
+		return nil
+	case p.Kind == KindNFT:
+		return errors.New("sizes are for goods only")
+	case len(p.Sizes) > maxSizes:
+		return fmt.Errorf("sizes has %d entries, at most %d", len(p.Sizes), maxSizes)
+	}
+	for i, s := range p.Sizes {
+		if n := utf8.RuneCountInString(s); n == 0 || n > maxSizeLength {
+			return fmt.Errorf("sizes entry %q must be 1 to %d characters", s, maxSizeLength)
+		}
+		if slices.Contains(p.Sizes[:i], s) {
+			return fmt.Errorf("sizes has %q twice", s)
+		}
 	}
 	return nil
 }

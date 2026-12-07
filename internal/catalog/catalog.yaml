@@ -4,66 +4,77 @@ products:
     name: Black Tee (M)
     description: Plain black cotton tee, medium.
     category: tees
+    sizes: [M]
     price_minor: 3500
   - id: tee-black-l
     kind: goods
     name: Black Tee (L)
     description: Plain black cotton tee, large.
     category: tees
+    sizes: [L]
     price_minor: 3500
   - id: tee-white-m
     kind: goods
     name: White Tee (M)
     description: Plain white cotton tee, medium.
     category: tees
+    sizes: [M]
     price_minor: 3200
   - id: tee-grey-l
     kind: goods
     name: Grey Tee (L)
     description: Soft grey cotton tee, large.
     category: tees
+    sizes: [L]
     price_minor: 3200
   - id: tee-navy-s
     kind: goods
     name: Navy Tee (S)
     description: Navy cotton tee with a relaxed fit, small.
     category: tees
+    sizes: [S]
     price_minor: 3400
   - id: tee-green-m
     kind: goods
     name: Green Tee (M)
     description: Forest green cotton tee, medium.
     category: tees
+    sizes: [M]
     price_minor: 3600
   - id: hoodie-black-m
     kind: goods
     name: Black Hoodie (M)
     description: Heavy black fleece hoodie with a front pocket, medium.
     category: hoodies
+    sizes: [M]
     price_minor: 5500
   - id: hoodie-black-l
     kind: goods
     name: Black Hoodie (L)
     description: Heavy black fleece hoodie with a front pocket, large.
     category: hoodies
+    sizes: [L]
     price_minor: 5500
   - id: hoodie-grey-m
     kind: goods
     name: Grey Zip Hoodie (M)
     description: Light grey zip hoodie in brushed cotton, medium.
     category: hoodies
+    sizes: [M]
     price_minor: 6000
   - id: hoodie-navy-l
     kind: goods
     name: Navy Hoodie (L)
     description: Navy pullover hoodie with a drawstring hood, large.
     category: hoodies
+    sizes: [L]
     price_minor: 5200
   - id: hoodie-red-s
     kind: goods
     name: Red Hoodie (S)
     description: Brick red pullover hoodie, small.
     category: hoodies
+    sizes: [S]
     price_minor: 4800
   - id: cap-black
     kind: goods

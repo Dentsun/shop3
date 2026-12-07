@@ -114,4 +114,5 @@ type Product struct {
 	PriceMinor  *int64
 	PriceBase   *int64
 	Active      bool
+	Sizes       []string
 }
