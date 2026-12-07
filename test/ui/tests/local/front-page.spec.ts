@@ -31,10 +31,11 @@ test.describe('ui: front page lists the catalog and the recent orders', () => {
     await expect(page).toHaveURL(`/orders/${id}`);
   });
 
-  test('the top bar links to the order list', async ({ page }) => {
+  test('the top bar links to the bag', async ({ page }) => {
     await page.goto('/shop');
-    await page.locator('.bar-end a', { hasText: 'Orders' }).click();
-    await expect(page).toHaveURL(/\/#orders$/);
-    await expect(page.locator('#orders')).toBeVisible();
+    await expect(page.locator('.bar-end a')).toHaveText('Bag (0)');
+    await page.locator('.bar-end a').click();
+    await expect(page).toHaveURL(/\/bag$/);
+    await expect(page.getByRole('heading', { level: 1 })).toHaveText('Bag');
   });
 });

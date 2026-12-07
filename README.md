@@ -169,7 +169,23 @@ Four switches make the shop misbehave on purpose, so a buyer's defences can be t
 
 ## The page
 
-The shop has read-only pages in the shared design system (ADR 0036): `GET /` is the front page, with the 20 newest orders under it refreshed every 2 seconds with htmx; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product; `/orders/{id}` is one order, whose status line refreshes until it settles. They have no forms and no login, and they show no token, key, payer or delivery data. They are built with `templ` (the generated `internal/web/*_templ.go` files are committed; `make gen` rebuilds them). htmx 2.0.11, the design tokens and the Inter and JetBrains Mono fonts (SIL OFL 1.1, licences beside them) are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADR 0029, ADR 0036). Anyone who can reach the shop can read them, so they are for a local or demo network. There is no bag yet: agents buy through the API. ADR 0033 explains how the pages sit in front of the API.
+The shop has pages in the shared design system (ADR 0036): `GET /` is the front page, with the 20 newest orders under it refreshed every 2 seconds with htmx; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from by card. There is no login, and the pages show no token, key, payer or delivery data. They are built with `templ` (the generated `internal/web/*_templ.go` files are committed; `make gen` rebuilds them). htmx 2.0.11, the design tokens and the Inter and JetBrains Mono fonts (SIL OFL 1.1, licences beside them) are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADR 0029, ADR 0036). Anyone who can reach the shop can read them, so they are for a local or demo network. ADR 0033 explains how the pages sit in front of the API.
+
+### The bag
+
+A visitor's bag is the open checkout session of their page session (ADR 0037), so the catalog sets every price and total, as for any checkout. The page session is a row of `page_sessions` and a cookie, `shop3_page`, holding the session's ID and an HMAC of it keyed with `SHOP3_PAGE_KEY`: `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when `SHOP3_PUBLIC_URL` is https. A missing or tampered cookie is an empty bag; only a `POST` makes a page session, never a `GET`.
+
+| Route | Does |
+| --- | --- |
+| `GET /bag` | The bag: its lines, total and the card form. A bag left 15 minutes without a change is cleared, and the page says so |
+| `GET /bag/quote` | JSON bounds for the card token: `merchant_id`, `checkout_session_id`, `amount_minor`, `currency` and `expires_at` (the shop's clock plus 4 minutes). `409 not_ready` for an empty bag |
+| `POST /bag` | Form `product_id`, `key`: one more of a goods product. 303 to `/bag` |
+| `POST /bag/remove` | Form `product_id`, `key`: drops that product's line. 303 to `/bag` |
+| `POST /bag/pay` | Form `token`, `key`: the same payment step as the complete API route. Approved: 303 to the order. Declined or refused: the bag again with a sentence, still open for another card |
+
+Every `POST` carries a hidden `key`, made at each render, and runs once per key with the caller `page` (ADR 0021); a repeat replays the first answer. `http.CrossOriginProtection` refuses a cross-site `POST` with 403, and the cookie's `SameSite=Strict` keeps it off cross-site requests. Any form field outside the route's own is a 400, so no shop route takes a card field.
+
+The card never reaches the shop (ADR 0038). The card inputs have no `name` and sit in no form. `static/bag.js` asks `/bag/quote` for the bounds, clears the inputs, posts the card to the acquirer's `payment_tokens` with a new `Idempotency-Key` per click, and puts only the token into the pay form. With the mock that call goes to `/mock-acquirer` on the shop's own origin; with `network-sim` it goes to `SHOP3_ACQUIRER_BROWSER_URL`, whose origin the Bag page's `connect-src` names. Without JavaScript the page says the card step needs it. Page errors are logged as fixed codes, never with a form value, the cookie, a key or a token.
 
 ### Browser tests
 
@@ -185,7 +201,7 @@ The shop has read-only pages in the shared design system (ADR 0036): `GET /` is 
 
 With `SHOP3_ACQUIRER=mock` (the default) the shop serves an acquirer under `/mock-acquirer`, so it runs with nothing else installed. The contract is [`internal/api/acquirer.openapi.yaml`](internal/api/acquirer.openapi.yaml), a copy of the one in `drizzle-and-pour` (ADR 0014). Five POST operations: `/mock-acquirer/v1/acquirer/payment_tokens` (the payer swaps a card for a one-time token; no key), then `authorizations`, `reversals`, `captures` and `refunds` (the shop, with `Authorization: Bearer <SHOP3_ACQUIRER_API_KEY>`). Every call needs an `Idempotency-Key`. Amounts are cents (`amount_minor`) and the currency is uppercase.
 
-The shop calls its own mock through its handler in process, not over a socket (ADR 0023); the same handler stays mounted at `/mock-acquirer` for payers, who get their token there.
+The shop calls its own mock through its handler in process, not over a socket (ADR 0023); the same handler stays mounted at `/mock-acquirer` for payers, who get their token there. The Bag page's script calls its `payment_tokens` there too, on the shop's own origin, so the mock needs no CORS.
 
 Test cards, one per rule. A decline is `200` with `approved: false`; a refused token is `422 token_rejected`.
 
@@ -292,6 +308,8 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_MCC` | `5651` | The merchant category code, four digits, published by `GET /v1/merchant` |
 | `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider. `network-sim` makes the shop call Drizzle's simulated network at `SHOP3_ACQUIRER_URL` and mount no `/mock-acquirer` ([how](#against-network-sim), ADR 0034) |
 | `SHOP3_ACQUIRER_URL` | none | `network-sim`'s base URL, before `/v1/acquirer` (for example `http://127.0.0.1:8091`). Required with `SHOP3_ACQUIRER=network-sim`, http or https; ignored for the mock. Never logged |
+| `SHOP3_ACQUIRER_BROWSER_URL` | `SHOP3_ACQUIRER_URL` | Where the Bag page's script sends the card with `network-sim`, when the browser reaches it by another name than the shop does (Compose, k3s). Same checks as `SHOP3_ACQUIRER_URL`; the shop warns at start when it is unset. Ignored for the mock. Never logged |
+| `SHOP3_PAGE_KEY` | none | Signs the Bag page's cookie. Required, at least 32 characters; the shop refuses to start without it. `env.example` and Compose carry a development value, to be replaced for anything but local use. Never logged |
 | `SHOP3_ACQUIRER_API_KEY` | a development value | The shop's merchant API key at the acquirer. The mock accepts it, and so does `network-sim`'s default setup (merchant `SHOP30000000001`). Never logged |
 | `SHOP3_ADMIN_KEY` | none | Bearer key for the ship and refund routes and the test hazard routes. Empty: they answer 401 to everyone. Never logged |
 | `SHOP3_SHIP_DELAY` | `10` | Whole seconds a paid goods order waits before the shop ships it |

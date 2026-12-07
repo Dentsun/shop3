@@ -28,7 +28,7 @@ ADR 0029 made the page read-only. ADR 0036 said a bag, a session cookie and CSRF
 
 - A tampered or unknown cookie starts with an empty bag. The old bag's row stays in the database.
 - Nothing purges `page_sessions` yet, so the table grows with each visitor who adds to a bag. A purge is a follow-up.
-- `SHOP3_PAGE_KEY` is required. The development value appears only in the example env file, and a hosted setup must refuse it (a later task).
+- `SHOP3_PAGE_KEY` is required. The development value appears only in the example env file and the Compose file (Compose does not read the example file, and the shop will not start without a key), and a hosted setup must refuse it (a later task).
 - The cookie's `Secure` flag follows `SHOP3_PUBLIC_URL`, not the request. The hosted shop sits behind a proxy that ends TLS, so the shop never sees TLS on its own requests.
 - The page logs error codes only, never the cookie, the key or a token.
 
