@@ -21,7 +21,7 @@ func TestOrderView_StatusLineMoneyOutAndPolling(t *testing.T) {
 	assertFrame(t, paid)
 	assertContains(t, paid,
 		`<h1 class="display">Thank you.</h1>`, `<code class="muted">ord_9</code>`,
-		`<div id="status" class="steps" hx-get="/orders/ord_9" hx-select="#status" hx-swap="outerHTML" hx-trigger="every 2s">`,
+		`<div id="live" class="live" hx-get="/orders/ord_9" hx-select="#live" hx-swap="outerHTML" hx-trigger="every 2s"><div class="steps">`,
 		`<span class="done">Paid</span><span class="rule"></span> <span class="muted">Shipping soon</span>`,
 		"<span>Black Tee (M) × 2</span><span>$70.00</span>", "<span>Grey Wool Socks × 1</span><span>$9.00</span>",
 		`<div class="sum"><span>Total</span><span>$79.00</span></div>`,

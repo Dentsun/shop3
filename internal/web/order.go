@@ -74,12 +74,12 @@ func (o orderPage) Steps() []step {
 	return nil
 }
 
-// Poll makes the status line refresh itself every 2 seconds while the order can still move.
+// Poll makes the status line and the lines refresh themselves every 2 seconds while the order can still move.
 func (o orderPage) Poll() templ.Attributes {
 	if !o.Live() {
 		return nil
 	}
-	return templ.Attributes{"hx-get": "/orders/" + o.ID, "hx-select": "#status", "hx-swap": "outerHTML", "hx-trigger": "every 2s"}
+	return templ.Attributes{"hx-get": "/orders/" + o.ID, "hx-select": "#live", "hx-swap": "outerHTML", "hx-trigger": "every 2s"}
 }
 
 // Exception is the status word of an order off the normal path.

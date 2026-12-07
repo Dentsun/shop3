@@ -1,6 +1,7 @@
 package web
 
-// orderView is one order. Status is plain text: a progress line on the normal path, one named word off it.
+// orderView is one order. Status is plain text: a progress line on the normal path, one named word off it. The status
+// and the lines refresh together, so a refund line appears with the word "Refunded".
 templ orderView(o orderPage) {
 	@layout("Order · Shop3", backNav("Keep shopping", "/shop")) {
 		<main class="order">
@@ -9,31 +10,33 @@ templ orderView(o orderPage) {
 				<h1 class="display">Thank you.</h1>
 				<code class="muted">{ o.ID }</code>
 			</div>
-			<div id="status" class="steps" { o.Poll()... }>
-				if len(o.Steps()) > 0 {
-					for i, s := range o.Steps() {
-						if i > 0 {
-							<span class="rule"></span>
+			<div id="live" class="live" { o.Poll()... }>
+				<div class="steps">
+					if len(o.Steps()) > 0 {
+						for i, s := range o.Steps() {
+							if i > 0 {
+								<span class="rule"></span>
+							}
+							if s.Done {
+								<span class="done">{ s.Word }</span>
+							} else {
+								<span class="muted">{ s.Word }</span>
+							}
 						}
-						if s.Done {
-							<span class="done">{ s.Word }</span>
-						} else {
-							<span class="muted">{ s.Word }</span>
-						}
+					} else {
+						<span class={ "done", o.Exception().Tone }>{ o.Exception().Word }</span>
 					}
-				} else {
-					<span class={ "done", o.Exception().Tone }>{ o.Exception().Word }</span>
-				}
+				</div>
+				<section class="lines">
+					for _, l := range o.Lines {
+						<div><span>{ l.Name }</span><span>{ l.Amount }</span></div>
+					}
+					<div class="sum"><span>Total</span><span>{ o.Total }</span></div>
+					if o.Refund != "" {
+						<div><span>Refunded</span><span class="neg">{ o.Refund }</span></div>
+					}
+				</section>
 			</div>
-			<section class="lines">
-				for _, l := range o.Lines {
-					<div><span>{ l.Name }</span><span>{ l.Amount }</span></div>
-				}
-				<div class="sum"><span>Total</span><span>{ o.Total }</span></div>
-				if o.Refund != "" {
-					<div><span>Refunded</span><span class="neg">{ o.Refund }</span></div>
-				}
-			</section>
 			<a class="btn-outline" href="/shop">Continue shopping</a>
 		</main>
 	}
