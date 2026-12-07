@@ -189,10 +189,13 @@ func (d Deps) renderBag(w http.ResponseWriter, r *http.Request, status int, o ou
 			return
 		}
 	}
-	products, err := d.Catalog.Search(r.Context(), catalog.Filter{Kind: catalog.KindGoods})
-	if err != nil {
-		d.failCode(w, r, "bag_catalog")
-		return
+	var products []catalog.Product // only the lines' labels need the catalog, so an empty bag reads nothing
+	if len(s.Items) > 0 {
+		var err error
+		if products, err = d.Catalog.Search(r.Context(), catalog.Filter{Kind: catalog.KindGoods}); err != nil {
+			d.failCode(w, r, "bag_catalog")
+			return
+		}
 	}
 	b := newBagPage(s, products, d.AcquirerBase)
 	var lead []string

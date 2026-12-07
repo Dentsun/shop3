@@ -44,16 +44,21 @@ func TestLive_BagPay_NetworkSim(t *testing.T) {
 		t.Fatalf("Drizzle finding (cross-repo): the CORS preflight failed: %v", err)
 	}
 	_ = resp.Body.Close()
+	// Each check is its own, so one live run reports every mismatch.
+	if got := resp.Header.Get("Access-Control-Allow-Origin"); got != shopOrigin {
+		t.Errorf("Drizzle finding (cross-repo): preflight Access-Control-Allow-Origin is %q, want %s", got, shopOrigin)
+	}
 	allowed := strings.ToLower(resp.Header.Get("Access-Control-Allow-Headers"))
-	switch {
-	case resp.Header.Get("Access-Control-Allow-Origin") != shopOrigin:
-		t.Errorf("Drizzle finding (cross-repo): preflight Access-Control-Allow-Origin is %q, want %s", resp.Header.Get("Access-Control-Allow-Origin"), shopOrigin)
-	case !strings.Contains(allowed, "content-type") || !strings.Contains(allowed, "idempotency-key") || !strings.Contains(allowed, "traceparent"):
-		t.Errorf("Drizzle finding (cross-repo): preflight Access-Control-Allow-Headers is %q", allowed)
-	case !strings.Contains(strings.Join(resp.Header.Values("Vary"), ","), "Origin"):
+	for _, h := range []string{"content-type", "idempotency-key", "traceparent"} {
+		if !strings.Contains(allowed, h) {
+			t.Errorf("Drizzle finding (cross-repo): preflight Access-Control-Allow-Headers %q lacks %s", allowed, h)
+		}
+	}
+	if !strings.Contains(strings.Join(resp.Header.Values("Vary"), ","), "Origin") {
 		t.Errorf("Drizzle finding (cross-repo): preflight Vary %q does not name Origin", resp.Header.Values("Vary"))
-	case resp.Header.Get("Access-Control-Allow-Credentials") != "":
-		t.Errorf("Drizzle finding (cross-repo): preflight allows credentials")
+	}
+	if resp.Header.Get("Access-Control-Allow-Credentials") != "" {
+		t.Error("Drizzle finding (cross-repo): preflight allows credentials")
 	}
 
 	pool := dbtest.New(t)
