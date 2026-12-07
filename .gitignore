@@ -33,3 +33,8 @@ coverage.*
 # Foundry build output (builds run in the Docker image)
 contracts/out/
 contracts/cache/
+
+# Playwright UI tests (ADR 0039)
+test/ui/node_modules/
+test/ui/test-results/
+test/ui/playwright-report/
