@@ -4,17 +4,11 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
-	"strings"
-	"unicode/utf8"
-
-	"github.com/jackc/pgx/v5"
 
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/idempotency"
 	"github.com/Dentsun/shop3/internal/orders"
 )
-
-const maxTokenLength = 512
 
 // completeBody is the session plus what paying it adds.
 type completeBody struct {
@@ -48,26 +42,19 @@ func (c *Checkout) CompleteCheckoutSession(w http.ResponseWriter, r *http.Reques
 		writeACPError(w, http.StatusBadRequest, invalidRequest("invalid_payment_handler",
 			"payment_data.handler_id must be "+handlerID, "$.payment_data.handler_id"))
 		return
-	case token == "" || len(token) > maxTokenLength || !utf8.ValidString(token) || strings.ContainsRune(token, 0):
+	case !orders.ValidToken(token):
 		writeACPError(w, http.StatusBadRequest, invalidRequest("invalid_payment_token",
-			fmt.Sprintf("the payment token must be 1 to %d characters of text", maxTokenLength), "$.payment_data.instrument.credential.token"))
+			fmt.Sprintf("the payment token must be 1 to %d characters of text", orders.MaxTokenLength), "$.payment_data.instrument.credential.token"))
 		return
 	}
 	if !validKey(w, p.IdempotencyKey, acpRefusals) {
 		return
 	}
-	// A slot at the gate first: a payment holds a connection and then waits on the acquirer, which may need another.
-	release, err := c.payments.Admit(r.Context())
-	if err != nil {
-		serverError(w, r, err)
-		return
+	reply, replayed, err := c.payments.Pay(r.Context(), c.keys, caller(r), r.Method+" "+r.URL.Path, p.IdempotencyKey,
+		orders.CompleteInput{SessionID: id, Token: token}, c.completeReply)
+	if claimed(w, r, p.IdempotencyKey, err, acpRefusals) {
+		writeReply(w, reply, replayed)
 	}
-	defer release()
-	runOnce(w, r, c.keys, caller(r), p.IdempotencyKey, c.payments.Fingerprint(req.PaymentData.HandlerId, token),
-		func(tx pgx.Tx) (idempotency.Reply, error) {
-			res, err := c.payments.Complete(r.Context(), tx, orders.CompleteInput{SessionID: id, Token: token})
-			return c.completeReply(res, err)
-		}, acpRefusals)
 }
 
 // completeReply turns the outcome into a reply. Only the 200 is stored: a 409 and a 503 roll the claim back.

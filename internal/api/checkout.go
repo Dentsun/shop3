@@ -195,6 +195,15 @@ func runOnce(w http.ResponseWriter, r *http.Request, keys *idempotency.Store, ca
 func claimOnce(w http.ResponseWriter, r *http.Request, keys *idempotency.Store, caller, key string, fingerprint []byte,
 	fn func(pgx.Tx) (idempotency.Reply, error), rf refusals) (reply idempotency.Reply, replayed, ok bool) {
 	reply, replayed, err := keys.Run(r.Context(), caller, r.Method+" "+r.URL.Path, key, fingerprint, fn)
+	if !claimed(w, r, key, err, rf) {
+		return idempotency.Reply{}, false, false
+	}
+	return reply, replayed, true
+}
+
+// claimed answers a failed claim (a conflict or an error) and reports false; after a good one it sets the
+// Idempotency-Key reply header and reports true.
+func claimed(w http.ResponseWriter, r *http.Request, key string, err error, rf refusals) bool {
 	switch {
 	case errors.Is(err, idempotency.ErrConflict):
 		rf.refuse(w, http.StatusUnprocessableEntity, "idempotency_conflict", "Idempotency-Key has already been used with a different request body")
@@ -202,9 +211,9 @@ func claimOnce(w http.ResponseWriter, r *http.Request, keys *idempotency.Store, 
 		rf.fail(w, r, err)
 	default:
 		w.Header().Set("Idempotency-Key", key)
-		return reply, replayed, true
+		return true
 	}
-	return idempotency.Reply{}, false, false
+	return false
 }
 
 // sessionReply turns a service result into a reply. A client error becomes a non-2xx reply, which the idempotency
