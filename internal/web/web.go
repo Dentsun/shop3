@@ -1,5 +1,5 @@
 // Package web serves the shop's read-only pages: the front page with the most recent orders refreshed by htmx, the
-// shop grid (ADR 0029, ADR 0036). The pages have no forms, no login and show no token, key,
+// shop grid and a product (ADR 0029, ADR 0036). The pages have no forms, no login and show no token, key,
 // payer or delivery data (P4).
 package web
 
@@ -36,7 +36,7 @@ type Deps struct {
 	DB      db.DBTX
 }
 
-// New returns the pages in front of d.API: `GET /`, `/shop` and `/static/...` are
+// New returns the pages in front of d.API: `GET /`, `/shop`, `/products/{id}` and `/static/...` are
 // the pages', and every other request goes to d.API unchanged. A plain switch, not a ServeMux, so the API never sees
 // a path cleaned or redirected (ADR 0033).
 func New(d Deps) http.Handler {
@@ -45,6 +45,7 @@ func New(d Deps) http.Handler {
 	assets, _ := fs.Sub(static, "static")
 	files := secure(http.StripPrefix("/static/", http.FileServerFS(assets)))
 	home, shop := secure(http.HandlerFunc(d.home)), secure(http.HandlerFunc(d.shop))
+	product := secure(http.HandlerFunc(d.product))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		read := r.Method == http.MethodGet || r.Method == http.MethodHead
 		switch {
@@ -52,6 +53,8 @@ func New(d Deps) http.Handler {
 			home.ServeHTTP(w, r)
 		case read && r.URL.Path == "/shop":
 			shop.ServeHTTP(w, r)
+		case read && strings.HasPrefix(r.URL.Path, "/products/"):
+			product.ServeHTTP(w, r)
 		case read && strings.HasPrefix(r.URL.Path, "/static/"):
 			files.ServeHTTP(w, r)
 		default:
@@ -103,6 +106,22 @@ func (d Deps) shop(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	render(w, r, shopView(newShopPage(q, products)))
+}
+
+func (d Deps) product(w http.ResponseWriter, r *http.Request) {
+	// shortcut: reads the whole catalog to find one product and its sizes; fine for tens of products, add a Get and a
+	// sizes query to Catalog once the catalog reaches the hundreds.
+	products, err := d.Catalog.Search(r.Context(), catalog.Filter{})
+	if err != nil {
+		d.fail(w, r, err)
+		return
+	}
+	p, ok := newProductPage(strings.TrimPrefix(r.URL.Path, "/products/"), products)
+	if !ok {
+		http.Error(w, "No such product. Pick one from the shop.", http.StatusNotFound)
+		return
+	}
+	render(w, r, productView(p))
 }
 
 func render(w http.ResponseWriter, r *http.Request, c templ.Component) {

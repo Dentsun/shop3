@@ -1,0 +1,39 @@
+package web
+
+// productView is one product. There is no "Add to bag": the shop has no bag for people yet, and agents buy through
+// the API, so the page names the product ID they use instead.
+templ productView(p productPage) {
+	@layout(p.Product.Name+" · Shop3", backNav("Back to shop", p.Back)) {
+		<main class="wrap product">
+			<div class="product-art">
+				@art(p.Product)
+			</div>
+			<div class="buy">
+				<div class="stack-8">
+					<span class="eyebrow">{ p.Product.Label() }</span>
+					<h1 class="title">{ p.Title }</h1>
+					<span class="price-lg">{ p.Product.Price }</span>
+				</div>
+				<p class="muted">{ p.Product.Description }</p>
+				if len(p.Sizes) > 0 {
+					<div class="stack-12">
+						<span class="label">Size</span>
+						<div class="sizes">
+							for _, z := range p.Sizes {
+								<a { swap("/products/"+z.ID, "#page", z.Current)... }>{ z.Size }</a>
+							}
+						</div>
+					</div>
+				}
+				<div class="stack-12">
+					<span class="label">Product ID <code>{ p.Product.ID }</code></span>
+					if p.Product.NFT {
+						<span class="note">Sold to agents over x402, paid in USDC.</span>
+					} else {
+						<span class="note">Sold to agents through checkout, paid by card.</span>
+					}
+				</div>
+			</div>
+		</main>
+	}
+}
