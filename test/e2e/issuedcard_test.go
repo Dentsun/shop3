@@ -20,7 +20,7 @@ var cardNumber = regexp.MustCompile(`^[0-9]{13,19}$`)
 // shortcut: Windows does not keep Unix permission bits (Go reports only the read-only bit there), so the mode check
 // runs elsewhere only; add an ACL check if the journey ever runs on a shared Windows machine.
 func readIssuedCard(path string) (string, error) {
-	info, err := os.Stat(path)
+	info, err := os.Stat(path) //nolint:gosec // the path is the operator's own SHOP3_UI_SECRET_FILE
 	if err != nil {
 		return "", fmt.Errorf("the secret file: %w", err)
 	}

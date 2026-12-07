@@ -103,7 +103,7 @@ func composeLogs(t *testing.T, project string) string {
 }
 
 // issuedCardSecretFile names the file the cross-app UI journey writes the card it issued to, owner-only (ADR 0039).
-const issuedCardSecretFile = "SHOP3_UI_SECRET_FILE"
+const issuedCardSecretFile = "SHOP3_UI_SECRET_FILE" //nolint:gosec // the name of a variable, not a credential
 
 // trackIssuedCard adds the card number from SHOP3_UI_SECRET_FILE to what the scan looks for. A variable that is set but
 // names an unreadable file fails the test: the run asked for the card to be covered, so skipping it would be silent.

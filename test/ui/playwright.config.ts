@@ -11,5 +11,11 @@ export default defineConfig({
     baseURL: process.env.SHOP3_UI_BASE_URL ?? 'http://localhost:8082',
     headless: process.env.PW_HEADED !== '1',
   },
-  projects: [{ name: 'local', testMatch: /local\/.*\.spec\.ts/ }],
+  projects: [
+    { name: 'local', testMatch: /local\/.*\.spec\.ts/ },
+    // The helpers of the cross-app journey: no stack, no browser.
+    { name: 'unit', testMatch: /unit\/.*\.spec\.ts/ },
+    // The cross-app purchase journey. It skips itself unless SHOP3_CROSS_APP=1, and the lead runs it against a Drizzle stack.
+    { name: 'cross-app', testMatch: /cross-app\/.*\.spec\.ts/, timeout: 10 * 60_000 },
+  ],
 });
