@@ -11,6 +11,8 @@ import (
 
 	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"github.com/jackc/pgx/v5/stdlib"
+	"github.com/pressly/goose/v3"
 
 	"github.com/Dentsun/shop3/db/migrations"
 	"github.com/Dentsun/shop3/internal/dbtest"
@@ -26,7 +28,7 @@ func TestUp_Integration_SecondRunIsANoOp(t *testing.T) {
 func TestUp_Integration_ConcurrentStartsApplyEachMigrationOnce(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.New(t)
-	if _, err := pool.Exec(ctx, `drop table payments; drop table orders; drop table mock_authorizations; drop sequence mock_lifecycle_seq; drop table mock_tokens; drop table idempotency; drop table checkout_sessions; drop table products; drop table goose_db_version`); err != nil {
+	if _, err := pool.Exec(ctx, `drop table page_sessions; drop table payments; drop table orders; drop table mock_authorizations; drop sequence mock_lifecycle_seq; drop table mock_tokens; drop table idempotency; drop table checkout_sessions; drop table products; drop table goose_db_version`); err != nil {
 		t.Fatal(err)
 	}
 	const shops = 12
@@ -104,5 +106,36 @@ func TestProductsTable_Integration_RejectsBadRows(t *testing.T) {
 				t.Fatalf("want SQLSTATE 23514, got %v", err)
 			}
 		})
+	}
+}
+
+func TestPageSessions_Integration_DownThenUpAgain(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.New(t)
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	p, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DownTo(ctx, 9); err != nil {
+		t.Fatalf("down to 9: %v", err)
+	}
+	var exists bool
+	if err := pool.QueryRow(ctx, `select to_regclass('page_sessions') is not null`).Scan(&exists); err != nil || exists {
+		t.Fatalf("page_sessions after Down: exists=%v err=%v", exists, err)
+	}
+	if err := migrations.Up(ctx, pool); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	// A row names an existing checkout session or none, and its id has the page-session shape.
+	_, err = pool.Exec(ctx, `insert into page_sessions (id, checkout_session_id, created_at, updated_at) values ('ps_x', null, now(), now())`)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Fatalf("a malformed id: want SQLSTATE 23514, got %v", err)
+	}
+	_, err = pool.Exec(ctx, `insert into page_sessions (id, checkout_session_id, created_at, updated_at) values ('ps_`+strings.Repeat("0", 32)+`', 'cs_missing', now(), now())`)
+	if !errors.As(err, &pgErr) || pgErr.Code != "23503" {
+		t.Fatalf("an unknown checkout session: want SQLSTATE 23503, got %v", err)
 	}
 }
