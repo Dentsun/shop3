@@ -203,12 +203,12 @@ The card never reaches the shop (ADR 0038). The card inputs have no `name` and s
 The `cross-app` project (`test/ui/tests/cross-app/`) is acceptance scenario B5: one serial test that buys from the Bag page with a card Drizzle issued, then follows the purchase through Drizzle's dashboard and a day close. It skips itself unless `SHOP3_CROSS_APP=1`, so the shop's own suites stay green without Drizzle. What it proves that neither repo's suite can: each of those fakes the other side, and here the card the issuer made is the card the shop's page tokenizes, and the hold, the clearing record and the posting are the real ones.
 
 1. Sign up on the dashboard with a per-run address.
-2. Issue a card and read its number. Drizzle's dashboard has no card page yet, so `drizzlectl card issue` does it, and the test asks accounts-api for the account ID (no dashboard page shows it).
-3. Fund it with `drizzlectl fund` (the dashboard has no Add funds yet).
-4. On the shop: size L of the Black Tee into the bag, the card and expiry into the Bag page, Pay. A fresh card can be declined until the issuer has seen it, so the test pays again from the same page for up to 90 seconds.
+2. Issue a card and read its number. Drizzle's dashboard has no card page yet, so `drizzlectl card issue` does it, and the test asks accounts-api for the account ID (no dashboard page shows it). A later read of the card through accounts-api carries no number: that is what "shown once" is checked as.
+3. Fund it with `drizzlectl fund` (the dashboard has no Add funds yet), and top up treasury (`drizzlectl treasury topup`), or a positive net blocks the day. Treasury counts a mint after about 10 blocks, so this comes early.
+4. On the shop: size L of the Black Tee into the bag, the card and expiry into the Bag page, Pay. A fresh card can be declined until the issuer has seen it, so the test pays again from the same page, every 5 seconds for up to 90 (network-sim's tokenizer allows a burst of 10, then one call every 3 seconds).
 5. The order page shows Paid.
 6. The dashboard shows one hold for that amount. Its reference is the lifecycle ID, which the test keeps to find the purchase in the clearing file.
-7. Wait until the order is shipped (the shop captures then), top up treasury (`drizzlectl treasury topup`, or a positive net blocks the day), and run `drizzlectl close-day`. The day must end `settled`.
+7. Wait until the order is shipped (the shop captures then), then run `drizzlectl close-day`. The day must end `settled`.
 8. The network-sim clearing file of that date holds one purchase for the lifecycle; the dashboard no longer shows the hold and shows one purchase; a second `close-day` closes a later date, whose file holds nothing for the lifecycle, and the dashboard still shows one purchase. No count is global: other runs leave records in the same files.
 
 A second test in the same run checks that no request from the Bag page to the shop carried the card number or expiry, and that the card did go to the tokenizer, so the check could see it.

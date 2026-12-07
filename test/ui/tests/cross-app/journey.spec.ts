@@ -67,7 +67,8 @@ test.describe('cross-app: Drizzle card, Shop3 bag, Drizzle hold and settlement',
       // drizzlectl needs the account ID, which no dashboard page shows: ask accounts-api as the customer.
       const session = await request.post(`${accountsURL}/v1/sessions`, { data: who });
       expect(session.status(), 'log in to accounts-api').toBe(200);
-      const me = await request.get(`${accountsURL}/v1/me`, { headers: { Authorization: `Bearer ${(await session.json()).access_token}` } });
+      const bearer = { Authorization: `Bearer ${(await session.json()).access_token}` };
+      const me = await request.get(`${accountsURL}/v1/me`, { headers: bearer });
       expect(me.status(), 'read the customer').toBe(200);
       accountId = (await me.json()).account_ids?.[0] ?? '';
       expect(accountId, 'the customer has an account').not.toBe('');
@@ -75,14 +76,24 @@ test.describe('cross-app: Drizzle card, Shop3 bag, Drizzle hold and settlement',
       ctl(drizzlectl, ['login', '--email', who.email, '--password', who.password], ctlEnv);
       const issued = parseFields(ctl(drizzlectl, ['card', 'issue', '--account', accountId], ctlEnv));
       card = issued.number ?? '';
+      const cardId = issued.card_id ?? '';
       expiry = expiryForForm(issued.expiry ?? '');
       expect(card, 'the issued card number').toMatch(/^\d{13,19}$/);
       // Before anything else uses it, so the Go P4 scan covers every log line this run causes.
       if (secretFile) writeSecretFile(secretFile, card);
+
+      // Shown once: the issue reply held the number, and a later read of the same card does not.
+      const again = await request.get(`${accountsURL}/v1/cards/${cardId}`, { headers: bearer });
+      expect(again.status(), 'read the card back').toBe(200);
+      // A boolean, so a failure never prints the number.
+      expect(Boolean((await again.json()).number), 'the card number is on a later read').toBe(false);
     });
 
-    await test.step('3. fund the card with drizzlectl fund (Add funds is not on the dashboard yet)', async () => {
+    await test.step('3. fund the card with drizzlectl fund (Add funds is not on the dashboard yet), and treasury with a top-up', async () => {
       ctl(drizzlectl, ['fund', '--account', accountId, '--amount', '100.00', '--key', `journey-${run}`], ctlEnv);
+      // A positive net is paid on chain, so treasury needs USDC or the day blocks (liquidity_shortfall). Its balance counts
+      // a mint only after about 10 blocks, so this goes first: the shopping and the ship wait give it time to land.
+      ctl(drizzlectl, ['treasury', 'topup', '--amount', '500.00'], ctlEnv);
     });
 
     await test.step('4. on the shop: a sized product into the bag, then pay with the card', async () => {
@@ -115,7 +126,7 @@ test.describe('cross-app: Drizzle card, Shop3 bag, Drizzle hold and settlement',
         const notice = (await page.locator('.notice').first().innerText()).trim();
         expect(notice, 'the shop declined for a reason other than a card the issuer has not seen yet').toContain('declined');
         expect(Date.now(), `still declined after 90 s: ${notice}`).toBeLessThan(giveUp);
-        await page.waitForTimeout(3_000);
+        await page.waitForTimeout(5_000); // network-sim's tokenizer allows a burst of 10, then one call every 3 s
       }
       shop.seen = true;
     });
@@ -142,8 +153,6 @@ test.describe('cross-app: Drizzle card, Shop3 bag, Drizzle hold and settlement',
       // cut without this purchase.
       await expect(page.locator('.steps')).toContainText('Shipped', { timeout: 120_000 });
 
-      // A positive net is paid on chain, so treasury needs USDC first or the day blocks (liquidity_shortfall).
-      ctl(drizzlectl, ['treasury', 'topup', '--amount', '500.00'], ctlEnv);
       const closed = parseCloseDay(ctl(drizzlectl, ['close-day'], ctlEnv));
       firstDay = closed.date;
       expect(closed.status, `close-day ended ${closed.status} on ${closed.date}`).toBe('settled');
