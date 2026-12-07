@@ -39,7 +39,8 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1
 | `make test` | Unit tests (`RACE=1` adds the race detector) |
 | `make test-contracts` | Builds the contracts image and runs `forge fmt --check` and `forge test` in it; needs the network the first time (submodules, `solc`) |
 | `make test-int` | Runs `make test-contracts`, then the integration tests, each with its own Postgres container |
-| `make test-e2e` | Starts its own stack (project `shop3-e2e`), runs the end-to-end tests (B1 to B3 and the P4 log scan), stops it again. Stop the `make up` stack first: the ports are the same |
+| `make test-ui` | Runs the browser tests of the pages ([below](#the-page)) against a stack that is already up (`make up`); needs Node |
+| `make test-e2e` | Starts its own stack (project `shop3-e2e`), runs the browser tests, then the end-to-end tests (B1 to B3 and the P4 log scan), stops it again. Stop the `make up` stack first: the ports are the same |
 
 The shop answers on `127.0.0.1:8082`: `GET /healthz` says the process is up, and `GET /readyz` also checks Postgres. Postgres is published on `127.0.0.1:5434`. Compose publishes both on localhost only (the binary itself listens on all interfaces).
 
@@ -169,6 +170,16 @@ Four switches make the shop misbehave on purpose, so a buyer's defences can be t
 ## The page
 
 The shop has read-only pages in the shared design system (ADR 0036): `GET /` is the front page, with the 20 newest orders under it refreshed every 2 seconds with htmx; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product; `/orders/{id}` is one order, whose status line refreshes until it settles. They have no forms and no login, and they show no token, key, payer or delivery data. They are built with `templ` (the generated `internal/web/*_templ.go` files are committed; `make gen` rebuilds them). htmx 2.0.11, the design tokens and the Inter and JetBrains Mono fonts (SIL OFL 1.1, licences beside them) are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADR 0029, ADR 0036). Anyone who can reach the shop can read them, so they are for a local or demo network. There is no bag yet: agents buy through the API. ADR 0033 explains how the pages sit in front of the API.
+
+### Browser tests
+
+`test/ui` is a Node package with one dependency, `@playwright/test` 1.65.2, pinned exactly (ADR 0039). It tests what the handler tests cannot see: the content security policy as a browser enforces it, the layout, and the htmx swaps and polling. It is for tests only; the shop and its Dockerfile do not use it.
+
+- `make up`, then `make test-ui`. `make test-e2e` runs the same suite first on its own stack, so the P4 log scan also reads the browser's traffic.
+- The tests use the `local` project, which expects the built-in mock acquirer. Each test makes the orders it needs through the API. They run one at a time against `SHOP3_UI_BASE_URL` (default `http://localhost:8082`; keep `localhost`, because the acquirer's CORS list names that origin).
+- `PW_HEADED=1 make test-ui` opens the browser window. In VS Code the Playwright extension runs the same files.
+- The browser is the Chromium that Playwright 1.65.2 expects (build 1255) in `%LOCALAPPDATA%\ms-playwright` (`~/.cache/ms-playwright` on Linux and macOS). A run never downloads one, and `npx playwright install` is not part of the setup. If the build is missing, the run fails with Playwright's "Executable doesn't exist" message; install it once by hand.
+- `SHOP3_UI_ADMIN_KEY` overrides the stack's development admin key, which the order test uses to ship an order.
 
 ## The mock acquirer
 
