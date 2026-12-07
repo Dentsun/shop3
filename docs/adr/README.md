@@ -47,8 +47,14 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 
 ## Sprint 2 decisions
 
-- 0029 The page: templ and htmx, bare bones, polling every 2 seconds
+- 0029 The page: templ and htmx, bare bones, polling every 2 seconds (read-only rule superseded by 0037)
 - 0036 The shared design system and the new front end (supersedes part of 0029)
+
+## Sprint 4 decisions
+
+- 0037 The bag, the page session and CSRF
+- 0038 Card entry on the Bag page: the browser tokenizes at the acquirer
+- 0039 Playwright for the shop's UI tests
 
 ## Adding one
 

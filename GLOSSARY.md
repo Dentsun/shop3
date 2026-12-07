@@ -31,3 +31,14 @@ _Avoid_: Backoff, retry loop
 **Hazard**:
 A switch that makes the shop misbehave on purpose, for example by quoting a higher price or asking to be paid to the wrong address, so that a buyer's defences can be tested.
 _Avoid_: Fault, bug, chaos mode
+
+**Bag**:
+The basket a page session builds on the Bag page. It is that session's open checkout session, so its lines, prices and total come from the catalog.
+_Avoid_: Cart
+
+**Page session**:
+The browser's session with the shop's pages: a random ID in the database, held in a signed cookie. It owns the bag. There is no login.
+_Avoid_: Login, user session
+
+**Card token**:
+A one-time token from the acquirer that stands for a card, for one checkout session, one merchant, a maximum amount and a short time. The shop receives only this, never a card number.
