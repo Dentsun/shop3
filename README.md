@@ -202,13 +202,20 @@ A `503` or a lost reply from `network-sim` is `acquirer_unavailable`: nothing is
 The live check runs the acquirer contract suite and one card checkout against a running Drizzle stack (ADR 0030). In the `drizzle-and-pour` repository start the services, make a funded card, and run the integration tests here with the two variables set:
 
 ```sh
-make up STACKS="postgres kafka temporal services"          # in drizzle-and-pour
+make up STACKS="postgres kafka temporal chain services"          # in drizzle-and-pour
 export SHOP3_ACQUIRER_CONTRACT_URL=http://127.0.0.1:8091   # network-sim's address
 export SHOP3_LIVE_CARD=$(DRIZZLECTL=/path/to/drizzlectl bash scripts/live-card.sh)   # PAN:YYMM, funded 1000.00
-go test -tags integration -count=1 ./test/contracts/ -run 'TestLive|TestNetworksim'
+DRIZZLECTL=/path/to/drizzlectl go test -tags integration -timeout 15m -count=1 ./test/contracts/ -run 'TestLive|TestNetworksim'
 ```
 
 Without `SHOP3_ACQUIRER_CONTRACT_URL` those tests skip, so `make test-int` passes with nothing running. They change `network-sim`'s state (holds, a capture and a refund), so use a throwaway stack.
+
+`TestLive_CaptureClearsOnClose` and `TestLive_RefundClearsOnNextClose` also check the clearing half. Each pays a card order through the shop's own routes, ships it (and refunds it) with the admin routes, and runs `drizzlectl close-day` (the binary named by `DRIZZLECTL`, against the same `network-sim`). The order's capture must then be on that day's clearing file exactly once, and the refund on the next day's file exactly once, not on the capture's. The close must end in a status other than `blocked`: a batch reaches one only once pour has posted its records. Before running them:
+- Fund the treasury (`drizzlectl treasury topup --amount 500.00`), or the capture day blocks for liquidity and `close-day` exits 1.
+- Check that `GET /v1/faults` on `network-sim` shows every fault off, because the clearing file is served with them applied.
+- Use `-timeout 15m`: each close can take two minutes, and the tests close a day up to twice.
+
+The tests close business days at `network-sim`, which moves its open date for everyone, so they never run in parallel with other users of the stack.
 
 ## Buying an NFT over x402
 

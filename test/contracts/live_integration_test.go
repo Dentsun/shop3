@@ -3,15 +3,21 @@
 package contracts_test
 
 import (
+	"context"
+	"io"
 	"net/http"
+	"net/http/httptest"
 	"net/http/httputil"
 	"net/url"
 	"os"
+	"os/exec"
 	"strconv"
 	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 
 	"github.com/Dentsun/shop3/internal/acquirer"
 	"github.com/Dentsun/shop3/internal/clock"
@@ -216,4 +222,147 @@ func TestNetworksim_CheckoutApproved(t *testing.T) {
 	if n := count(t, pool, "select count(*) from checkout_sessions where id = $1 and payment_provider = 'network-sim'", id); n != 1 {
 		t.Fatalf("session %s does not name network-sim as its provider", id)
 	}
+}
+
+// orderRig pays card orders through a shop stack's complete route and moves them with the admin ship and refund
+// routes, the way an operator does. It does not wait for the reconciler: the stack's clock is a fake one, so a ship
+// is sent by hand.
+type orderRig struct {
+	t    *testing.T
+	g    *rig
+	h    http.Handler
+	pool *pgxpool.Pool
+	c    *shopClient
+}
+
+func newOrderRig(t *testing.T, g *rig, h http.Handler, pool *pgxpool.Pool) *orderRig {
+	t.Helper()
+	return &orderRig{t: t, g: g, h: h, pool: pool, c: newShopClient(t, h, g)}
+}
+
+// newLiveOrderRig is an orderRig on the shop's own adapter wired to the running network-sim, with a database of its own.
+func newLiveOrderRig(t *testing.T, g *rig) *orderRig {
+	t.Helper()
+	pool := dbtest.New(t)
+	adapter := acquirer.NewHTTP("network-sim", os.Getenv(liveURLEnv), g.apiKey, &http.Client{Timeout: 10 * time.Second})
+	h, _ := newShopStackOn(t, pool, clock.NewFake(time.Now()), []string{shopAPIKey}, adapter)
+	return newOrderRig(t, g, h, pool)
+}
+
+// pay completes one tee order on the card and returns the order ID and the lifecycle the acquirer authorized it under.
+func (s *orderRig) pay(card string) (orderID, lifecycle string) {
+	s.t.Helper()
+	id := s.c.create(oneTee)
+	token := s.g.newToken(s.t, card, id, liveAmount)
+	rec := s.c.expect(http.StatusOK, s.c.call(false, "POST", "/checkout_sessions/"+id+"/complete", s.g.key("complete"), completeBody(token)))
+	orderID = jsonField(s.t, rec.Body.Bytes(), "order.id")
+	if err := s.pool.QueryRow(s.t.Context(), "select lifecycle_id from orders where id = $1", orderID).Scan(&lifecycle); err != nil || lifecycle == "" {
+		s.t.Fatalf("order %q has no lifecycle: %v", orderID, err)
+	}
+	return orderID, lifecycle
+}
+
+// step sends the admin ship or refund route for the order, which must answer 200 with the order in wantStatus.
+func (s *orderRig) step(action, orderID, wantStatus string) {
+	s.t.Helper()
+	r := httptest.NewRequestWithContext(s.t.Context(), "POST", "/v1/orders/"+orderID+"/"+action, strings.NewReader("{}"))
+	r.Header.Set("Authorization", "Bearer "+shopAdminKey)
+	r.Header.Set("Idempotency-Key", s.g.key(action))
+	rec := httptest.NewRecorder()
+	s.h.ServeHTTP(rec, r)
+	if got := jsonField(s.t, rec.Body.Bytes(), "status"); rec.Code != http.StatusOK || got != wantStatus {
+		s.t.Fatalf("%s order %s: %d, status %q, want 200 and %q: %s", action, orderID, rec.Code, got, wantStatus, rec.Body)
+	}
+}
+
+// closeLiveDay closes network-sim's open business date with `drizzlectl close-day` (DRIZZLECTL names the binary) and
+// returns that date. close-day cuts the date's clearing file, has pour close it, and waits for the batch to leave
+// computing; it exits non-zero when the batch is blocked, which fails the test. It prints no card number.
+func closeLiveDay(t *testing.T) string {
+	t.Helper()
+	bin := os.Getenv("DRIZZLECTL")
+	if bin == "" {
+		bin = "drizzlectl"
+	}
+	path, err := exec.LookPath(bin)
+	if err != nil {
+		t.Fatalf("%s is set but %q is not an executable: set DRIZZLECTL to a drizzlectl built from the Drizzle tip", liveURLEnv, bin)
+	}
+	ctx, cancel := context.WithTimeout(t.Context(), 3*time.Minute)
+	defer cancel()
+	cmd := exec.CommandContext(ctx, path, "close-day") //nolint:gosec // the binary is the developer's own DRIZZLECTL
+	cmd.Env = append(os.Environ(), "DRIZZLE_NETWORK_SIM_URL="+os.Getenv(liveURLEnv))
+	out, err := cmd.CombinedOutput()
+	if err != nil {
+		t.Fatalf("drizzlectl close-day: %v\n%s", err, out)
+	}
+	date, status, err := parseCloseDay(string(out))
+	if err != nil || status == "blocked" {
+		t.Fatalf("drizzlectl close-day: status %q, %v\n%s", status, err, out)
+	}
+	return date
+}
+
+// requireCleared reads the clearing file network-sim cut for date and requires the lifecycle on it purchases times as
+// a purchase and refunds times as a refund. The file is never logged: its records carry card numbers.
+func requireCleared(t *testing.T, date, lifecycle string, purchases, refunds int) {
+	t.Helper()
+	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, os.Getenv(liveURLEnv)+"/v1/clearing-files/"+date, http.NoBody) //nolint:gosec // the URL is the developer's own env var in a test
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp, err := (&http.Client{Timeout: 30 * time.Second}).Do(req) //nolint:gosec // the URL is the developer's own env var in a test
+	if err != nil {
+		t.Fatalf("clearing file of %s: %v", date, err)
+	}
+	defer func() { _ = resp.Body.Close() }()
+	file, err := io.ReadAll(resp.Body)
+	if err != nil || resp.StatusCode != http.StatusOK {
+		t.Fatalf("clearing file of %s: status %d, %v", date, resp.StatusCode, err)
+	}
+	kinds, err := clearingKindsOf(file, lifecycle)
+	if err != nil {
+		t.Fatalf("clearing file of %s: %v", date, err)
+	}
+	if kinds["purchase"] != purchases || kinds["refund"] != refunds {
+		t.Fatalf("lifecycle %s on %s: %d purchases and %d refunds, want %d and %d", lifecycle, date, kinds["purchase"], kinds["refund"], purchases, refunds)
+	}
+}
+
+// TestLive_CaptureClearsOnClose ships a card order, closes the day, and finds the capture once in that day's clearing
+// file. Pour's own ListClearingRecords is gRPC and the shop has no client, so the proof is two facts together: the
+// close ended in a status other than blocked, which a batch reaches only once pour has posted its records (a card it
+// does not know blocks it), and the order's lifecycle is on the file exactly once.
+func TestLive_CaptureClearsOnClose(t *testing.T) {
+	g, card := newLiveRig(t)
+	shop := newLiveOrderRig(t, g)
+	orderID, lifecycle := shop.pay(card)
+
+	shop.step("ship", orderID, "shipped")
+	shop.step("ship", orderID, "shipped") // a second ship, under a new key, must not capture again
+	date := closeLiveDay(t)
+
+	requireCleared(t, date, lifecycle, 1, 0)
+}
+
+// TestLive_RefundClearsOnNextClose ships and closes, then refunds and closes again. network-sim queues a record on the
+// open date, so a refund sent before the first close would land in the capture's file; sent after it, the refund is on
+// the next date's file once, and the purchase is not repeated there.
+func TestLive_RefundClearsOnNextClose(t *testing.T) {
+	g, card := newLiveRig(t)
+	shop := newLiveOrderRig(t, g)
+	orderID, lifecycle := shop.pay(card)
+
+	shop.step("ship", orderID, "shipped")
+	captured := closeLiveDay(t)
+	requireCleared(t, captured, lifecycle, 1, 0)
+
+	shop.step("refund", orderID, "refunded")
+	shop.step("refund", orderID, "refunded") // a second refund, under a new key, must not refund again
+	refunded := closeLiveDay(t)
+	if refunded <= captured {
+		t.Fatalf("the refund closed on %s, not after the capture's %s", refunded, captured)
+	}
+	requireCleared(t, refunded, lifecycle, 0, 1)
+	requireCleared(t, captured, lifecycle, 1, 0)
 }
