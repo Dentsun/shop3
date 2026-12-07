@@ -1,0 +1,101 @@
+package web
+
+import "strconv"
+
+// homeView is the front page. Its motion is CSS only, runs once and is off under prefers-reduced-motion.
+templ homeView(h homePage) {
+	@layout("Shop3", kindNav("")) {
+		<section class="hero">
+			<div class="hero-grid"></div>
+			<div class="wrap hero-copy">
+				<div class="hero-text mv">
+					<span class="eyebrow wide">NEW DROP · TESTNET</span>
+					<h1>Things you can hold. Things you can prove.</h1>
+					<p>Physical goods paid by card. Digital assets paid in USDC. Pick one to start.</p>
+				</div>
+			</div>
+			<div class="art" aria-hidden="true">
+				<span class="ring mv"></span>
+				<div class="paper">
+					<div class="receipt mv">
+						<span class="receipt-head">SHOP3</span>
+						<span class="receipt-sub">RECEIPT</span>
+						<hr/>
+						for _, l := range h.Receipt.Lines {
+							<div class="row"><span>{ l.Name }</span><span>{ l.Price }</span></div>
+						}
+						<hr/>
+						<div class="row receipt-total"><span>Total</span><span>{ h.Receipt.Total }</span></div>
+						if h.Receipt.AndAlso != "" {
+							<div class="row muted"><span>and</span><span>{ h.Receipt.AndAlso }</span></div>
+						}
+						<span class="barcode"></span>
+					</div>
+				</div>
+				<span class="slot"></span>
+				<span class="paid mv">PAID</span>
+				<span class="fly fly-1 mv"></span>
+				<span class="fly fly-2 mv"></span>
+				<span class="fly fly-3 mv"></span>
+				<span class="fly fly-4 mv"></span>
+				<span class="fly fly-5 mv"></span>
+				<span class="fly fly-6 mv"></span>
+			</div>
+			<div class="doors">
+				<div class="wrap doors-row">
+					<a class="door door-light mv" { swap(shopQuery{Kind: kindGoods, Sort: sortName, Show: shopPageSize}.URL(), "#page", false)... }>
+						<span class="door-top"><span>01 · PHYSICAL</span><span class="door-arrow" aria-hidden="true">→</span></span>
+						<span class="door-body"><span class="door-name">Physical goods</span><span class="door-blurb">{ h.Goods.Blurb } · { strconv.Itoa(h.Goods.Count) } items</span></span>
+					</a>
+					<a class="door door-dark mv" { swap(shopQuery{Kind: kindNFTs, Sort: sortName, Show: shopPageSize}.URL(), "#page", false)... }>
+						<span class="door-top"><span>02 · DIGITAL</span><span class="door-arrow" aria-hidden="true">→</span></span>
+						<span class="door-body"><span class="door-name">NFTs</span><span class="door-blurb">{ h.NFTs.Blurb }, priced in USDC · { strconv.Itoa(h.NFTs.Count) } items</span></span>
+					</a>
+				</div>
+			</div>
+			<div class="ticker" aria-hidden="true"><span class="mv">{ h.Ticker }</span></div>
+		</section>
+		@ordersPanel(h.Orders)
+	}
+}
+
+// ordersPanel is the live list of recent orders. It re-reads itself from `/` every 2 seconds (ADR 0029).
+templ ordersPanel(orders []orderRow) {
+	<section id="orders" class="wrap panel" hx-get="/" hx-select="#orders" hx-swap="outerHTML" hx-trigger="every 2s">
+		<div class="panel-box">
+			<div class="band">
+				<span class="chip"><svg width="16" height="16" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M5 2.5h10v15l-2.5-1.5-2.5 1.5-2.5-1.5L5 17.5z"></path><path d="M8 7h4M8 10.5h4"></path></svg></span>
+				<h2>Recent orders</h2>
+				<span class="meta">Refreshes every 2 seconds</span>
+			</div>
+			if len(orders) == 0 {
+				<p class="empty muted">No orders yet.</p>
+			} else {
+				<div class="scroll">
+					<table>
+						<thead>
+							<tr><th>Order</th><th>Kind</th><th>Status</th><th class="r">Total</th><th>Created (UTC)</th></tr>
+						</thead>
+						<tbody>
+							for _, o := range orders {
+								<tr>
+									<td><a class="code" href={ templ.URL("/orders/" + o.ID) }>{ o.ID }</a></td>
+									<td>
+										if o.Kind == "nft" {
+											NFT
+										} else {
+											Goods
+										}
+									</td>
+									<td class={ o.Status.Tone }>{ o.Status.Word }</td>
+									<td class="r">{ o.Total }</td>
+									<td class="muted">{ o.Created }</td>
+								</tr>
+							}
+						</tbody>
+					</table>
+				</div>
+			}
+		</div>
+	</section>
+}

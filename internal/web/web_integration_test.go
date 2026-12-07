@@ -51,7 +51,7 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 	}
 	deliverTo := "0x00000000000000000000000000000000deadbeef"
 	if err := q.InsertNFTOrder(ctx, db.InsertNFTOrderParams{
-		ID: orderID(100), Items: []byte(`[]`), TotalBase: &base, DeliverTo: &deliverTo, Now: start.Add(time.Hour),
+		ID: orderID(100), Items: []byte(`[{"product_id":"stamp-01","name":"Stamp","quantity":1,"unit_amount_base":1500000}]`), TotalBase: &base, DeliverTo: &deliverTo, Now: start.Add(time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -65,8 +65,7 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 		t.Fatalf("GET /: %d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	for _, want := range []string{
-		"Black Tee (M)", "$35.00", "Stamp", "1.500000 USDC", // the catalog, each money kind in its own unit
-		orderID(100), orderID(25), orderID(7), "paid", // newest first: the NFT order, then 25 down to 7
+		orderID(100), orderID(25), orderID(7), "Paid", "1.50 USDC", // newest first: the NFT order, then 25 down to 7
 		`hx-trigger="every 2s"`,
 	} {
 		if !strings.Contains(body, want) {
@@ -76,15 +75,33 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 	if strings.Contains(body, orderID(6)) {
 		t.Error("page lists a 21st order")
 	}
-	if strings.Count(body, "<tr><td><code>ord_") != 20 {
-		t.Errorf("page lists %d orders, want 20", strings.Count(body, "<tr><td><code>ord_"))
+	if n := strings.Count(body, `href="/orders/ord_`); n != 20 {
+		t.Errorf("page lists %d orders, want 20", n)
 	}
 	if strings.Index(body, orderID(100)) > strings.Index(body, orderID(25)) || strings.Index(body, orderID(25)) > strings.Index(body, orderID(7)) {
 		t.Error("orders are not newest first")
 	}
-	for _, leaked := range []string{deliverTo, approvalCode, "cs_1", "Authorization", "token"} {
-		if strings.Contains(body, leaked) {
-			t.Errorf("page shows %q", leaked)
+	for name, page := range map[string]string{"/": body} {
+		page = strings.ReplaceAll(page, "/static/tokens.css", "") // the design tokens stylesheet, not a payment token
+		for _, leaked := range []string{deliverTo, approvalCode, "cs_1", "Authorization", "token"} {
+			if strings.Contains(page, leaked) {
+				t.Errorf("%s shows %q", name, leaked)
+			}
+		}
+	}
+
+	shop := httptest.NewRecorder()
+	h.ServeHTTP(shop, httptest.NewRequest(http.MethodGet, "/shop?kind=goods", nil))
+	nfts := httptest.NewRecorder()
+	h.ServeHTTP(nfts, httptest.NewRequest(http.MethodGet, "/shop?kind=nfts", nil))
+	for _, want := range []string{"Black Tee (M)", "$35.00"} { // the catalog, each money kind in its own unit
+		if !strings.Contains(shop.Body.String(), want) {
+			t.Errorf("goods grid lacks %q", want)
+		}
+	}
+	for _, want := range []string{"Stamp", "1.50 USDC"} {
+		if !strings.Contains(nfts.Body.String(), want) {
+			t.Errorf("NFT grid lacks %q", want)
 		}
 	}
 	if got := rec.Header().Get("Cache-Control"); got != "no-store" {

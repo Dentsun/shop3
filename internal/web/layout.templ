@@ -1,0 +1,58 @@
+package web
+
+// layout is every page's frame: the testnet strip, the top bar and the page under it. #page is what the Goods and
+// NFTs switch and the size tiles swap, so the bar's current link changes with the content.
+templ layout(title string, nav templ.Component) {
+	<!DOCTYPE html>
+	<html lang="en" data-theme="shop">
+		<head>
+			<meta charset="utf-8"/>
+			<meta name="viewport" content="width=device-width, initial-scale=1"/>
+			<meta name="htmx-config" content='{"includeIndicatorStyles":false,"allowEval":false,"allowScriptTags":false,"historyCacheSize":0}'/>
+			<title>{ title }</title>
+			<link rel="preload" href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
+			<link rel="preload" href="/static/fonts/JetBrainsMonoVariable.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
+			<link rel="stylesheet" href="/static/tokens.css"/>
+			<link rel="stylesheet" href="/static/style.css"/>
+			<script src="/static/htmx.min.js"></script>
+		</head>
+		<body>
+			<div id="page">
+				<div class="strip">TESTNET ONLY · NO REAL MONEY</div>
+				<header class="bar">
+					<div class="wrap bar-row">
+						<a class="logo" href="/">
+							<svg width="23" height="26" viewBox="0 0 32 36" aria-hidden="true"><rect x="8.5" y="2.5" width="15" height="14" fill="none" stroke="currentColor" stroke-width="3"></rect><polygon points="5,12.5 27,12.5 31,35 1,35" fill="currentColor"></polygon></svg>
+							<span>SHOP3</span>
+						</a>
+						<nav class="nav" aria-label="Shop">
+							@nav
+						</nav>
+						<div class="bar-end"><a href="/#orders">Orders</a></div>
+					</div>
+				</header>
+				{ children... }
+			</div>
+		</body>
+	</html>
+}
+
+// kindNav is the Goods and NFTs switch; current is the kind on show, or "" on the front page.
+templ kindNav(current string) {
+	<a { swap(shopQuery{Kind: kindGoods, Sort: sortName, Show: shopPageSize}.URL(), "#page", current == kindGoods)... }>Goods</a>
+	<a { swap(shopQuery{Kind: kindNFTs, Sort: sortName, Show: shopPageSize}.URL(), "#page", current == kindNFTs)... }>NFTs</a>
+}
+
+// backNav is the single quiet link the product and order pages show in place of the switch.
+templ backNav(label, href string) {
+	<a class="back" href={ templ.URL(href) }>{ label }</a>
+}
+
+// art is a product's tile: a labelled placeholder for goods (4:5) and a stamp colour for NFTs (1:1) until photos exist.
+templ art(p productRow) {
+	if p.NFT {
+		<div class="art-nft"><span class={ "stamp", stampClass(p.Stamp) }></span></div>
+	} else {
+		<div class="art-goods"><span class="eyebrow">{ p.Label() }</span></div>
+	}
+}
