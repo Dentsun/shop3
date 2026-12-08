@@ -410,6 +410,63 @@ func TestPurchase_MintTimeoutIsInProgressWithSettlement(t *testing.T) {
 	}
 }
 
+// A payment whose unit fails is not tried again inside its backoff: 5 seconds, doubling to at most 5 minutes.
+func TestReconcile_BacksOffAfterAFailedUnit(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	r.chain.OnMint = func(context.Context, int) error { return errRPCDown }
+	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	if err != nil || res.Status != "settled" {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	svc := r.newService(time.Second)
+	if err := svc.Reconcile(context.Background()); !errors.Is(err, errRPCDown) {
+		t.Fatalf("first unit: %v", err)
+	}
+	for _, wait := range []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second,
+		80 * time.Second, 160 * time.Second, 5 * time.Minute, 5 * time.Minute} {
+		mints := r.chain.MintCalls()
+		r.clock.Advance(wait - time.Microsecond)
+		if err := svc.Reconcile(context.Background()); err != nil || r.chain.MintCalls() != mints {
+			t.Fatalf("inside a %s backoff: %v, %d mint calls, want %d", wait, err, r.chain.MintCalls(), mints)
+		}
+		r.clock.Advance(time.Microsecond)
+		if err := svc.Reconcile(context.Background()); !errors.Is(err, errRPCDown) || r.chain.MintCalls() != mints+1 {
+			t.Fatalf("after a %s backoff: %v, %d mint calls, want %d", wait, err, r.chain.MintCalls(), mints+1)
+		}
+	}
+}
+
+// Run returns once its context ends, even while a unit waits on a chain call.
+func TestRun_StopsOnCancel(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	r.chain.OnMint = func(context.Context, int) error { return errRPCDown }
+	if res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil)); err != nil || res.Status != "settled" {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	entered := make(chan struct{}, 1)
+	r.chain.OnMint = func(ctx context.Context, _ int) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		r.newService(time.Second).Run(ctx, time.Hour)
+		close(stopped)
+	}()
+	<-entered
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after its context ended")
+	}
+}
+
 // TestReconcile_FinishesAfter202: the same, then the reconciler delivers.
 func TestReconcile_FinishesAfter202(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
