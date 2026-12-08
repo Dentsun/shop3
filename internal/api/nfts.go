@@ -119,8 +119,8 @@ func (n *NFTs) answerRepeat(w http.ResponseWriter, r *http.Request, header strin
 	return true
 }
 
-// answer writes a sale as the reply. A delivered sale is 200 with the receipt. One still in progress is 202 and
-// carries PAYMENT-RESPONSE only once the payment has settled. A failed one is 402 with the reason, in the offer's
+// answer writes a sale as the reply. A delivered sale is 200 with the receipt. One still in progress, or settled but
+// mint_failed, is 202 and carries PAYMENT-RESPONSE only once the payment has settled. A failed one is 402 with the reason, in the offer's
 // error field, the body and a PAYMENT-RESPONSE with success false.
 func (n *NFTs) answer(w http.ResponseWriter, r *http.Request, resource string, p catalog.Product, res nftsale.Result, err error) {
 	switch {

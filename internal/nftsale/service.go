@@ -521,7 +521,7 @@ func (s *Service) mintFailed(ctx context.Context, p db.Payment, mintErr error) e
 	if status != statusMintFailed {
 		return mintErr
 	}
-	slog.ErrorContext(ctx, "NFT payment settled but its mint failed too often; a person must mint or refund it",
+	slog.ErrorContext(ctx, "NFT payment settled but its mint failed too often; a person must mint it by hand",
 		"payment_id", p.ID, "attempts", mintAttemptCap, "error", mintErr)
 	return nil
 }
