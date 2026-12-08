@@ -157,7 +157,9 @@ func run() error {
 			reconcilers.Wait()
 			chain.Close()
 		}()
-		sales := nftsale.NewService(pool, clock.System{}, chain, store, nftsale.Config{PublicURL: cfg.PublicURL, PayTo: terms.PayTo})
+		sales := nftsale.NewService(pool, clock.System{}, chain, store, nftsale.Config{
+			PublicURL: cfg.PublicURL, PayTo: terms.PayTo, LimitPerPayer: cfg.NFTLimitPerAddress, LimitPerDay: cfg.NFTLimitPerDay,
+		})
 		reconcilers.Go(func() { sales.Run(reconcileCtx, reconcileEvery) })
 		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, sales, cfg.PublicURL).WithFaults(hazards)
 		merchant.X402 = &api.X402Info{Network: terms.Network(), Asset: terms.Asset.Hex(), PayTo: terms.PayTo.Hex(), DeliverTo: true}

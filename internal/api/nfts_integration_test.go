@@ -45,9 +45,17 @@ func nftProducts() *fakeCatalog {
 // concurrent tests.
 func newNFTShop(t *testing.T, budget time.Duration) *nftShop {
 	t.Helper()
+	return newLimitedNFTShop(t, budget, 0, 0)
+}
+
+// newLimitedNFTShop is newNFTShop with the mint limits set; zero is no cap.
+func newLimitedNFTShop(t *testing.T, budget time.Duration, perPayer, perDay int) *nftShop {
+	t.Helper()
 	s := &nftShop{pool: dbtest.NewWithMaxConns(t, 4), chain: chaintest.New(), clock: clock.NewFake(nftNow)}
 	cat := nftProducts()
-	s.svc = nftsale.NewService(s.pool, s.clock, s.chain, cat, nftsale.Config{PublicURL: "https://shop.test", PayTo: nftTerms.PayTo, SettleBudget: budget})
+	s.svc = nftsale.NewService(s.pool, s.clock, s.chain, cat, nftsale.Config{
+		PublicURL: "https://shop.test", PayTo: nftTerms.PayTo, SettleBudget: budget, LimitPerPayer: perPayer, LimitPerDay: perDay,
+	})
 	s.router = NewRouter(s.pool, cat, nil, nil, nil, nil, nil, NewNFTs(cat, x402.Verifier{Terms: nftTerms, Clock: s.clock}, s.svc, "https://shop.test"))
 	return s
 }
@@ -393,4 +401,27 @@ func TestPurchase_P4_NoSignatureInLogs(t *testing.T) {
 	slow := newNFTShop(t, 300*time.Millisecond)
 	slow.chain.OnMint = func(context.Context, int) error { return context.DeadlineExceeded }
 	run("202", 3, slow)
+}
+
+// At a cap of one sale a day, twenty copies of the first payment all get its receipt, a new payment and the offer
+// get 409 sold_out_today, and the first payment still gets its receipt after its window closed.
+func TestMintLimit_HTTP_RepeatsAndCopiesAtTheCapGetTheReceipt(t *testing.T) {
+	s := newLimitedNFTShop(t, 10*time.Second, 3, 1)
+	header := signed(t, nil)
+	replies := make([]*httptest.ResponseRecorder, 20)
+	dbtest.Concurrently(len(replies), func(i int) { replies[i] = purchase(s.router, nftPath, "", header) })
+	for i, r := range replies {
+		if r.Code != http.StatusOK || r.Body.String() != replies[0].Body.String() {
+			t.Fatalf("copy %d: %d %s", i, r.Code, r.Body)
+		}
+	}
+	soldOutToday(t, purchase(s.router, nftPath, "", signed(t, func(p *x402test.Payment) { p.Nonce = [32]byte{2} })))
+	soldOutToday(t, purchase(s.router, nftPath, "", ""))
+	s.clock.Advance(time.Hour)
+	if again := purchase(s.router, nftPath, "", header); again.Code != http.StatusOK || again.Body.String() != replies[0].Body.String() {
+		t.Fatalf("repeat after the window: %d %s", again.Code, again.Body)
+	}
+	if s.payments(t) != 1 || s.count(t, "orders") != 1 || s.chain.SettleCalls() != 1 || s.chain.Tokens() != 1 {
+		t.Fatalf("%d payments, %d orders, %d settles, %d tokens", s.payments(t), s.count(t, "orders"), s.chain.SettleCalls(), s.chain.Tokens())
+	}
 }
