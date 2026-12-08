@@ -1,0 +1,9 @@
+apiVersion: v1
+kind: Service
+metadata:
+  name: shop3
+spec:
+  selector:
+    app: shop3
+  ports:
+    - port: 8082

@@ -57,6 +57,11 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0039 Playwright for the shop's UI tests
 - 0042 CI installs the pinned Playwright browser (settles the CI question left open in 0039)
 
+## Sprint 5 decisions
+
+- 0040 Hosted mode, rate limits and the purge
+- 0041 The deploy contract for Drizzle's deploy script
+
 ## Adding one
 
 Take the next free number, copy the shape of the nearest existing ADR (context, options considered, decision, consequences), and add a line to the matching group above in the same change.

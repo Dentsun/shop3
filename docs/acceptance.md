@@ -13,6 +13,15 @@ v1 is done when every scenario below passes as an automated end-to-end test. Eve
 | B4 | A person buys from the Bag page with a test card | The browser sends the card to the acquirer, the shop receives only the token, and the order is approved; a declined card keeps the bag and the session open | S5 |
 | B5 | The cross-app purchase: sign-up on Drizzle, a card, a bag on Shop3, approval, close-day | The hold shows on the card's account in Drizzle; close-day clears and settles the capture once, and a second close-day posts nothing. Runs only with `SHOP3_CROSS_APP=1` | S5 |
 
+### Status of the browser scenarios
+
+| # | Status | Test | Run with |
+| --- | --- | --- | --- |
+| B4 | passes | `test/ui/tests/local/bag.spec.ts`: "two products in, one out, paid by card", "a decline, then another card from the same page" and "only the acquirer sees the card, and the inputs are empty once Pay is clicked"; `TestP4_LogScan_CoversBagFlow` reads the shop's logs after the same flow | `make test-e2e` (or `make up`, then `make test-ui`) |
+| B5 | passes | `test/ui/tests/cross-app/journey.spec.ts`: "journey: sign-up, card shown once, bag, approval, hold on the dashboard, close-day clears and settles" and "journey: no request from the Bag page to the shop carries the card number"; `TestP4_CrossAppRun_ShopLogsHoldNoIssuedCard` scans the shop's logs for the issued card | `make test-cross-app`, by hand, against a Drizzle stack and a shop on `network-sim` |
+
+B5 skips itself unless `SHOP3_CROSS_APP=1`, so `make test-e2e` does not run it; "passes" means it passes when run that way. The hosted URL and the demo video are not in this repository.
+
 ## Safety properties
 
 Each has a test that runs in every task and in release CI.
