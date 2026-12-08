@@ -174,6 +174,10 @@ Four switches make the shop misbehave on purpose, so a buyer's defences can be t
 
 The shop has pages in the shared design system (ADR 0036): `GET /` is the front page, with the 20 newest orders under it refreshed every 2 seconds with htmx; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from by card. There is no login, and the pages show no token, key, payer or delivery data. They are built with `templ` (the generated `internal/web/*_templ.go` files are committed; `make gen` rebuilds them). htmx 2.0.11, the design tokens and the Inter and JetBrains Mono fonts (SIL OFL 1.1, licences beside them) are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADR 0029, ADR 0036). Anyone who can reach the shop can read them, so they are for a local or demo network. ADR 0033 explains how the pages sit in front of the API.
 
+### Bag and card
+
+A person picks goods on the shop pages, adds them to the bag, types a test card into the Bag page and presses Pay; the order page then shows it paid. The shop never sees the card number: the page sends the card straight to the acquirer, which answers with a one-time token for exactly that total, and the shop receives only the token (ADR 0038). On the built-in mock the card is one of the [test cards](#the-mock-acquirer) and the acquirer is the shop's own `/mock-acquirer`. With `SHOP3_ACQUIRER=network-sim` the card is one Drizzle issued and the page sends it to Drizzle's simulated network ([the journey](#the-cross-app-journey)). The [demo script](#demo-script) walks both.
+
 ### The bag
 
 A visitor's bag is the open checkout session of their page session (ADR 0037), so the catalog sets every price and total, as for any checkout. The page session is a row of `page_sessions` and a cookie, `shop3_page`, holding the session's ID and an HMAC of it keyed with `SHOP3_PAGE_KEY`: `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when `SHOP3_PUBLIC_URL` is https. A missing or tampered cookie is an empty bag; only a `POST` makes a page session, never a `GET`.
@@ -313,6 +317,39 @@ The command is `go run ./examples/buyer -shop http://127.0.0.1:8082 -faucet-rpc 
 
 The package `examples/buyer/buyer` is what scenarios B2 and B3 in `make test-e2e` drive. The last test of that run, the P4 scan, reads the Compose logs of the shop, Postgres and the deploy step (not Anvil, which prints its own published development keys at start) and fails if a payment token, a signed payment, a signature, a wallet or API key or a test card number appears in them.
 
+## Demo script
+
+Two paths, both testnet only: no real card, money or wallet is involved. The hosted URL and the demo video are not in this repository.
+
+### The shop alone
+
+About five minutes, with Docker, Go, Make and a browser. The agent path is `make demo` (above); this is the page a person sees.
+
+1. `make up`, then open `http://localhost:8082`. The front page lists the newest orders, none yet, and refreshes every 2 seconds.
+2. Open the shop and sort the goods low to high, then open a product, such as a Black Tee (each size is its own product), for its page.
+3. Add it to the bag; add a second product, such as the Black Cap, then remove one. The bag shows its lines and a total set by the catalog.
+4. In the Bag page's card form type `4000000000000002` with any future expiry and press Pay. The card goes to the shop's mock acquirer from the browser; the shop gets only the token.
+5. The order page opens showing it paid, and about 10 seconds later shipped (`SHOP3_SHIP_DELAY`).
+6. Fill a bag again and pay with `4000000000000010`: the bag stays, with a plain sentence about the decline, and another card can be tried from the same page.
+7. `make test-ui` replays this in a real browser, including a check that no request from the Bag page to the shop carries the card; `make down` ends the stack.
+
+### Across the three apps
+
+Needs Drizzle's stack up and the shop on `network-sim` ([how](#against-network-sim)); `make test-cross-app` runs all of it unattended ([the journey](#the-cross-app-journey)). By hand:
+
+1. Sign up on Drizzle's dashboard.
+2. Issue a card with `drizzlectl card issue` (the dashboard has no card page yet). The number is printed once; reading the card back later shows none.
+3. Fund it with `drizzlectl fund` and top up treasury (`drizzlectl treasury topup`).
+4. In the shop, put a Black Tee in the bag and pay with that card. A new card can be declined until the issuer has seen it, so press Pay again after a few seconds.
+5. The order page shows paid, and Drizzle's dashboard shows one hold for that amount.
+6. Once the order is shipped, run `drizzlectl close-day` on Drizzle's side. The day ends settled, the dashboard shows one purchase instead of the hold, and a second `close-day` posts nothing for it.
+
+### What the demo cannot show
+
+- Real money, real cards or a mainnet: everything is test cards, a simulated network and a local or test chain.
+- The hosted app. It needs a VM, a domain and keys that are not in this repository; [Hosted](#hosted) says what the shop refuses to start without. In that deployment the NFT purchase route is off.
+- The cross-app path without Drizzle: it is by hand only (acceptance scenario B5), and each run leaves a hold and some rows on the stack.
+
 ## The contracts
 
 `make up` starts Anvil (chain 31337, `127.0.0.1:8547`) and deploys two contracts from [`contracts/`](contracts/README.md): `MockUSDC`, an EIP-3009 token with the same interface as Allowance's, and `ShopNFT`, the ERC-721 the shop mints from. The shop's wallet is Anvil's account 3, prefunded with test ETH. The addresses are fixed and printed as the last line of `make up`. Details and the reasoning are in ADR 0016.
@@ -364,7 +401,7 @@ The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only
 
 `local` keeps every development default.
 
-**Rate limits.** In memory, per page session and per client address, on `GET /bag/quote` and `POST /bag`, `/bag/remove` and `/bag/pay` (a page session is the signed cookie; with none, the address alone counts). A request over its limit gets `429` with `Retry-After`, and is not stored, so the same key works once the window has passed. `/mcp` takes no key, so its `create_checkout_session` and `update_checkout_session` draw on the same address bucket and answer a tool error when it is empty; the read tools are not limited. The state lives in one process, so the shop must run as **one replica**: two would each allow the full cap, and a restart starts the buckets full.
+**Rate limits.** In memory, per page session and per client address, on `GET /bag/quote` and `POST /bag`, `/bag/remove` and `/bag/pay` (a page session is the signed cookie; with none, the address alone counts). A request over its limit gets `429` with `Retry-After`, and is not stored, so the same key works once the window has passed. `/mcp` takes no key, so its `create_checkout_session` and `update_checkout_session` draw on the same address bucket and answer a tool error when it is empty; the read tools are not limited. A person clicking through the bag never meets the limit; a script that hammers it gets `429` and waits `Retry-After` seconds. The state lives in one process, so the shop must run as **one replica**: two would each allow the full cap, and a restart starts the buckets full.
 
 **The client address** is the connection's, unless `SHOP3_TRUST_PROXY=1`, when it is the rightmost `X-Forwarded-For` entry. Set that only behind a proxy that appends the header, because the shop trusts it blindly.
 
