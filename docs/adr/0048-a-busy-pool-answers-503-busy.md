@@ -16,7 +16,7 @@ Neither wait has changed anything when it gives up. A timed-out gate wait ran no
 
 - **A typed error.** `orders.ErrBusy` means the shop ran out of room for the payment before it changed anything. The intent write's timeout and the gate wait's timeout both return it. The caller's own cancel or deadline is passed through as it is, because that is not the shop being busy.
 - **A bound on the gate wait.** `Pay`, the step the complete route and the Bag page share, waits at most 5 seconds (`gateWait`) for a slot. The reconciler and Ship still wait on their own contexts.
-- **The answer.** The complete route answers 503 with code `busy` and `Retry-After: 1`, stores nothing, and logs at warning level. The Bag page shows the bag again with a 503, `Retry-After: 1` and a sentence that says the card was not charged.
+- **The answer.** The complete route answers 503 with code `busy` and `Retry-After: 1`, stores nothing, and logs at warning level. The Bag page shows the bag again with a 503, `Retry-After: 1` and a sentence that says the shop is busy. It does not promise the card was not charged: an intent write that timed out after its row committed leaves a pending payment, which the reconciler or the retry resolves.
 - Every other failure on these routes stays a 500.
 
 ## Considered Options

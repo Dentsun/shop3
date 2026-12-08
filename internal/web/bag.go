@@ -39,7 +39,7 @@ var notices = map[string]string{ //nolint:gosec // plain sentences keyed by outc
 	"refused":     "The card could not be used for this bag. Your bag is still here; try again.",
 	"not_ready":   "Your bag changed or timed out. Check it and pay again.",
 	"unavailable": "The card service did not answer. Try again in a moment.",
-	"busy":        "The shop is busy. Your card was not charged; try again in a moment.",
+	"busy":        "The shop is busy. Try again in a moment.",
 	"paid_twice":  "This payment was already sent. Reload the bag to see the result.",
 	"sent_twice":  "That change was already sent. Reload the bag and try again.",
 	"cant_add":    "That item can't be added to the bag.",

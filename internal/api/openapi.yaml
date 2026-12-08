@@ -177,8 +177,8 @@ paths:
           $ref: '#/components/responses/ServerError'
         '503':
           description: >
-            The acquirer timed out or is down (code acquirer_unavailable), or the shop is busy and has not charged the
-            card (code busy). Not stored; repeat with the same Idempotency-Key.
+            The acquirer timed out or is down (code acquirer_unavailable), or the shop is busy (code busy). Not stored;
+            repeat with the same Idempotency-Key.
           headers:
             Retry-After:
               schema:

@@ -594,8 +594,11 @@ func TestComplete_PoolStarvedByQueuedUpdatesEndsInsteadOfHanging(t *testing.T) {
 
 	start := time.Now()
 	var wg sync.WaitGroup
-	completeCode := 0
-	wg.Go(func() { completeCode = sh.complete(sh.router, s.ID, "starve-pay", token).Code })
+	completeCode, completeBody := 0, ""
+	wg.Go(func() {
+		rec := sh.complete(sh.router, s.ID, "starve-pay", token)
+		completeCode, completeBody = rec.Code, rec.Body.String()
+	})
 	waiters(1) // complete queues first, so it wins the row when it is released
 	for i := range 3 {
 		wg.Go(func() { sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID, fmt.Sprintf("starve-%d", i), oneTee), 200) })
@@ -609,7 +612,7 @@ func TestComplete_PoolStarvedByQueuedUpdatesEndsInsteadOfHanging(t *testing.T) {
 	if took := time.Since(start); took > 20*time.Second {
 		t.Fatalf("took %s: complete waited on the pool instead of giving up", took)
 	}
-	if completeCode != 503 || sh.count("orders") != 0 {
+	if completeCode != 503 || !strings.Contains(completeBody, `"code":"busy"`) || sh.count("orders") != 0 {
 		t.Fatalf("complete answered %d with %d orders; it should answer busy and roll back", completeCode, sh.count("orders"))
 	}
 }

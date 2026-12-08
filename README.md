@@ -259,7 +259,7 @@ Two error shapes:
 | Declined (51, 61, 57, 62, and 91 when the issuer never answered) | 200: the session, still `ready_for_payment`, a `payment_declined` message and `payment_result` (`approved: false`, `response_code`). The next try needs a new token and gets a new attempt |
 | The acquirer refused the token (spent, expired, wrong session or merchant, total over its maximum) | 200: the session, still open, with `payment_result` (`approved: false`, `error: "token_rejected"`) |
 | The acquirer did not answer | 503 `acquirer_unavailable` with `Retry-After: 1`. Nothing is stored; repeat the request with the same `Idempotency-Key` |
-| The shop is busy: no payment slot within 5 seconds, or no database connection for the payment intent within 10 | 503 `busy` with `Retry-After: 1`. The card was not charged and nothing is stored; repeat with the same `Idempotency-Key` (ADR 0048). The Bag page shows the bag again with a 503 |
+| The shop is busy: no payment slot within 5 seconds, or no database connection for the payment intent within 10 | 503 `busy` with `Retry-After: 1`. Nothing is stored; repeat with the same `Idempotency-Key` (ADR 0048). The Bag page shows the bag again with a 503 |
 | Not `ready_for_payment` (completed, canceled, expired, not ready) | 409 with the session, and its `order` once it has completed |
 | `handler_id` is not `card_tokenized`, or the token is empty or over 512 characters | 400 |
 
