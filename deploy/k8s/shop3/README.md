@@ -6,12 +6,12 @@ The Kustomize base Drizzle's deploy script layers an overlay on (ADR 0041). It h
 
 `kubectl apply -k deploy/k8s/shop3` creates a pod that does not start, twice over, on purpose:
 
-- the three URLs and the three chain addresses (`SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS`, `SHOP3_NFT_ADDRESS`) in `shop3-config` are `REPLACE_ME`, which the hosted check rejects, naming the variable (`SHOP3_ENV=hosted` is set in the base). It does so even with the NFT purchase route off, so an overlay always sets the addresses, to the real ones or to any valid `0x` address that is not the local chain's;
+- the three URLs and the three chain addresses (`SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS`, `SHOP3_NFT_ADDRESS`) in `shop3-config` are `REPLACE_ME`, which the hosted check rejects, naming the variable (`SHOP3_ENV=hosted` is set in the base). It does so even with the NFT purchase route off, so an overlay always sets the addresses, to the real ones or, with the NFT route off, to any valid `0x` address (the local chain's addresses are refused once `SHOP3_CHAIN_RPC_URL` is set);
 - the Secret `shop3-app` does not exist, and its five core keys are required, so the container stays in `CreateContainerConfigError`.
 
 A deploy that skips either step fails visibly instead of running on a development default. `test/deploy` checks the first (every placeholder fails `config.Load`, and the base plus https URLs, addresses and the five core Secret keys passes it, with the chain on or off), and that no Secret value, development value (Anvil's account 3 key included), 64-hex string or PEM block is in the base.
 
-Cross-repo ID `S.S7.9`: Drizzle's deploy script treats the two chain keys below as optional.
+Cross-repo ID `S.S7.9`, two halves for Drizzle's deploy script: (1) it treats `SHOP3_CHAIN_RPC_URL` and `SHOP3_WALLET_KEY`, the two chain keys of Secret `shop3-app` below, as optional; (2) it patches `SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS` and `SHOP3_NFT_ADDRESS` in `shop3-config` the same way it patches the three URLs. While NFTs are deferred, any valid non-zero `0x` address that is not the local chain's passes. Until the script does (2), a hosted shop3 refuses to start on the `REPLACE_ME` addresses.
 
 ## What the script supplies
 
