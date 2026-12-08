@@ -1,0 +1,41 @@
+package web
+
+// shopView is the grid. The sort menu is a <details>: it opens without script, and each choice swaps #shop for a
+// freshly rendered, closed one.
+templ shopView(s shopPage) {
+	@layout(shopTitle(s.Query.Kind), kindNav(s.Query.Kind), s.Bag) {
+		<div id="shop">
+			<div class="sortbar">
+				<div class="wrap sortbar-row">
+					<details class="sort">
+						<summary aria-label="Sort"><svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.5" aria-hidden="true"><path d="M3 5.5h14M3 10h14M3 14.5h14"></path></svg></summary>
+						<div class="sort-menu">
+							<span class="eyebrow">SORT BY</span>
+							<a { swap(s.Query.With("", sortName).URL(), "#shop", s.Query.Sort == sortName)... }>Name</a>
+							<a { swap(s.Query.With("", sortLow).URL(), "#shop", s.Query.Sort == sortLow)... }>Price, low to high</a>
+							<a { swap(s.Query.With("", sortHigh).URL(), "#shop", s.Query.Sort == sortHigh)... }>Price, high to low</a>
+						</div>
+					</details>
+				</div>
+			</div>
+			<main class="wrap">
+				<div class="grid">
+					for _, p := range s.Items {
+						<a class="tile" href={ templ.URL("/products/" + p.ID) }>
+							@art(p)
+							<span class="caption"><span class="name">{ p.Name }</span><span class="muted">{ p.Price }</span></span>
+						</a>
+					}
+				</div>
+			</main>
+			<footer class="foot">
+				<div class="wrap foot-row">
+					<span>{ s.Count() }</span>
+					if s.MoreURL() != "" {
+						<a { swap(s.MoreURL(), "#shop", false)... }>Show more</a>
+					}
+				</div>
+			</footer>
+		</div>
+	}
+}

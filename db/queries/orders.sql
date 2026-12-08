@@ -46,3 +46,7 @@ update orders set status = 'delivered', token_id = @token_id, updated_at = @now 
 -- name: ListRecentOrders :many
 -- Explicit columns: the page that shows these rows must never be able to read deliver_to or the card fields.
 select id, kind, status, total_minor, total_base, created_at from orders order by created_at desc, id desc limit @max_rows::int;
+
+-- name: GetOrderForPage :one
+-- Explicit columns, as above: the order page must never be able to read deliver_to, the session or the card fields.
+select id, kind, status, items, total_minor, total_base from orders where id = @id;

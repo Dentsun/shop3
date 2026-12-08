@@ -39,7 +39,9 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1
 | `make test` | Unit tests (`RACE=1` adds the race detector) |
 | `make test-contracts` | Builds the contracts image and runs `forge fmt --check` and `forge test` in it; needs the network the first time (submodules, `solc`) |
 | `make test-int` | Runs `make test-contracts`, then the integration tests, each with its own Postgres container |
-| `make test-e2e` | Starts its own stack (project `shop3-e2e`), runs the end-to-end tests (B1 to B3 and the P4 log scan), stops it again. Stop the `make up` stack first: the ports are the same |
+| `make test-ui` | Runs the browser tests of the pages ([below](#the-page)) and the unit tests of the journey's helpers, against a stack that is already up (`make up`); needs Node |
+| `make test-cross-app` | By hand only: the cross-app purchase journey against a running Drizzle stack and a shop on network-sim ([below](#the-cross-app-journey)) |
+| `make test-e2e` | Starts its own stack (project `shop3-e2e`), runs the browser tests, then the end-to-end tests (B1 to B3 and the P4 log scan), stops it again. Stop the `make up` stack first: the ports are the same |
 
 The shop answers on `127.0.0.1:8082`: `GET /healthz` says the process is up, and `GET /readyz` also checks Postgres. Postgres is published on `127.0.0.1:5434`. Compose publishes both on localhost only (the binary itself listens on all interfaces).
 
@@ -47,7 +49,7 @@ The shop migrates its database and seeds the catalog before it listens, so it ex
 
 ## The catalog
 
-The catalog is 20 clothing goods (priced in USD cents, `price_minor`) and 10 NFTs (priced in USDC base units, `price_base`; USDC has six decimals). It lives in [`internal/catalog/catalog.yaml`](internal/catalog/catalog.yaml), is compiled into the binary and is loaded on every start: new products are added, changed ones are updated, and products dropped from the file become inactive (never deleted). To change the catalog, edit the file and rebuild; an invalid or empty file stops the start. Never reuse a product ID for a different product.
+The catalog is 20 clothing goods (priced in USD cents, `price_minor`) and 10 NFTs (priced in USDC base units, `price_base`; USDC has six decimals). It lives in [`internal/catalog/catalog.yaml`](internal/catalog/catalog.yaml), is compiled into the binary and is loaded on every start: new products are added, changed ones are updated, and products dropped from the file become inactive (never deleted). To change the catalog, edit the file and rebuild; an invalid or empty file stops the start. Never reuse a product ID for a different product. A goods product may list `sizes` (1 to 10 entries of 1 to 8 characters, no repeats; never on an NFT): they are stored in the `sizes` column and are the only source of the size choice on the product page. Each clothing size is still its own product with its own ID, so `tee-black-m` lists `[M]`; the page groups products in one category whose names match once their own size is taken off. A name is never read for a size.
 
 | Endpoint | What it returns |
 | --- | --- |
@@ -168,13 +170,67 @@ Four switches make the shop misbehave on purpose, so a buyer's defences can be t
 
 ## The page
 
-`GET /` is a read-only page: the catalog and the 20 newest orders with their status and total, refreshed every 2 seconds with htmx. It has no forms and no login, and it shows no token, key, payer or delivery data. It is built with `templ` (the generated `internal/web/views_templ.go` is committed; `make gen` rebuilds it) and the htmx 2.0.11 file is vendored under `internal/web/static` and embedded, so the page loads nothing from another origin (ADR 0029). Anyone who can reach the shop can read it, and each order ID it lists opens the unauthenticated `GET /v1/orders/{id}`, which returns the delivery address and the session ID, so it is for a local or demo network. ADR 0033 explains how it sits in front of the API.
+The shop has pages in the shared design system (ADR 0036): `GET /` is the front page, with the 20 newest orders under it refreshed every 2 seconds with htmx; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from by card. There is no login, and the pages show no token, key, payer or delivery data. They are built with `templ` (the generated `internal/web/*_templ.go` files are committed; `make gen` rebuilds them). htmx 2.0.11, the design tokens and the Inter and JetBrains Mono fonts (SIL OFL 1.1, licences beside them) are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADR 0029, ADR 0036). Anyone who can reach the shop can read them, so they are for a local or demo network. ADR 0033 explains how the pages sit in front of the API.
+
+### The bag
+
+A visitor's bag is the open checkout session of their page session (ADR 0037), so the catalog sets every price and total, as for any checkout. The page session is a row of `page_sessions` and a cookie, `shop3_page`, holding the session's ID and an HMAC of it keyed with `SHOP3_PAGE_KEY`: `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when `SHOP3_PUBLIC_URL` is https. A missing or tampered cookie is an empty bag; only a `POST` makes a page session, never a `GET`.
+
+| Route | Does |
+| --- | --- |
+| `GET /bag` | The bag: its lines, total and the card form. A bag left 15 minutes without a change is cleared, and the page says so |
+| `GET /bag/quote` | JSON bounds for the card token: `merchant_id`, `checkout_session_id`, `amount_minor`, `currency` and `expires_at` (the shop's clock plus 4 minutes). `409 not_ready` for an empty bag |
+| `POST /bag` | Form `product_id`, `key`: one more of a goods product. 303 to `/bag` |
+| `POST /bag/remove` | Form `product_id`, `key`: drops that product's line. 303 to `/bag` |
+| `POST /bag/pay` | Form `token`, `key`: the same payment step as the complete API route. Approved: 303 to the order. Declined or refused: the bag again with a sentence, still open for another card |
+
+Every `POST` carries a hidden `key`, made at each render, and runs once per key with the caller `page` (ADR 0021); a repeat replays the first answer. `http.CrossOriginProtection` refuses a cross-site `POST` with 403, and the cookie's `SameSite=Strict` keeps it off cross-site requests. Any form field outside the route's own is a 400, so no shop route takes a card field.
+
+The card never reaches the shop (ADR 0038). The card inputs have no `name` and sit in no form. `static/bag.js` asks `/bag/quote` for the bounds, clears the inputs, posts the card to the acquirer's `payment_tokens` with a new `Idempotency-Key` per click, and puts only the token into the pay form. With the mock that call goes to `/mock-acquirer` on the shop's own origin; with `network-sim` it goes to `SHOP3_ACQUIRER_BROWSER_URL`, whose origin the Bag page's `connect-src` names. Without JavaScript the page says the card step needs it. Page errors are logged as fixed codes, never with a form value, the cookie, a key or a token.
+
+### Browser tests
+
+`test/ui` is a Node package with one dependency, `@playwright/test` 1.65.2, pinned exactly (ADR 0039). It tests what the handler tests cannot see: the content security policy as a browser enforces it, the layout, and the htmx swaps and polling. It is for tests only; the shop and its Dockerfile do not use it.
+
+- `make up`, then `make test-ui`. `make test-e2e` runs the same suite first on its own stack, so the P4 log scan also reads the browser's traffic.
+- The tests use the `local` project, which expects the built-in mock acquirer. Each test makes the orders it needs through the API. They run one at a time against `SHOP3_UI_BASE_URL` (default `http://localhost:8082`; keep `localhost`, because the acquirer's CORS list names that origin).
+- `PW_HEADED=1 make test-ui` opens the browser window. In VS Code the Playwright extension runs the same files.
+- The browser is the Chromium that Playwright 1.65.2 expects (build 1255) in `%LOCALAPPDATA%\ms-playwright` (`~/.cache/ms-playwright` on Linux and macOS). A run never downloads one, and `npx playwright install` is not part of the setup. If the build is missing, the run fails with Playwright's "Executable doesn't exist" message; install it once by hand.
+- `SHOP3_UI_ADMIN_KEY` overrides the stack's development admin key, which the order test uses to ship an order.
+
+### The cross-app journey
+
+The `cross-app` project (`test/ui/tests/cross-app/`) is acceptance scenario B5: one serial test that buys from the Bag page with a card Drizzle issued, then follows the purchase through Drizzle's dashboard and a day close. It skips itself unless `SHOP3_CROSS_APP=1`, so the shop's own suites stay green without Drizzle. What it proves that neither repo's suite can: each of those fakes the other side, and here the card the issuer made is the card the shop's page tokenizes, and the hold, the clearing record and the posting are the real ones.
+
+1. Sign up on the dashboard with a per-run address.
+2. Issue a card and read its number. Drizzle's dashboard has no card page yet, so `drizzlectl card issue` does it, and the test asks accounts-api for the account ID (no dashboard page shows it). A later read of the card through accounts-api carries no number: that is what "shown once" is checked as.
+3. Fund it with `drizzlectl fund` (the dashboard has no Add funds yet), and top up treasury (`drizzlectl treasury topup`), or a positive net blocks the day. Treasury counts a mint after about 10 blocks, so this comes early.
+4. On the shop: size L of the Black Tee into the bag, the card and expiry into the Bag page, Pay. A fresh card can be declined until the issuer has seen it, so the test pays again from the same page, every 5 seconds for up to 90 (network-sim's tokenizer allows a burst of 10, then one call every 3 seconds).
+5. The order page shows Paid.
+6. The dashboard shows one hold for that amount. Its reference is the lifecycle ID, which the test keeps to find the purchase in the clearing file.
+7. Wait until the order is shipped (the shop captures then), then run `drizzlectl close-day`. The day must end `settled`.
+8. The network-sim clearing file of that date holds one purchase for the lifecycle; the dashboard no longer shows the hold and shows one purchase; a second `close-day` closes a later date, whose file holds nothing for the lifecycle, and the dashboard still shows one purchase. No count is global: other runs leave records in the same files.
+
+A second test in the same run checks that no request from the Bag page to the shop carried the card number or expiry, and that the card did go to the tokenizer, so the check could see it.
+
+Run it with `make test-cross-app` (or `SHOP3_CROSS_APP=1 npx playwright test --project=cross-app` in `test/ui`, with `PW_HEADED=1` to watch). It needs Drizzle's services and chain stacks up, treasury reachable by `drizzlectl`, and the shop started with `SHOP3_ACQUIRER=network-sim`, `SHOP3_ACQUIRER_URL` and `SHOP3_ACQUIRER_BROWSER_URL` set, the last one's origin in network-sim's CORS list.
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `SHOP3_UI_BASE_URL` | `http://localhost:8082` | The shop the browser opens |
+| `DRIZZLE_DASHBOARD_URL` | `http://localhost:8092` | Drizzle's dashboard |
+| `NETWORK_SIM_URL` | `http://localhost:8091` | network-sim as the browser reaches it; clearing files are read here, and `drizzlectl` gets it as `DRIZZLE_NETWORK_SIM_URL` unless that is set |
+| `DRIZZLE_ACCOUNTS_URL` | `http://127.0.0.1:8090` | accounts-api, for the account ID; `drizzlectl` reads the same variable |
+| `DRIZZLE_CTL` | `drizzlectl` | The command that runs `drizzlectl`: a program and arguments split on spaces, run without a shell, so no spaces in the path. Build it first (`go build -o bin/drizzlectl.exe ./apps/drizzlectl/cmd/drizzlectl` in Drizzle) |
+| `SHOP3_UI_SECRET_FILE` | unset | A file the test writes the issued card number to, owner-only, for the P4 scan |
+
+The card number never goes into a log line or an error message: failures are scrubbed of long digit runs. The test leaves `SHOP3_UI_SECRET_FILE` in place, because the Go scan must read it after the journey; `make test-cross-app` creates the file, runs the journey, runs `TestP4_CrossAppRun_ShopLogsHoldNoIssuedCard` over the logs of the Compose project in `SHOP3_E2E_COMPOSE_PROJECT` (skipped, with a message, when that is unset), and removes the file. The scan reads the file only when its mode is owner-only; Windows keeps no such bits, so the mode check runs elsewhere only. `TestP4_LogScan_CoversIssuedCard` shows a copy of the card planted in a log line fails the scan. Each run issues a new card and leaves a hold on network-sim and a few rows on Drizzle, so use a stack you can throw away.
 
 ## The mock acquirer
 
 With `SHOP3_ACQUIRER=mock` (the default) the shop serves an acquirer under `/mock-acquirer`, so it runs with nothing else installed. The contract is [`internal/api/acquirer.openapi.yaml`](internal/api/acquirer.openapi.yaml), a copy of the one in `drizzle-and-pour` (ADR 0014). Five POST operations: `/mock-acquirer/v1/acquirer/payment_tokens` (the payer swaps a card for a one-time token; no key), then `authorizations`, `reversals`, `captures` and `refunds` (the shop, with `Authorization: Bearer <SHOP3_ACQUIRER_API_KEY>`). Every call needs an `Idempotency-Key`. Amounts are cents (`amount_minor`) and the currency is uppercase.
 
-The shop calls its own mock through its handler in process, not over a socket (ADR 0023); the same handler stays mounted at `/mock-acquirer` for payers, who get their token there.
+The shop calls its own mock through its handler in process, not over a socket (ADR 0023); the same handler stays mounted at `/mock-acquirer` for payers, who get their token there. The Bag page's script calls its `payment_tokens` there too, on the shop's own origin, so the mock needs no CORS.
 
 Test cards, one per rule. A decline is `200` with `approved: false`; a refused token is `422 token_rejected`.
 
@@ -202,13 +258,20 @@ A `503` or a lost reply from `network-sim` is `acquirer_unavailable`: nothing is
 The live check runs the acquirer contract suite and one card checkout against a running Drizzle stack (ADR 0030). In the `drizzle-and-pour` repository start the services, make a funded card, and run the integration tests here with the two variables set:
 
 ```sh
-make up STACKS="postgres kafka temporal services"          # in drizzle-and-pour
+make up STACKS="postgres kafka temporal chain services"          # in drizzle-and-pour
 export SHOP3_ACQUIRER_CONTRACT_URL=http://127.0.0.1:8091   # network-sim's address
 export SHOP3_LIVE_CARD=$(DRIZZLECTL=/path/to/drizzlectl bash scripts/live-card.sh)   # PAN:YYMM, funded 1000.00
-go test -tags integration -count=1 ./test/contracts/ -run 'TestLive|TestNetworksim'
+DRIZZLECTL=/path/to/drizzlectl go test -tags integration -timeout 15m -count=1 ./test/contracts/ -run 'TestLive|TestNetworksim'
 ```
 
 Without `SHOP3_ACQUIRER_CONTRACT_URL` those tests skip, so `make test-int` passes with nothing running. They change `network-sim`'s state (holds, a capture and a refund), so use a throwaway stack.
+
+`TestLive_CaptureClearsOnClose` and `TestLive_RefundClearsOnNextClose` also check the clearing half. Each pays a card order through the shop's own routes, ships it (and refunds it) with the admin routes, and runs `drizzlectl close-day` (the binary named by `DRIZZLECTL`, against the same `network-sim`). The order's capture must then be on that day's clearing file exactly once, and the refund on the next day's file exactly once, not on the capture's. The close must end in a status other than `blocked`: a batch reaches one only once pour has posted its records. Before running them:
+- Fund the treasury (`drizzlectl treasury topup --amount 500.00`), or the capture day blocks for liquidity and `close-day` exits 1.
+- Check that `GET /v1/faults` on `network-sim` shows every fault off, because the clearing file is served with them applied.
+- Use `-timeout 15m`: each close can take two minutes, and the tests close a day up to twice.
+
+The tests close business days at `network-sim`, which moves its open date for everyone, so they never run in parallel with other users of the stack.
 
 ## Buying an NFT over x402
 
@@ -274,6 +337,8 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_MCC` | `5651` | The merchant category code, four digits, published by `GET /v1/merchant` |
 | `SHOP3_ACQUIRER` | `mock` | `mock` or `network-sim`; published in each session as the payment provider. `network-sim` makes the shop call Drizzle's simulated network at `SHOP3_ACQUIRER_URL` and mount no `/mock-acquirer` ([how](#against-network-sim), ADR 0034) |
 | `SHOP3_ACQUIRER_URL` | none | `network-sim`'s base URL, before `/v1/acquirer` (for example `http://127.0.0.1:8091`). Required with `SHOP3_ACQUIRER=network-sim`, http or https; ignored for the mock. Never logged |
+| `SHOP3_ACQUIRER_BROWSER_URL` | `SHOP3_ACQUIRER_URL` | Where the Bag page's script sends the card with `network-sim`, when the browser reaches it by another name than the shop does (Compose, k3s). Same checks as `SHOP3_ACQUIRER_URL`; the shop warns at start when it is unset. Ignored for the mock. Never logged |
+| `SHOP3_PAGE_KEY` | none | Signs the Bag page's cookie. Required, at least 32 characters; the shop refuses to start without it. `env.example` and Compose carry a development value, to be replaced for anything but local use. Never logged |
 | `SHOP3_ACQUIRER_API_KEY` | a development value | The shop's merchant API key at the acquirer. The mock accepts it, and so does `network-sim`'s default setup (merchant `SHOP30000000001`). Never logged |
 | `SHOP3_ADMIN_KEY` | none | Bearer key for the ship and refund routes and the test hazard routes. Empty: they answer 401 to everyone. Never logged |
 | `SHOP3_SHIP_DELAY` | `10` | Whole seconds a paid goods order waits before the shop ships it |

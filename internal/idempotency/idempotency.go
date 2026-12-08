@@ -12,6 +12,8 @@ import (
 	"errors"
 	"fmt"
 	"net/http"
+	"strings"
+	"unicode/utf8"
 
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -26,6 +28,15 @@ var ErrConflict = errors.New("idempotency key was used with a different request"
 type Reply struct {
 	Status int
 	Body   []byte
+}
+
+// maxKeyRunes is the longest key, in characters.
+const maxKeyRunes = 255
+
+// ValidKey reports whether key is 1 to 255 characters of text a Postgres column takes: valid UTF-8 with no NUL.
+func ValidKey(key string) bool {
+	n := utf8.RuneCountInString(key)
+	return n > 0 && n <= maxKeyRunes && utf8.ValidString(key) && !strings.ContainsRune(key, 0)
 }
 
 // Store claims keys in Postgres.

@@ -1,0 +1,11 @@
+{
+  "name": "shop3-ui-tests",
+  "private": true,
+  "description": "Browser tests of the shop's pages (ADR 0039). Tests only: the shop binary does not use this package.",
+  "scripts": {
+    "test": "playwright test --project=local"
+  },
+  "devDependencies": {
+    "@playwright/test": "1.65.2"
+  }
+}

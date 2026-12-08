@@ -1,0 +1,168 @@
+package web
+
+import (
+	"context"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/a-h/templ"
+
+	"github.com/Dentsun/shop3/internal/catalog"
+	"github.com/Dentsun/shop3/internal/db"
+)
+
+// fakeCatalog is the catalog with no database: a fixed list, filtered by kind like the store.
+type fakeCatalog []catalog.Product
+
+func (f fakeCatalog) Search(_ context.Context, flt catalog.Filter) ([]catalog.Product, error) {
+	var out []catalog.Product
+	for _, p := range f {
+		if flt.Kind == "" || p.Kind == flt.Kind {
+			out = append(out, p)
+		}
+	}
+	return out, nil
+}
+
+func cents(n int64) *int64 { return &n }
+
+// fixture has 10 goods (one tee in three sizes) and 10 NFTs whose names sort wrongly as plain text.
+func fixture() fakeCatalog {
+	f := fakeCatalog{
+		{ID: "tee-black-s", Kind: catalog.KindGoods, Name: "Black Tee (S)", Description: "Plain black cotton tee, small.", Category: "tees", PriceMinor: cents(3500), Sizes: []string{"S"}},
+		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "Plain black cotton tee, medium.", Category: "tees", PriceMinor: cents(3500), Sizes: []string{"M"}},
+		{ID: "tee-black-l", Kind: catalog.KindGoods, Name: "Black Tee (L)", Description: "Plain black cotton tee, large.", Category: "tees", PriceMinor: cents(3500), Sizes: []string{"L"}},
+		{ID: "hoodie-grey-m", Kind: catalog.KindGoods, Name: "Grey Zip Hoodie (M)", Description: "Zip hoodie.", Category: "hoodies", PriceMinor: cents(6000), Sizes: []string{"M"}},
+		{ID: "cap-black", Kind: catalog.KindGoods, Name: "Black Cap", Description: "Cap.", Category: "caps", PriceMinor: cents(1800)},
+		{ID: "cap-khaki", Kind: catalog.KindGoods, Name: "Khaki Cap", Description: "Cap.", Category: "caps", PriceMinor: cents(2000)},
+		{ID: "socks-grey", Kind: catalog.KindGoods, Name: "Grey Wool Socks", Description: "Socks.", Category: "socks", PriceMinor: cents(900)},
+		{ID: "socks-black-3", Kind: catalog.KindGoods, Name: "Black Socks (3 pack)", Description: "Socks.", Category: "socks", PriceMinor: cents(1200)},
+		{ID: "socks-white", Kind: catalog.KindGoods, Name: "White Socks", Description: "Socks.", Category: "socks", PriceMinor: cents(800)},
+		{ID: "socks-navy", Kind: catalog.KindGoods, Name: "Navy Socks", Description: "Socks.", Category: "socks", PriceMinor: cents(850)},
+	}
+	for i := 1; i <= 10; i++ {
+		f = append(f, catalog.Product{ID: fmt.Sprintf("stamp-%02d", i), Kind: catalog.KindNFT, Name: fmt.Sprintf("Shop3 Receipt Stamp #%d", i),
+			Description: "A stamp.", Category: "receipt-stamps", PriceBase: cents(int64(i) * 500_000)})
+	}
+	return f
+}
+
+func get(t *testing.T, h http.Handler, target string) (*httptest.ResponseRecorder, string) {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, target, nil))
+	return rec, rec.Body.String()
+}
+
+func renderString(t *testing.T, c templ.Component) string {
+	t.Helper()
+	var b strings.Builder
+	if err := c.Render(context.Background(), &b); err != nil {
+		t.Fatal(err)
+	}
+	return b.String()
+}
+
+func newHandler() http.Handler {
+	api := http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "api") })
+	return New(Deps{API: api, Catalog: fixture()})
+}
+
+func assertContains(t *testing.T, body string, wants ...string) {
+	t.Helper()
+	for _, w := range wants {
+		if !strings.Contains(body, w) {
+			t.Errorf("page lacks %q", w)
+		}
+	}
+}
+
+// Every page shares the frame: the shop theme, the tokens, the vendored fonts and the testnet strip.
+func assertFrame(t *testing.T, body string) {
+	t.Helper()
+	assertContains(t, body,
+		`<html lang="en" data-theme="shop">`,
+		`<link rel="stylesheet" href="/static/tokens.css">`,
+		`<link rel="stylesheet" href="/static/style.css">`,
+		`href="/static/fonts/InterVariable.woff2" as="font" type="font/woff2"`,
+		`href="/static/fonts/JetBrainsMonoVariable.woff2" as="font" type="font/woff2"`,
+		"TESTNET ONLY · NO REAL MONEY",
+		`<div class="bar-end"><a href="/bag">Bag (`,
+	)
+	if strings.Contains(body, "style=") || strings.Contains(body, "<style") {
+		t.Error("page has an inline style, which the Content-Security-Policy blocks")
+	}
+	if strings.Contains(body, "http://") || strings.Contains(body, "https://") {
+		t.Error("page refers to another origin")
+	}
+}
+
+func TestHomeView_DoorsReceiptMotionAndOrders(t *testing.T) {
+	ps, _ := fixture().Search(context.Background(), catalog.Filter{})
+	base := int64(1_500_000)
+	body := renderString(t, homeView(newHomePage(ps, []db.ListRecentOrdersRow{
+		{ID: "ord_1", Kind: "goods", Status: "shipped", TotalMinor: cents(3500), CreatedAt: time.Date(2026, 12, 6, 17, 4, 0, 0, time.UTC)},
+		{ID: "ord_2", Kind: "nft", Status: "refunding", TotalBase: &base},
+		{ID: "ord_3", Kind: "goods", Status: "capture_failed", TotalMinor: cents(900)},
+	})))
+	assertFrame(t, body)
+	assertContains(t, body,
+		"Things you can hold. Things you can prove.",
+		`hx-get="/shop?kind=goods&amp;sort=name"`, `hx-get="/shop?kind=nfts&amp;sort=name"`,
+		"Caps, hoodies, socks and tees · 10 items", "Receipt stamps, priced in USDC · 10 items",
+		// the receipt prints real catalog prices; each rail keeps its own unit
+		"<span>Black Tee (S)</span><span>$35.00</span>", "<span>Total</span><span>$70.00</span>", "<span>and</span><span>0.50 USDC</span>",
+		"CAPS / HOODIES / SOCKS / TEES / RECEIPT STAMPS / PAID BY CARD / PAID IN USDC / ",
+		`class="hero-text mv"`, `class="ticker" aria-hidden="true"`,
+		// the live order list keeps its 2-second poll on `/`
+		`id="orders" class="wrap panel" hx-get="/" hx-select="#orders" hx-swap="outerHTML" hx-trigger="every 2s"`,
+		`<div class="band"><span class="chip">`, "<h2>Recent orders</h2>",
+		`<a class="code" href="/orders/ord_1">ord_1</a>`,
+		// status is a plain word: quiet when settled, named in colour only as an exception
+		`<td class="muted">Shipped</td>`, `<td class="warn">Refunding</td>`, `<td class="neg">Capture failed</td>`,
+		"1.50 USDC", "2026-12-06 17:04:00",
+	)
+	for _, pill := range []string{"pill", "badge", "dot"} {
+		if strings.Contains(body, pill) {
+			t.Errorf("status drawn as a %s", pill)
+		}
+	}
+
+	empty := renderString(t, homeView(newHomePage(ps, nil)))
+	assertContains(t, empty, "No orders yet.")
+}
+
+func TestPages_HeadersFontsAndRouting(t *testing.T) {
+	h := newHandler()
+	rec, _ := get(t, h, "/shop")
+	if got := rec.Header().Get("Content-Security-Policy"); !strings.Contains(got, "font-src 'self'") || !strings.Contains(got, "style-src 'self'") || strings.Contains(got, "unsafe") {
+		t.Errorf("Content-Security-Policy = %q", got)
+	}
+	for _, path := range []string{"/static/tokens.css", "/static/style.css", "/static/fonts/InterVariable.woff2", "/static/fonts/JetBrainsMonoVariable.woff2", "/static/fonts/LICENSE-Inter.txt", "/static/fonts/LICENSE-JetBrainsMono.txt"} {
+		if rec, _ := get(t, h, path); rec.Code != http.StatusOK {
+			t.Errorf("%s: %d", path, rec.Code)
+		}
+	}
+	if rec, _ := get(t, h, "/static/fonts/InterVariable.woff2"); rec.Header().Get("Content-Type") != "font/woff2" {
+		t.Errorf("woff2 Content-Type = %q", rec.Header().Get("Content-Type"))
+	}
+	if _, css := get(t, h, "/static/tokens.css"); !strings.Contains(css, `url("fonts/InterVariable.woff2")`) {
+		t.Error("tokens.css does not load the fonts beside it")
+	}
+	for _, r := range []*http.Request{
+		httptest.NewRequest(http.MethodPost, "/shop", nil),
+		httptest.NewRequest(http.MethodGet, "/v1/products", nil),
+		httptest.NewRequest(http.MethodGet, "/shopping", nil),
+	} {
+		other := httptest.NewRecorder()
+		h.ServeHTTP(other, r)
+		if other.Body.String() != "api" {
+			t.Errorf("%s %s = %q, want the API's answer", r.Method, r.URL.Path, other.Body)
+		}
+	}
+}

@@ -89,11 +89,11 @@ func newRig(t *testing.T, pool *pgxpool.Pool, clk *clock.Fake) *rig {
 	return &rig{doc: loadAcquirerContract(t), h: api.NewRouter(pool, nil, nil, nil, h, nil, nil, nil), clk: clk, prefix: mockPrefix, apiKey: testAPIKey, expiry: "2812"}
 }
 
-// req is one call. A zero bearer sends the right key and "-" sends none; skipCheck is for requests the contract
-// forbids on purpose.
+// req is one call. A zero bearer sends the right key and "-" sends none; origin, when set, is the Origin header a
+// browser sends; skipCheck is for requests the contract forbids on purpose.
 type req struct {
-	path, key, body, bearer string
-	skipCheck               bool
+	path, key, body, bearer, origin string
+	skipCheck                       bool
 }
 
 func (g *rig) key(prefix string) string {
@@ -108,6 +108,9 @@ func (g *rig) newRequest(t *testing.T, r req) *http.Request {
 	hr.Header.Set("Content-Type", "application/json")
 	if r.key != "" {
 		hr.Header.Set("Idempotency-Key", r.key)
+	}
+	if r.origin != "" {
+		hr.Header.Set("Origin", r.origin)
 	}
 	switch r.bearer {
 	case "":
