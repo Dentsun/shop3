@@ -58,6 +58,8 @@ type rig struct {
 	svc      *nftsale.Service
 	verifier x402.Verifier
 	nonce    byte
+	// perPayer and perDay are the mint limits every service of the rig gets; zero is no cap.
+	perPayer, perDay int
 }
 
 // newRig is a service on a fresh database and an empty fake chain. budget shortens the request's wait.
@@ -70,9 +72,20 @@ func newRig(t *testing.T, budget time.Duration) *rig {
 	return r
 }
 
+// newLimitedRig is newRig with the mint limits set.
+func newLimitedRig(t *testing.T, budget time.Duration, perPayer, perDay int) *rig {
+	t.Helper()
+	r := newRig(t, budget)
+	r.perPayer, r.perDay = perPayer, perDay
+	r.svc = r.newService(budget)
+	return r
+}
+
 // newService is another process on the same database and chain.
 func (r *rig) newService(budget time.Duration) *nftsale.Service {
-	return nftsale.NewService(r.pool, r.clock, r.chain, stampCatalog(), nftsale.Config{PublicURL: "https://shop.test", PayTo: terms.PayTo, SettleBudget: budget})
+	return nftsale.NewService(r.pool, r.clock, r.chain, stampCatalog(), nftsale.Config{
+		PublicURL: "https://shop.test", PayTo: terms.PayTo, SettleBudget: budget, LimitPerPayer: r.perPayer, LimitPerDay: r.perDay,
+	})
 }
 
 func payerKey() *ecdsa.PrivateKey {
@@ -85,12 +98,18 @@ func payerAddress() common.Address { return crypto.PubkeyToAddress(payerKey().Pu
 // input is a verified, signed payment for productID with a fresh nonce.
 func (r *rig) input(productID string, mutate func(*x402test.Payment)) nftsale.Input {
 	r.t.Helper()
+	return r.inputFrom(payerKey(), productID, mutate)
+}
+
+// inputFrom is input signed by key, another payer.
+func (r *rig) inputFrom(key *ecdsa.PrivateKey, productID string, mutate func(*x402test.Payment)) nftsale.Input {
+	r.t.Helper()
 	r.nonce++
 	p := x402test.Payment{Terms: terms, To: terms.PayTo, Value: price, ValidBefore: r.clock.Now().Unix() + 60, Nonce: [32]byte{r.nonce}}
 	if mutate != nil {
 		mutate(&p)
 	}
-	v, err := r.verifier.Verify(x402test.Header(r.t, payerKey(), p), price)
+	v, err := r.verifier.Verify(x402test.Header(r.t, key, p), price)
 	if err != nil {
 		r.t.Fatal(err)
 	}

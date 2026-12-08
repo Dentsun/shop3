@@ -138,10 +138,10 @@ sequenceDiagram
     participant Chain as EVM chain
 
     Buyer->>Shop: POST /v1/nfts/stamp-01/purchase with no payment
-    Shop-->>Buyer: 402 with PAYMENT-REQUIRED offer
+    Shop-->>Buyer: 402 with PAYMENT-REQUIRED offer, or 409 sold_out_today at the daily cap
     Note over Buyer: signs an EIP-3009 authorization for the price to the shop wallet
     Buyer->>Shop: POST purchase with PAYMENT-SIGNATURE
-    Note over Shop: checks the payment, then records payment and order in one transaction
+    Note over Shop: checks the payment, then under the daily mint limits records payment and order in one transaction (409 sold_out_today at a cap)
     Shop->>Chain: transferWithAuthorization, USDC to the shop wallet
     Chain-->>Shop: settled
     Shop->>Chain: mint, ShopNFT token to the buyer
@@ -378,7 +378,10 @@ The client signs an EIP-3009 authorization for `amount` to `payTo`, using the to
 | Not finished in 20 seconds | `202` with `order_id`, `payment_id`, `status` and `permalink_url`; `PAYMENT-RESPONSE` only once the payment has settled. The reconciler finishes it, and `GET /v1/orders/{id}` shows the token |
 | The same signed payment again, for the same product and address | The stored receipt, byte for byte, even after the authorization's window closed and when copies arrive together. The signature must still check out: a payer's address alone buys no receipt |
 | The same signed payment for another product or address | `409 payment_already_used` |
+| A new payment once the payer has bought `SHOP3_NFT_LIMIT_PER_ADDRESS` today, or the shop has sold `SHOP3_NFT_LIMIT_PER_DAY` today (UTC days) | `409 sold_out_today` with `Retry-After` set to the seconds until UTC midnight. Nothing is recorded or sent. A failed payment does not count, and a repeat of a recorded payment still gets its receipt |
 | The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`. The payment is failed and its order canceled. A repeat gets the same `402` |
+
+The limits are counted over the recorded payments, inside the transaction that records a new one and under a Postgres advisory lock, so concurrent purchases cannot pass a cap together and a restart forgets nothing. The offer without a payment also answers `409 sold_out_today` once the day's total is at the cap; that check takes no lock and only spares the buyer a signature.
 
 A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open. It asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is not sent, and is failed only once the chain's own clock is past `validBefore`, because an earlier transaction may still mine. A used authorization counts as paid only if the transaction that used it moved the full price to the shop. One shop process runs per wallet: a second would only waste gas.
 
@@ -429,6 +432,8 @@ Configuration is by environment variable; [`env.example`](env.example) lists the
 | `SHOP3_WALLET_ADDRESS` | Anvil account 3 | The shop's own wallet, which receives the USDC |
 | `SHOP3_WALLET_KEY` | none | The private key of `SHOP3_WALLET_ADDRESS` (64 hex digits). Required with `SHOP3_CHAIN_RPC_URL`; the shop exits at start if it is not that wallet's key. Never printed |
 | `SHOP3_NFT_ADDRESS` | `0x057e...8544` | The ShopNFT contract the shop mints from |
+| `SHOP3_NFT_LIMIT_PER_ADDRESS` | `3` | NFT sales one payer may make each UTC day, 1 to 10000 |
+| `SHOP3_NFT_LIMIT_PER_DAY` | `50` | NFT sales in total each UTC day, 1 to 10000 |
 | `SHOP3_CHAIN_LOG_RANGE` | `100` | The most blocks one `eth_getLogs` call spans (1 to 100000); public RPCs limit it (Base's public RPC allows 200) |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes. Empty leaves them open; required when `SHOP3_ENV=hosted`. `/mcp` takes no key, only the address limit |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The merchant ID, 1 to 15 characters, published in each session |
@@ -457,7 +462,14 @@ The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only
 - `SHOP3_PAGE_KEY`, `SHOP3_ACQUIRER_API_KEY` or `SHOP3_ADMIN_KEY` is the development value, or the acquirer key is unset;
 - `SHOP3_API_KEYS` or `SHOP3_ADMIN_KEY` is empty;
 - `SHOP3_ACQUIRER` is not `network-sim`, or `SHOP3_ACQUIRER_URL` or `SHOP3_ACQUIRER_BROWSER_URL` (which follows the first when unset) is not https;
-- `SHOP3_DATABASE_URL` logs in as the development user and password (`shop3:shop3`), or is unset.
+- `SHOP3_DATABASE_URL` logs in as the development user and password (`shop3:shop3`), or is unset;
+- any `SHOP3_` variable still holds the `REPLACE_ME` deploy placeholder, whether or not the NFT route is on.
+
+An empty `SHOP3_CHAIN_RPC_URL` is allowed and leaves the NFT purchase route off (ADR 0045). A set one turns it on, and the shop also exits when:
+
+- `SHOP3_CHAIN_RPC_URL` is not https, or reaches the local Anvil chain (ID 31337, checked once the token's terms are read at start);
+- `SHOP3_WALLET_KEY` is Anvil's published account 3 key;
+- `SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS` or `SHOP3_NFT_ADDRESS` is unset or the local chain's address.
 
 **Rate limits.** In memory, per page session and per client address, on `GET /bag/quote`, `POST /bag`, `POST /bag/remove` and `POST /bag/pay`. A page session is the signed cookie; with none, the address alone counts. A request over its limit gets `429` with `Retry-After` and is not stored, so the same key works once the window has passed. `/mcp` takes no key, so `create_checkout_session` and `update_checkout_session` draw on the same address bucket and answer a tool error when it is empty; the read tools are not limited. The state lives in one process, so the shop must run as **one replica**: two would each allow the full cap, and a restart starts the buckets full.
 

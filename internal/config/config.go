@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"regexp"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -44,6 +45,12 @@ const (
 	defaultShopWallet = "0x90F79bf6EB2c4f870365E785982E1f101E93b906" //nolint:gosec // a public Anvil address, not a credential
 	// ShopNFT is the shop wallet's first deployment on a fresh Anvil (ADR 0016).
 	defaultShopNFT = "0x057ef64E23666F000b34aE31332854aCBd1c8544" //nolint:gosec // a public Anvil address, not a credential
+	// publishedAnvilKey is Anvil's published account 3 key, which Compose passes; a hosted start refuses it (ADR 0045).
+	publishedAnvilKey  = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6" //nolint:gosec // published in Foundry's docs, not a secret
+	placeholder        = "REPLACE_ME"
+	defaultNFTPerPayer = 3
+	defaultNFTPerDay   = 50
+	maxNFTLimit        = 10_000
 )
 
 // merchantIDPattern is the acquirer contract's MerchantId: no leading or trailing space.
@@ -108,6 +115,9 @@ type Config struct {
 	// PurgeEvery is how often expired sessions and old idempotency rows are deleted; 0 is off. It defaults to ten
 	// minutes when hosted and off locally.
 	PurgeEvery time.Duration
+	// NFTLimitPerAddress and NFTLimitPerDay cap NFT sales per payer and in total each UTC day (ADR 0045).
+	NFTLimitPerAddress int
+	NFTLimitPerDay     int
 }
 
 // Load reads and validates the environment. Errors name the variable and never echo the database URL or a key.
@@ -125,6 +135,11 @@ func Load() (Config, error) {
 	}
 	if cfg.Env != "local" && cfg.Env != "hosted" {
 		return Config{}, errors.New("SHOP3_ENV must be local or hosted")
+	}
+	if cfg.Env == "hosted" {
+		if err := refusePlaceholders(); err != nil {
+			return Config{}, err
+		}
 	}
 	if len(cfg.PageKey) < minPageKeyLen {
 		return Config{}, fmt.Errorf("SHOP3_PAGE_KEY is required: at least %d characters (see env.example)", minPageKeyLen)
@@ -230,6 +245,16 @@ func Load() (Config, error) {
 		}
 		cfg.PurgeEvery = time.Duration(n) * time.Minute
 	}
+	cfg.NFTLimitPerAddress, cfg.NFTLimitPerDay = defaultNFTPerPayer, defaultNFTPerDay
+	for name, limit := range map[string]*int{"SHOP3_NFT_LIMIT_PER_ADDRESS": &cfg.NFTLimitPerAddress, "SHOP3_NFT_LIMIT_PER_DAY": &cfg.NFTLimitPerDay} {
+		if raw := os.Getenv(name); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil || n < 1 || n > maxNFTLimit {
+				return Config{}, fmt.Errorf("%s must be a whole number from 1 to %d, got %q", name, maxNFTLimit, raw)
+			}
+			*limit = n
+		}
+	}
 
 	if cfg.Env == "hosted" {
 		if err := cfg.checkHosted(); err != nil {
@@ -269,7 +294,43 @@ func (c Config) checkHosted() error {
 	if err := secure("SHOP3_ACQUIRER_URL", c.AcquirerURL); err != nil {
 		return err
 	}
-	return secure("SHOP3_ACQUIRER_BROWSER_URL", c.AcquirerBrowserURL)
+	if err := secure("SHOP3_ACQUIRER_BROWSER_URL", c.AcquirerBrowserURL); err != nil {
+		return err
+	}
+	if c.ChainRPCURL == "" { // the NFT route is off, so no chain setting is used
+		return nil
+	}
+	if err := secure("SHOP3_CHAIN_RPC_URL", c.ChainRPCURL); err != nil {
+		return err
+	}
+	if strings.EqualFold(strings.TrimPrefix(c.WalletKey, "0x"), publishedAnvilKey[2:]) {
+		return errors.New("SHOP3_WALLET_KEY must not be Anvil's published key when SHOP3_ENV=hosted")
+	}
+	for _, addr := range []struct{ name, got, local string }{
+		{"SHOP3_TOKEN_ADDRESS", c.TokenAddress, defaultMockUSDC},
+		{"SHOP3_WALLET_ADDRESS", c.WalletAddress, defaultShopWallet},
+		{"SHOP3_NFT_ADDRESS", c.NFTAddress, defaultShopNFT},
+	} {
+		if strings.EqualFold(addr.got, addr.local) {
+			return fmt.Errorf("%s must be set, and not to the local chain's address, when SHOP3_ENV=hosted with SHOP3_CHAIN_RPC_URL", addr.name)
+		}
+	}
+	return nil
+}
+
+// refusePlaceholders refuses any SHOP3_ variable that still holds a deploy placeholder, naming the first in order.
+func refusePlaceholders() error {
+	var names []string
+	for _, kv := range os.Environ() {
+		if name, value, _ := strings.Cut(kv, "="); strings.HasPrefix(name, "SHOP3_") && strings.Contains(value, placeholder) {
+			names = append(names, name)
+		}
+	}
+	if len(names) == 0 {
+		return nil
+	}
+	slices.Sort(names)
+	return fmt.Errorf("%s is still a deploy placeholder; set it when SHOP3_ENV=hosted", names[0])
 }
 
 func required(name string, set bool) error {

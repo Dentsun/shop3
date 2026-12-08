@@ -10,6 +10,29 @@ import (
 	"time"
 )
 
+const countX402PaymentsSince = `-- name: CountX402PaymentsSince :one
+select count(*) filter (where payer = $1::text)::bigint as by_payer, count(*)::bigint as total
+from payments where rail = 'x402' and status <> 'failed' and created_at >= $2
+`
+
+type CountX402PaymentsSinceParams struct {
+	Payer string
+	Since time.Time
+}
+
+type CountX402PaymentsSinceRow struct {
+	ByPayer int64
+	Total   int64
+}
+
+// A failed payment moved no money, so it frees its slot under the daily mint limits (ADR 0045).
+func (q *Queries) CountX402PaymentsSince(ctx context.Context, arg CountX402PaymentsSinceParams) (CountX402PaymentsSinceRow, error) {
+	row := q.db.QueryRow(ctx, countX402PaymentsSince, arg.Payer, arg.Since)
+	var i CountX402PaymentsSinceRow
+	err := row.Scan(&i.ByPayer, &i.Total)
+	return i, err
+}
+
 const deliverX402Payment = `-- name: DeliverX402Payment :execrows
 update payments set status = 'delivered', mint_tx = $1, updated_at = $2
 where id = $3 and status = 'settled'

@@ -42,6 +42,9 @@ const (
 	statusSettled   = "settled"
 	statusDelivered = "delivered"
 	statusFailed    = "failed"
+
+	// limitLockKey serializes the mint-limit count and the insert across every shop process on the database.
+	limitLockKey int64 = 0x6e66746c696d
 )
 
 var (
@@ -49,6 +52,8 @@ var (
 	ErrPaymentUsed = errors.New("payment already used for another purchase")
 	// ErrNotFound means no payment was recorded for the (payer, nonce).
 	ErrNotFound = errors.New("payment not found")
+	// ErrSoldOut means a mint limit for the UTC day is reached; nothing was recorded.
+	ErrSoldOut = errors.New("sold out for today")
 
 	// errWaiting means the payment cannot move yet and nothing was changed; the next pass asks the chain again.
 	errWaiting = errors.New("payment is waiting on the chain")
@@ -66,6 +71,10 @@ type Config struct {
 	PayTo common.Address
 	// SettleBudget is the request's wait for the sale; zero means DefaultSettleBudget. Tests shorten it.
 	SettleBudget time.Duration
+	// LimitPerPayer and LimitPerDay cap the sales one payer, and all payers, may make each UTC day (ADR 0045).
+	// Zero means no cap.
+	LimitPerPayer int
+	LimitPerDay   int
 }
 
 // Service runs NFT sales.
@@ -198,6 +207,12 @@ func (s *Service) record(ctx context.Context, in Input) (id string, created bool
 	defer func() { _ = tx.Rollback(ctx) }()
 	q := db.New(tx)
 	v := in.Payment
+	if s.cfg.LimitPerPayer > 0 || s.cfg.LimitPerDay > 0 {
+		repeat, err := s.checkLimits(ctx, tx, q, v.Payer, v.Nonce, now)
+		if err != nil || repeat {
+			return "", false, err
+		}
+	}
 	n, err := q.InsertX402Payment(ctx, db.InsertX402PaymentParams{
 		ID: id, IdempotencyKey: "x402:" + v.Payer + ":" + v.Nonce, Payer: &v.Payer, Nonce: &v.Nonce, ProductID: &in.ProductID,
 		DeliverTo: &in.DeliverTo, AmountBase: &v.Value, ValidAfter: &v.ValidAfter, ValidBefore: &v.ValidBefore, Signature: &v.Signature, Now: now,
@@ -219,6 +234,48 @@ func (s *Service) record(ctx context.Context, in Input) (id string, created bool
 	}
 	return id, true, nil
 }
+
+// checkLimits takes the limit lock for the rest of tx, then reports a repeat of a recorded payment, which is never
+// refused, or ErrSoldOut when the payer or the day is at its cap. A count under the lock, not a counter, so a payment
+// that fails frees its slot and no extra state can drift from the payments (ADR 0045).
+func (s *Service) checkLimits(ctx context.Context, tx pgx.Tx, q *db.Queries, payer, nonce string, now time.Time) (repeat bool, err error) {
+	if _, err := tx.Exec(ctx, `select pg_advisory_xact_lock($1)`, limitLockKey); err != nil {
+		return false, fmt.Errorf("lock mint limits: %w", err)
+	}
+	_, err = q.GetX402PaymentByPayerNonce(ctx, db.GetX402PaymentByPayerNonceParams{Payer: &payer, Nonce: &nonce})
+	if err == nil {
+		return true, nil
+	}
+	if !errors.Is(err, pgx.ErrNoRows) {
+		return false, fmt.Errorf("read payment: %w", err)
+	}
+	c, err := q.CountX402PaymentsSince(ctx, db.CountX402PaymentsSinceParams{Payer: payer, Since: DayStart(now)})
+	if err != nil {
+		return false, fmt.Errorf("count today's payments: %w", err)
+	}
+	if atCap(c.ByPayer, s.cfg.LimitPerPayer) || atCap(c.Total, s.cfg.LimitPerDay) {
+		return false, ErrSoldOut
+	}
+	return false, nil
+}
+
+// SoldOut reports whether today's sales in total are at the cap. It takes no lock, so it is a hint for the offer;
+// record has the final say.
+func (s *Service) SoldOut(ctx context.Context) (bool, error) {
+	if s.cfg.LimitPerDay <= 0 {
+		return false, nil
+	}
+	c, err := db.New(s.pool).CountX402PaymentsSince(ctx, db.CountX402PaymentsSinceParams{Since: DayStart(s.clock.Now())})
+	if err != nil {
+		return false, fmt.Errorf("count today's payments: %w", err)
+	}
+	return atCap(c.Total, s.cfg.LimitPerDay), nil
+}
+
+func atCap(count int64, limit int) bool { return limit > 0 && count >= int64(limit) }
+
+// DayStart is the UTC midnight that starts now's day, when the mint limits reset.
+func DayStart(now time.Time) time.Time { return now.UTC().Truncate(24 * time.Hour) }
 
 // drive advances the payment until it is final or ctx ends. A request that cannot claim the payment (another
 // goroutine, such as the reconciler, has it) polls the row like a duplicate.

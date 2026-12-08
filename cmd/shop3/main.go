@@ -144,6 +144,9 @@ func run() error {
 		if err != nil {
 			return err
 		}
+		if err := checkHostedChainID(cfg.Env == "hosted", terms.ChainID); err != nil {
+			return err
+		}
 		chain, err := dialChain(ctx, cfg, terms)
 		if err != nil {
 			return err
@@ -154,7 +157,9 @@ func run() error {
 			reconcilers.Wait()
 			chain.Close()
 		}()
-		sales := nftsale.NewService(pool, clock.System{}, chain, store, nftsale.Config{PublicURL: cfg.PublicURL, PayTo: terms.PayTo})
+		sales := nftsale.NewService(pool, clock.System{}, chain, store, nftsale.Config{
+			PublicURL: cfg.PublicURL, PayTo: terms.PayTo, LimitPerPayer: cfg.NFTLimitPerAddress, LimitPerDay: cfg.NFTLimitPerDay,
+		})
 		reconcilers.Go(func() { sales.Run(reconcileCtx, reconcileEvery) })
 		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, sales, cfg.PublicURL).WithFaults(hazards)
 		merchant.X402 = &api.X402Info{Network: terms.Network(), Asset: terms.Asset.Hex(), PayTo: terms.PayTo.Hex(), DeliverTo: true}
@@ -191,6 +196,17 @@ func run() error {
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// anvilChainID is the local Anvil chain's ID; a hosted shop must never sell on it (ADR 0045).
+const anvilChainID = 31337
+
+// checkHostedChainID refuses a hosted start whose RPC URL reaches the local chain. The message never prints the URL.
+func checkHostedChainID(hosted bool, chainID int64) error {
+	if hosted && chainID == anvilChainID {
+		return errors.New("SHOP3_CHAIN_RPC_URL reaches the local Anvil chain (ID 31337), which SHOP3_ENV=hosted refuses")
+	}
+	return nil
 }
 
 // dialChain connects the shop wallet to the chain. It refuses a key that is not the wallet's own, so a mismatch stops

@@ -30,6 +30,11 @@ update payments set order_id = @order_id where id = @id;
 -- name: GetX402PaymentByPayerNonce :one
 select * from payments where payer = @payer and nonce = @nonce;
 
+-- A failed payment moved no money, so it frees its slot under the daily mint limits (ADR 0045).
+-- name: CountX402PaymentsSince :one
+select count(*) filter (where payer = @payer::text)::bigint as by_payer, count(*)::bigint as total
+from payments where rail = 'x402' and status <> 'failed' and created_at >= @since;
+
 -- name: GetPaymentByOrder :one
 select * from payments where order_id = @order_id::text;
 
