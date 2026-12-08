@@ -86,7 +86,7 @@ The three repos are testnet and portfolio work, with no production clients. Secu
 | `internal/clock`, `internal/ids`, `internal/dbtest` | Clock, the one prefixed-ID helper, and a migrated test database |
 | `contracts/` | Foundry: `MockUSDC` and `ShopNFT` (ADR 0016) |
 | `examples/buyer` | The sample buyer, which imports no shop package (ADR 0025) |
-| `scripts/` | `smoke-testnet.sh` (by hand, Base Sepolia) and `live-card.sh` (a funded card for the live checks) |
+| `scripts/` | `deploy-shopnft.sh` (by hand: ShopNFT on Base Sepolia, owner check, funding figure), `smoke-testnet.sh` (by hand, Base Sepolia; calls the first), `chain.sh` (their shared Foundry-in-Docker helpers) and `live-card.sh` (a funded card for the live checks) |
 | `test/` | Contract, end-to-end, deploy and docs tests, and `test/ui` (Playwright) |
 | `deploy/` | `compose` (the local stack) and `k8s/shop3` (the hosted base) |
 

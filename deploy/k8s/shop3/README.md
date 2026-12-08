@@ -24,7 +24,7 @@ Cross-repo ID `S.S7.9`, two halves for Drizzle's deploy script: (1) it treats `S
 | `SHOP3_PUBLIC_URL` | The shop's public https origin, for example `https://shop.<host>` (ConfigMap patch) |
 | `SHOP3_ACQUIRER_URL` | network-sim's https base URL as the shop reaches it, before `/v1/acquirer`. In-cluster this is `http://network-sim:8091`, which the hosted check refuses: it must be https, so the script gives it the public address or terminates TLS in front of it |
 | `SHOP3_ACQUIRER_BROWSER_URL` | network-sim's https base URL as a visitor's browser reaches it. The Bag page sends the card there directly |
-| `SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS`, `SHOP3_NFT_ADDRESS` | The Base Sepolia USDC, the shop wallet and the deployed ShopNFT (ConfigMap patch). Required even with the NFT route off, because of the placeholder rule above |
+| `SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS`, `SHOP3_NFT_ADDRESS` | The Base Sepolia USDC, the shop wallet and the ShopNFT deployed by the [runbook](#hosted-nft-runbook) (ConfigMap patch). Required even with the NFT route off, because of the placeholder rule above |
 | Ingress and TLS | Traefik routes the public host to Service `shop3`, port 8082. The shop trusts the rightmost `X-Forwarded-For` entry (`SHOP3_TRUST_PROXY=1` is in the base), so the proxy must append it and nothing else may reach the pod |
 | network-sim allow-list | The origin of `SHOP3_PUBLIC_URL` for merchant `SHOP30000000001`, in `DRIZZLE_NETWORK_SIM_MERCHANT_ORIGINS` (for example `SHOP30000000001=https://shop.<host>`), or the browser's payment-token call is refused. The merchant key there must be the value of `SHOP3_ACQUIRER_API_KEY` |
 
@@ -56,6 +56,55 @@ The Secret is named `shop3-app`, not `drizzle-app`: Drizzle's `make k8s-secrets`
 - **Security context.** Non-root uid 10001 (the Dockerfile's `shop3` user), read-only root filesystem, all capabilities dropped, no privilege escalation, the runtime's default seccomp profile. The shop writes no files, so there is no scratch volume.
 - **Resources.** Requests 10m CPU and 64Mi; limit 256Mi, the same as Compose.
 - **Not here.** No Ingress, TLS or hostnames, no Postgres, no migration Job, no Secret and no namespace object: they belong to Drizzle's deploy script and base. The Compose stack in `deploy/compose` runs the same image on one machine instead.
+
+## Hosted NFT runbook
+
+Turning on NFT sales in the hosted shop, by hand and in this order. Never paste a key into a chat, a log, a file in this repo or a command line: the commands below read it from your shell's environment and pass it to Docker by name.
+
+The commands use Foundry's image. Set this up once per shell (`read -rs` keeps the key out of your history):
+
+```sh
+foundry() { docker run --rm -e ETH_RPC_URL -e SHOP3_WALLET_KEY --entrypoint sh ghcr.io/foundry-rs/foundry:v1.10.1 -c "$*"; }
+export ETH_RPC_URL=<Base Sepolia RPC URL> SHOP3_CHAIN_RPC_URL=<the same URL>
+read -rs SHOP3_WALLET_KEY && export SHOP3_WALLET_KEY
+```
+
+1. **Settle the hosted URL first.** It is `SHOP3_PUBLIC_URL`, an https origin such as `https://shop.<domain>`. ShopNFT takes its base URI, `<SHOP3_PUBLIC_URL>/v1/nfts/metadata/`, in its constructor and has no setter (ADR 0016): wallets and marketplaces read every token's metadata from that address for good. A later host change needs a new ShopNFT, and the tokens already sold keep pointing at the old host.
+2. **Make the shop wallet** with `docker run --rm --entrypoint cast ghcr.io/foundry-rs/foundry:v1.10.1 wallet new`, never Anvil's account 3 (the hosted shop refuses its key). Keep the key in your password store and, later, the Secret; export the address as `SHOP3_WALLET_ADDRESS`.
+3. **Check the token.** Circle's testnet USDC is `0x036CbD53842c5426634e7929541eC2318f3dCF7e` (ADR 0026): `foundry 'cast call 0x036CbD53842c5426634e7929541eC2318f3dCF7e "name()(string)"'` prints `"USDC"`.
+4. **Fund the wallet for the deploy** with a little Base Sepolia ETH from a faucet.
+5. **Deploy ShopNFT** from the Shop3 repo, with `SHOP3_PUBLIC_URL` exported: `bash scripts/deploy-shopnft.sh`. It refuses a chain other than `EXPECT_CHAIN_ID` (84532 unless set) before it sends anything, checks that the key is the wallet's, deploys, checks `owner()` is the wallet, and prints `SHOP3_NFT_ADDRESS=<address>`.
+6. **Top the wallet up** to the figure the script printed: the gas of one settlement and one mint, times `SHOP3_NFT_LIMIT_PER_DAY` (50) sales a day, times the cap `SHOP3_MAX_GAS_GWEI` (5 gwei), times `RUNWAY_DAYS` (30). It is a ceiling: the shop never pays above the cap, and Base Sepolia's price is usually far below it. The settlement's share is a fixed 100000 gas, since estimating one needs a buyer's signature; the mint's is measured on the new contract.
+7. **Run a buyer** with `make smoke-testnet` and the new `SHOP3_NFT_ADDRESS` exported (the variables are in [contracts/README.md](../../../contracts/README.md#base-sepolia)), and keep its output. Run it before the hosted shop has the chain keys: two shops sending from one wallet race for its nonces.
+8. **Configure the hosted shop.** Drizzle's overlay patches `SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS` and `SHOP3_NFT_ADDRESS` into `shop3-config`, and the Secret `shop3-app` gains `SHOP3_CHAIN_RPC_URL` and `SHOP3_WALLET_KEY`. Confirm or change the limits there: 3 sales per payer and 50 in total per UTC day, gas cap 5 gwei. Then `kubectl -n drizzle rollout restart deployment/shop3`. The shop refuses to start, naming the variable, on a local address, Anvil's key, an http RPC URL or chain 31337.
+
+### A stuck transaction
+
+The shop sends nothing while one of its transactions is in flight, so one that never mines pauses every NFT sale (ADR 0047): purchases answer 202 and wait. After 10 minutes the shop logs `shop wallet transaction stuck` at error level, with the mined and pending nonces. Replace it with an empty transaction at the same nonce and a higher price:
+
+```sh
+foundry "cast nonce --block latest $SHOP3_WALLET_ADDRESS; cast nonce --block pending $SHOP3_WALLET_ADDRESS; cast gas-price"
+foundry 'cast send --private-key "$SHOP3_WALLET_KEY" --legacy --nonce <the latest nonce> --gas-price <twice the gas price, in wei> <the wallet address> --value 0'
+```
+
+The first line prints the nonce of the stuck transaction (the latest count), the pending count and the price now. A node that answers `replacement transaction underpriced` wants a higher price: double it again. Once the replacement mines, the wallet is idle and the shop sends what was waiting. The canceled transaction is retried too: a mint always, a settlement while the buyer's stored authorization is still valid (otherwise the payment fails with no money moved).
+
+### A stuck mint (`mint_failed`)
+
+A payment that settled but failed to mint 10 times ends `mint_failed` (ADR 0047). The money is kept, the order stays `paid`, the purchase answers 202 with `status: "mint_failed"`, and the shop logs `NFT payment settled but its mint failed too often` with the payment ID and the last error. Fix the cause first, usually gas money in the wallet. Then, in `psql` on the `shop3` database (for example `kubectl -n drizzle exec -it <postgres pod> -- psql -U shop3 -d shop3`):
+
+```sql
+select id, product_id, deliver_to from payments where status = 'mint_failed';
+update payments set status = 'settled', mint_attempts = 0, updated_at = now() where id = '<payment id>' and status = 'mint_failed';
+```
+
+The update hands the payment back to the reconciler, which mints it and delivers the order. To mint by hand instead, do it before the update, from the owner key, with the payment's own ID so it can never mint twice: the contract's `paymentId` is the 32 hex digits after `pay_`, left-padded with 32 zeros, and the product is the `NN` of `stamp-NN`.
+
+```sh
+foundry 'cast send --private-key "$SHOP3_WALLET_KEY" <ShopNFT address> "mint(address,uint256,bytes32)" <deliver_to> <NN> 0x<32 zeros><the 32 hex digits>'
+```
+
+After the update the reconciler finds the token, reads the mint's transaction and records the delivery. It looks back 10000 blocks (about five and a half hours on Base Sepolia) for that transaction, so run the update soon after the mint.
 
 ## Check it
 
