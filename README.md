@@ -318,7 +318,7 @@ The card never reaches the shop (ADR 0038). The card inputs have no `name` and s
 
 `SHOP3_ACQUIRER` picks the acquirer: `mock` (the default) or `network-sim`. Both speak one HTTP contract, [`internal/api/acquirer.openapi.yaml`](internal/api/acquirer.openapi.yaml), which the shop calls through one interface in `internal/acquirer`. Five POST operations: `payment_tokens` (the payer swaps a card for a one-time token; no shop key), then `authorizations`, `reversals`, `captures` and `refunds` (the shop, with `Authorization: Bearer <SHOP3_ACQUIRER_API_KEY>`). Every call needs an `Idempotency-Key`. Amounts are cents (`amount_minor`) and the currency is uppercase.
 
-The contract file was copied from Drizzle and Pour's (ADR 0014) and differs from Drizzle's current copy: Drizzle's adds browser origin checks, a CORS preflight and per-address rate limits that this copy does not describe. [DECISIONS_AND_ARCHITECTURE.md](DECISIONS_AND_ARCHITECTURE.md#4-open-questions-and-pending-decisions) lists it as open.
+The contract file is a byte-for-byte copy of Drizzle and Pour's (ADRs 0014 and 0043). It also describes three rules for a browser's `payment_tokens` call: an origin check, a CORS preflight and a rate limit per client address. `network-sim` enforces them. The built-in mock does not, because it is served from the shop's own origin.
 
 #### The built-in mock
 
