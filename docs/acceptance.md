@@ -1,17 +1,17 @@
 # Acceptance criteria
 
-v1 is done when every scenario below passes as an automated end-to-end test. Every task runs B1 to B4 locally through `make test-e2e` (B4 also needs Node and the local Chromium; see ADR 0039); release CI runs the same suite on pull requests into `main`, after installing the pinned Chromium (ADR 0042). B5 runs against Drizzle and Pour when `SHOP3_CROSS_APP=1` is set. S3-1 needs Drizzle and Pour, so it runs in Allowance's `make smoke`, by hand before a release. Other scenarios that use the shop together with Allowance live in Allowance's `docs/acceptance.md`. These IDs are public (ADR 0005), so issues and test names can cite them. Never weaken a P test.
+v1 is done when every scenario below passes as an automated end-to-end test. Each change runs B1 to B4 locally through `make test-e2e` (B4 also needs Node and the local Chromium; see ADR 0039). Release CI runs the same suite on pull requests into `main`, after installing the pinned Chromium (ADR 0042). B5 runs against Drizzle and Pour when `SHOP3_CROSS_APP=1` is set. S3-1 needs Drizzle and Pour, so it runs by hand before a release. Scenarios that use the shop together with Allowance live in Allowance's `docs/acceptance.md`. These IDs are public (ADR 0005), so issues and test names can cite them. Never weaken a P test.
 
 ## Scenarios
 
-| # | Scenario | Passes when | Epic |
-| --- | --- | --- | --- |
-| B1 | Any MCP client searches the catalog and creates a checkout | The session has the items, the total, the merchant and the accepted methods, and reads back the same over REST | S1 |
-| B2 | A test card pays for goods through the mock acquirer; a declining test card tries too; the good payment is sent twice and twenty times at once | One order for the good card; the other is refused with its code and the session stays open; repeats make one order | S1 |
-| B3 | A plain x402 wallet buys an NFT with no gateway | A 402 comes first; after payment the USDC is in the shop's wallet and the NFT is at the buyer's address; the same payment sent again returns the stored receipt; sent for another product it is refused | S2 |
-| S3-1 | A card checkout through `network-sim` | Drizzle authorizes the token through `network-sim` (needs Drizzle and Pour's acquirer API). The clearing half, the shop's capture appearing in Pour's clearing file, is added when Drizzle and Pour's clearing milestone exists, like Allowance's B14 | S3 |
-| B4 | A person buys from the Bag page with a test card | The browser sends the card to the acquirer, the shop receives only the token, and the order is approved; a declined card keeps the bag and the session open | S5 |
-| B5 | The cross-app purchase: sign-up on Drizzle, a card, a bag on Shop3, approval, close-day | The hold shows on the card's account in Drizzle; close-day clears and settles the capture once, and a second close-day posts nothing. Runs only with `SHOP3_CROSS_APP=1` | S5 |
+| # | Scenario | Passes when |
+| --- | --- | --- |
+| B1 | Any MCP client searches the catalog and creates a checkout | The session has the items, the total, the merchant and the accepted methods, and reads back the same over REST |
+| B2 | A test card pays for goods through the mock acquirer; a declining test card tries too; the good payment is sent twice and twenty times at once | One order for the good card; the other is refused with its code and the session stays open; repeats make one order |
+| B3 | A plain x402 wallet buys an NFT with no gateway | A 402 comes first; after payment the USDC is in the shop's wallet and the NFT is at the buyer's address; the same payment sent again returns the stored receipt; sent for another product it is refused |
+| S3-1 | A card checkout through `network-sim` | Drizzle authorizes the token through `network-sim` (needs Drizzle and Pour's acquirer API). The clearing half, the shop's capture appearing in Pour's clearing file, is added when Drizzle and Pour's clearing exists, like Allowance's B14 |
+| B4 | A person buys from the Bag page with a test card | The browser sends the card to the acquirer, the shop receives only the token, and the order is approved; a declined card keeps the bag and the session open |
+| B5 | The cross-app purchase: sign-up on Drizzle, a card, a bag on Shop3, approval, close-day | The hold shows on the card's account in Drizzle; close-day clears and settles the capture once, and a second close-day posts nothing. Runs only with `SHOP3_CROSS_APP=1` |
 
 ### Status of the browser scenarios
 
@@ -24,7 +24,7 @@ B5 skips itself unless `SHOP3_CROSS_APP=1`, so `make test-e2e` does not run it; 
 
 ## Safety properties
 
-Each has a test that runs in every task and in release CI.
+Each has a test that runs on every change and in release CI.
 
 | # | Property | Test |
 | --- | --- | --- |
