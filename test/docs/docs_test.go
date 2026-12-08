@@ -92,6 +92,24 @@ func TestReadme_MakeTargetsExist(t *testing.T) {
 	}
 }
 
+// The log scan skips when SHOP3_E2E_COMPOSE_PROJECT is unset, so a cross-app run that leaves it out passes without
+// scanning anything. `make -n` prints the recipe without running it (it has no $(MAKE) line).
+func TestMakefile_CrossAppSetsComposeProject(t *testing.T) {
+	if _, err := exec.LookPath("make"); err != nil {
+		t.Skip("make is not on PATH")
+	}
+	cmd := exec.Command("make", "-n", "test-cross-app")
+	cmd.Dir = repoRoot
+	out, err := cmd.Output()
+	if err != nil {
+		t.Fatalf("make -n test-cross-app: %v", err)
+	}
+	const want = "SHOP3_E2E_COMPOSE_PROJECT=${SHOP3_E2E_COMPOSE_PROJECT:-shop3} go test -tags e2e"
+	if !strings.Contains(string(out), want) {
+		t.Fatalf("the scan's go test command does not set the compose project; want %q in:\n%s", want, out)
+	}
+}
+
 func TestReadme_NoSpecIDsPatternFindsThem(t *testing.T) {
 	for _, bad := range []string{"see FR-SHP-12", "per AD7", "AD 7", "spec section 5", "Spec Section 5"} {
 		if !specIDs.MatchString(bad) {

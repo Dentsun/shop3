@@ -505,7 +505,7 @@ CI (ADR 0046) runs on pull requests into `dev` and `main`, and on manual dispatc
 | `DRIZZLE_CTL` | `drizzlectl` | The command that runs `drizzlectl`: a program and arguments split on spaces, run without a shell. Build it in Drizzle with `go build -o bin/drizzlectl.exe ./apps/drizzlectl/cmd/drizzlectl` |
 | `SHOP3_UI_SECRET_FILE` | unset | A file the test writes the issued card number to, owner-only, for the log scan |
 
-The card number never goes into a log line or an error message: failures are scrubbed of long digit runs. `make test-cross-app` creates the secret file, runs the journey, runs the Go log scan over the shop's Compose logs (`SHOP3_E2E_COMPOSE_PROJECT` names the project; the scan skips, with a message, when it is unset) and removes the file. Each run issues a new card and leaves a hold on network-sim and some rows on Drizzle, so use a stack you can throw away.
+The card number never goes into a log line or an error message: failures are scrubbed of long digit runs. `make test-cross-app` creates the secret file, runs the journey, runs the Go log scan over the shop's Compose logs (`SHOP3_E2E_COMPOSE_PROJECT` names the project and defaults to `shop3`, the `make up` stack) and removes the file. Each run issues a new card and leaves a hold on network-sim and some rows on Drizzle, so use a stack you can throw away.
 
 ## Repository
 
