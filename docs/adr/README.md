@@ -1,6 +1,6 @@
 # Architecture decisions
 
-Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo. Numbers reserved in `docs/plan.md` but not yet written are not listed here.
+Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Two are partly superseded, and each says which parts: 0029 by 0036 and 0037. Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo.
 
 ## Repo and project rules
 
@@ -45,19 +45,19 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0031 Hazards: the switches API and how they are wired
 - 0033 The page sits in front of the router, and the checkout contract test shares the rig's validator
 
-## Sprint 2 decisions
+## Pages and design
 
-- 0029 The page: templ and htmx, bare bones, polling every 2 seconds (read-only rule superseded by 0037)
-- 0036 The shared design system and the new front end (supersedes part of 0029)
+- 0029 The page: templ and htmx, bare bones, polling every 2 seconds (partly superseded by 0036 and 0037)
+- 0036 The shared design system and the new front end (supersedes the front-page parts of 0029)
 
-## Sprint 4 decisions
+## Bag and browser payment
 
-- 0037 The bag, the page session and CSRF
+- 0037 The bag, the page session and CSRF (supersedes the read-only rule of 0029)
 - 0038 Card entry on the Bag page: the browser tokenizes at the acquirer
 - 0039 Playwright for the shop's UI tests
 - 0042 CI installs the pinned Playwright browser (settles the CI question left open in 0039)
 
-## Sprint 5 decisions
+## Hosted mode and deploy
 
 - 0040 Hosted mode, rate limits and the purge
 - 0041 The deploy contract for Drizzle's deploy script

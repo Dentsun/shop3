@@ -41,7 +41,7 @@ The Secret is named `shop3-app`, not `drizzle-app`: Drizzle's `make k8s-secrets`
 
 ## What the base sets
 
-`shop3-config` holds `SHOP3_ENV=hosted`, `SHOP3_HTTP_PORT=8082`, `SHOP3_MERCHANT_ID=SHOP30000000001`, `SHOP3_MERCHANT_NAME`, `SHOP3_MCC`, `SHOP3_ACQUIRER=network-sim` and `SHOP3_TRUST_PROXY=1`, plus the three placeholders. Tuning variables (`SHOP3_RATE_LIMIT_PER_MINUTE`, `SHOP3_PURGE_EVERY_MINUTES`) keep the defaults of [hosted mode](../../../README.md#hosted). No chain variable is set, so the NFT purchase route (x402) is off in this deployment.
+`shop3-config` holds `SHOP3_ENV=hosted`, `SHOP3_HTTP_PORT=8082`, `SHOP3_MERCHANT_ID=SHOP30000000001`, `SHOP3_MERCHANT_NAME`, `SHOP3_MCC`, `SHOP3_ACQUIRER=network-sim` and `SHOP3_TRUST_PROXY=1`, plus the three placeholders. Tuning variables (`SHOP3_RATE_LIMIT_PER_MINUTE`, `SHOP3_PURGE_EVERY_MINUTES`) keep the defaults of [hosted mode](../../../README.md#hosted-mode). No chain variable is set, so the NFT purchase route (x402) is off in this deployment.
 
 ## Run it as the pod expects
 
@@ -49,7 +49,7 @@ The Secret is named `shop3-app`, not `drizzle-app`: Drizzle's `make k8s-secrets`
 - **Health.** `GET /healthz` says the process is up (liveness and the startup probe); `GET /readyz` also pings Postgres (readiness). Both are `httpGet` on port 8082: the image is Alpine and has no probe binary. The shop migrates and seeds before it listens, so until the database, role and Secret exist the pod restarts.
 - **Security context.** Non-root uid 10001 (the Dockerfile's `shop3` user), read-only root filesystem, all capabilities dropped, no privilege escalation, the runtime's default seccomp profile. The shop writes no files, so there is no scratch volume.
 - **Resources.** Requests 10m CPU and 64Mi; limit 256Mi, the same as Compose.
-- **Not here.** No Ingress, TLS or hostnames, no Postgres, no migration Job, no Secret and no namespace object: they belong to Drizzle's deploy script and base. Compose behind Caddy stays the fallback.
+- **Not here.** No Ingress, TLS or hostnames, no Postgres, no migration Job, no Secret and no namespace object: they belong to Drizzle's deploy script and base. The Compose stack in `deploy/compose` runs the same image on one machine instead.
 
 ## Check it
 
