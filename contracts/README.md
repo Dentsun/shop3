@@ -74,6 +74,7 @@ Before you run it:
 | `BUYER_WALLET_KEY` | The buyer's key |
 | `SHOP3_NFT_ADDRESS` | Optional: an earlier deployment to reuse, so a re-run spends no gas on a deploy |
 | `SHOP3_CHAIN_LOG_RANGE` | Optional: blocks per `eth_getLogs` call, 100 by default; lower it for a provider that allows fewer |
+| `SHOP3_MAX_GAS_GWEI` | Optional: the highest gas price the shop wallet pays, 5 gwei by default; above it the purchase waits |
 
 3. Stop any `make up` stack first: the script starts Postgres on `SHOP3_PG_PORT` (5434) and the shop on `SHOP3_HTTP_PORT` (8082), under its own Compose project, and removes both when it ends.
 

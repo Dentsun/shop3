@@ -153,6 +153,7 @@ sequenceDiagram
 - The shop checks the payment in a fixed order: the header's shape and version, scheme, network, asset, recipient, value, validity window and signature. A failed check records nothing. The last step is the insert that makes (payer, nonce) unique, so a signed payment is accepted once.
 - If settling and minting are not done within 20 seconds, the reply is 202 and the reconciler finishes the sale. A repeat of the same payment returns the stored receipt byte for byte, and nothing is sent to the chain twice.
 - The shop pays gas from its own wallet and sends its transactions one at a time.
+- A gas price above `SHOP3_MAX_GAS_GWEI`, or a shop transaction still in flight, sends nothing: the purchase waits (202) and the reconciler sends once the chain clears. A transaction that never mines pauses NFT sales until a person replaces it at the same nonce; the shop logs it at error level after 10 minutes (ADR 0047).
 
 ### Checkout session states
 
@@ -378,7 +379,7 @@ The client signs an EIP-3009 authorization for `amount` to `payTo`, using the to
 | Not finished in 20 seconds | `202` with `order_id`, `payment_id`, `status` and `permalink_url`; `PAYMENT-RESPONSE` only once the payment has settled. The reconciler finishes it, and `GET /v1/orders/{id}` shows the token |
 | The same signed payment again, for the same product and address | The stored receipt, byte for byte, even after the authorization's window closed and when copies arrive together. The signature must still check out: a payer's address alone buys no receipt |
 | The same signed payment for another product or address | `409 payment_already_used` |
-| The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`. The payment is failed and its order canceled. A repeat gets the same `402` |
+| The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason, read from the token's custom error or from Circle's USDC revert string, (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`. The payment is failed and its order canceled. A repeat gets the same `402` |
 
 A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open. It asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is not sent, and is failed only once the chain's own clock is past `validBefore`, because an earlier transaction may still mine. A used authorization counts as paid only if the transaction that used it moved the full price to the shop. One shop process runs per wallet: a second would only waste gas.
 
@@ -430,6 +431,7 @@ Configuration is by environment variable; [`env.example`](env.example) lists the
 | `SHOP3_WALLET_KEY` | none | The private key of `SHOP3_WALLET_ADDRESS` (64 hex digits). Required with `SHOP3_CHAIN_RPC_URL`; the shop exits at start if it is not that wallet's key. Never printed |
 | `SHOP3_NFT_ADDRESS` | `0x057e...8544` | The ShopNFT contract the shop mints from |
 | `SHOP3_CHAIN_LOG_RANGE` | `100` | The most blocks one `eth_getLogs` call spans (1 to 100000); public RPCs limit it (Base's public RPC allows 200) |
+| `SHOP3_MAX_GAS_GWEI` | `5` | The highest gas price the shop wallet pays, in whole gwei (1 to 10000). Above it nothing is sent and the purchase waits (ADR 0047) |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes. Empty leaves them open; required when `SHOP3_ENV=hosted`. `/mcp` takes no key, only the address limit |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |
