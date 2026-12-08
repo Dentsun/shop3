@@ -49,7 +49,7 @@ func (l *Limiter) Allow(key string) (wait time.Duration, ok bool) {
 	b.at = now
 	if b.tokens < 1 {
 		l.buckets[key] = b
-		return time.Duration(math.Ceil((1-b.tokens)/l.perSec*1e9)) * time.Nanosecond, false
+		return time.Duration(math.Ceil((1 - b.tokens) / l.perSec * float64(time.Second))), false
 	}
 	b.tokens--
 	l.buckets[key] = b
