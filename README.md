@@ -331,7 +331,7 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_WALLET_KEY` | none | The private key of `SHOP3_WALLET_ADDRESS` (64 hex digits). Required with `SHOP3_CHAIN_RPC_URL`; the shop exits at start if it is not that wallet's key. Never printed. Compose passes Anvil's published account 3 key (`.gitleaks.toml` allows that one value) |
 | `SHOP3_NFT_ADDRESS` | `0x057e...8544` | The ShopNFT contract the shop mints from: where the shop wallet's first deployment lands on a fresh Anvil |
 | `SHOP3_CHAIN_LOG_RANGE` | `100` | The most blocks one `eth_getLogs` call spans (1 to 100000); public RPCs limit it (Base's public RPC allows 200); ADR 0026 |
-| `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login). Empty leaves them open to any agent |
+| `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login, only the address limit below). Empty leaves them open to any agent; required when `SHOP3_ENV=hosted` |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |
 | `SHOP3_MCC` | `5651` | The merchant category code, four digits, published by `GET /v1/merchant` |
@@ -343,8 +343,30 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_ADMIN_KEY` | none | Bearer key for the ship and refund routes and the test hazard routes. Empty: they answer 401 to everyone. Never logged |
 | `SHOP3_SHIP_DELAY` | `10` | Whole seconds a paid goods order waits before the shop ships it |
 | `SHOP3_PUBLIC_URL` | `http://localhost:8082` | The shop's own address as a payer sees it (http or https, no trailing slash); order permalinks, NFT purchase URLs and the descriptor start with it |
+| `SHOP3_ENV` | `local` | `local` or `hosted` ([below](#hosted)) |
+| `SHOP3_RATE_LIMIT_PER_MINUTE` | `60` | Tokens a page session spends a minute on the limited routes; one client address gets five times as many. `0` turns the limits off |
+| `SHOP3_TRUST_PROXY` | `0` | `1` reads the client address from the rightmost `X-Forwarded-For` entry and lets `/mcp` accept the public `Host` behind a proxy on the same host |
+| `SHOP3_PURGE_EVERY_MINUTES` | `10` hosted, off locally | Minutes between purges; `0` is off |
 
 The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only when it is set.
+
+### Hosted
+
+`SHOP3_ENV=hosted` (ADR 0040) makes the shop refuse to start on anything meant for a local run. It exits, naming the variable and never its value, when:
+
+- `SHOP3_PUBLIC_URL` is not https (unset counts: its default is `http://localhost:8082`);
+- `SHOP3_PAGE_KEY`, `SHOP3_ACQUIRER_API_KEY` or `SHOP3_ADMIN_KEY` is the development value, or the acquirer key is unset;
+- `SHOP3_API_KEYS` or `SHOP3_ADMIN_KEY` is empty;
+- `SHOP3_ACQUIRER` is not `network-sim`, or `SHOP3_ACQUIRER_URL` or `SHOP3_ACQUIRER_BROWSER_URL` (which follows the first when unset) is not https;
+- `SHOP3_DATABASE_URL` logs in as the development user and password (`shop3:shop3`), or is unset.
+
+`local` keeps every development default.
+
+**Rate limits.** In memory, per page session and per client address, on `GET /bag/quote` and `POST /bag`, `/bag/remove` and `/bag/pay` (a page session is the signed cookie; with none, the address alone counts). A request over its limit gets `429` with `Retry-After`, and is not stored, so the same key works once the window has passed. `/mcp` takes no key, so its `create_checkout_session` and `update_checkout_session` draw on the same address bucket and answer a tool error when it is empty; the read tools are not limited. The state lives in one process, so the shop must run as **one replica**: two would each allow the full cap, and a restart starts the buckets full.
+
+**The client address** is the connection's, unless `SHOP3_TRUST_PROXY=1`, when it is the rightmost `X-Forwarded-For` entry. Set that only behind a proxy that appends the header, because the shop trusts it blindly.
+
+**The purge** deletes checkout sessions that expired more than a day ago without completing (never one an order or a payment attempt names), page sessions left with no bag, idempotency rows older than a day and mock authorizations no order uses.
 
 CI runs only on release pull requests into `main`, so each task is checked locally.
 

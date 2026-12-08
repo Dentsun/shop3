@@ -56,6 +56,10 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0038 Card entry on the Bag page: the browser tokenizes at the acquirer
 - 0039 Playwright for the shop's UI tests
 
+## Sprint 5 decisions
+
+- 0040 Hosted mode, rate limits and the purge
+
 ## Adding one
 
 Take the next free number, copy the shape of the nearest existing ADR (context, options considered, decision, consequences), and add a line to the matching group above in the same change.
