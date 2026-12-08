@@ -12,7 +12,7 @@ import (
 // hostedEnv sets a complete hosted environment. Every value is a throwaway, none is a dev default.
 func hostedEnv(t *testing.T) {
 	t.Helper()
-	for name, value := range map[string]string{
+	for name, value := range map[string]string{ //nolint:gosec // throwaway test values
 		"SHOP3_ENV":                  "hosted",
 		"SHOP3_PUBLIC_URL":           "https://shop.example",
 		"SHOP3_DATABASE_URL":         "postgres://app:hosted-db-secret@db.internal:5432/shop3",
@@ -42,7 +42,7 @@ func TestConfig_HostedStartsWithAFullEnvironment(t *testing.T) {
 }
 
 func TestConfig_HostedRefusesDevDefaults(t *testing.T) {
-	tests := map[string]string{
+	tests := map[string]string{ //nolint:gosec // the development login, a test value
 		"SHOP3_PAGE_KEY":         devPageKey,
 		"SHOP3_ACQUIRER_API_KEY": defaultAcquirerKey,
 		"SHOP3_ADMIN_KEY":        devAdminKey,
@@ -114,7 +114,7 @@ func TestConfig_HostedRequiresSecrets(t *testing.T) {
 }
 
 func TestConfig_LocalKeepsDevDefaults(t *testing.T) {
-	for name, value := range map[string]string{
+	for name, value := range map[string]string{ //nolint:gosec // throwaway test values
 		"SHOP3_ENV": "", "SHOP3_PAGE_KEY": devPageKey, "SHOP3_ACQUIRER_API_KEY": "", "SHOP3_ADMIN_KEY": devAdminKey,
 		"SHOP3_API_KEYS": "", "SHOP3_DATABASE_URL": "", "SHOP3_PUBLIC_URL": "", "SHOP3_ACQUIRER": "",
 		"SHOP3_RATE_LIMIT_PER_MINUTE": "", "SHOP3_TRUST_PROXY": "", "SHOP3_PURGE_EVERY_MINUTES": "",
