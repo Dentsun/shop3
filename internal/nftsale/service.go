@@ -39,6 +39,9 @@ const (
 	reconcileUnit = 30 * time.Second
 	// mintAttemptCap is the number of counted failed mints that ends a payment mint_failed, the card cap of ADR 0030.
 	mintAttemptCap = 10
+	// A payment whose reconciler unit failed waits backoffFirst before the next try, doubling up to backoffMax.
+	backoffFirst = 5 * time.Second
+	backoffMax   = 5 * time.Minute
 
 	statusPending    = "pending"
 	statusSettled    = "settled"
@@ -90,6 +93,13 @@ type Service struct {
 
 	mu       sync.Mutex
 	inflight map[string]struct{} // payments this process is advancing
+	backoff  map[string]retry    // open payments the reconciler skips until their retry time
+}
+
+// retry is when the reconciler may next try a payment, and the wait that led there.
+type retry struct {
+	at   time.Time
+	wait time.Duration
 }
 
 // Catalog is the product lookup the metadata route needs; *catalog.Store satisfies it.
@@ -102,7 +112,7 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock, chain Chain, products Catal
 	if cfg.SettleBudget <= 0 {
 		cfg.SettleBudget = DefaultSettleBudget
 	}
-	return &Service{pool: pool, clock: clk, chain: chain, products: products, cfg: cfg, inflight: map[string]struct{}{}}
+	return &Service{pool: pool, clock: clk, chain: chain, products: products, cfg: cfg, inflight: map[string]struct{}{}, backoff: map[string]retry{}}
 }
 
 // State is how far a sale has got.
@@ -361,6 +371,40 @@ func (s *Service) release(id string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 	delete(s.inflight, id)
+}
+
+// due reports whether the reconciler may try id now, that is, not inside a backoff a failed unit started.
+func (s *Service) due(id string) bool {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return !s.clock.Now().Before(s.backoff[id].at)
+}
+
+// noteUnit records a reconciler unit's outcome: a failure starts or doubles the payment's backoff, a success ends it,
+// and a wait on the chain leaves it as it was. The request path never consults it.
+func (s *Service) noteUnit(id string, err error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	switch {
+	case err == nil:
+		delete(s.backoff, id)
+	case !errors.Is(err, errWaiting):
+		wait := min(max(2*s.backoff[id].wait, backoffFirst), backoffMax)
+		s.backoff[id] = retry{at: s.clock.Now().Add(wait), wait: wait}
+	}
+}
+
+// keepBackoff drops the backoff of every payment that is no longer open, such as one a request finished.
+func (s *Service) keepBackoff(open []string) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	kept := make(map[string]retry, len(s.backoff))
+	for _, id := range open {
+		if r, ok := s.backoff[id]; ok {
+			kept[id] = r
+		}
+	}
+	s.backoff = kept
 }
 
 // advance takes a payment as far as it can go: settle if pending, then mint if settled. It is the one step function
@@ -634,15 +678,20 @@ func (s *Service) Reconcile(ctx context.Context) error {
 	if err != nil {
 		return fmt.Errorf("list open x402 payments: %w", err)
 	}
+	s.keepBackoff(ids)
 	var errs []error
 	for _, id := range ids {
-		if !s.claim(id) {
+		if ctx.Err() != nil {
+			break
+		}
+		if !s.due(id) || !s.claim(id) {
 			continue
 		}
 		unit, cancel := context.WithTimeout(ctx, reconcileUnit)
 		err := s.advance(unit, id)
 		cancel()
 		s.release(id)
+		s.noteUnit(id, err)
 		if err != nil && !errors.Is(err, errWaiting) {
 			errs = append(errs, fmt.Errorf("payment %s: %w", id, err))
 		}
