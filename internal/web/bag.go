@@ -39,6 +39,7 @@ var notices = map[string]string{ //nolint:gosec // plain sentences keyed by outc
 	"refused":     "The card could not be used for this bag. Your bag is still here; try again.",
 	"not_ready":   "Your bag changed or timed out. Check it and pay again.",
 	"unavailable": "The card service did not answer. Try again in a moment.",
+	"busy":        "The shop is busy. Try again in a moment.",
 	"paid_twice":  "This payment was already sent. Reload the bag to see the result.",
 	"sent_twice":  "That change was already sent. Reload the bag and try again.",
 	"cant_add":    "That item can't be added to the bag.",
@@ -383,6 +384,7 @@ func (d Deps) bagRemove(w http.ResponseWriter, r *http.Request) {
 
 // bagPay is POST /bag/pay: the shared payment step (orders.Service.Pay) with the token the card script got. An
 // approval goes to the order; a decline or a refused token shows the bag again, still open, for a new token (P1).
+// A busy shop (orders.ErrBusy) shows it with a 503 and stores nothing, so the same key can pay again.
 func (d Deps) bagPay(w http.ResponseWriter, r *http.Request) {
 	form, key, ok := readForm(w, r, "token")
 	if !ok {
@@ -409,6 +411,11 @@ func (d Deps) bagPay(w http.ResponseWriter, r *http.Request) {
 	}
 	reply, _, err := d.Payments.Pay(r.Context(), d.Keys, pageCaller, "POST /bag/pay", key,
 		orders.CompleteInput{SessionID: *csID, Token: token}, payReply)
+	if errors.Is(err, orders.ErrBusy) {
+		w.Header().Set("Retry-After", "1")
+		d.renderBag(w, r, http.StatusServiceUnavailable, outcome{Notice: "busy"})
+		return
+	}
 	d.answer(w, r, "bag_pay", "paid_twice", reply, err)
 }
 

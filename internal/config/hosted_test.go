@@ -25,8 +25,146 @@ func hostedEnv(t *testing.T) {
 		"SHOP3_ADMIN_KEY":            "hosted-test-admin-key-not-a-secret",
 		"SHOP3_TRUST_PROXY":          "",
 		"SHOP3_PURGE_EVERY_MINUTES":  "",
+		"SHOP3_CHAIN_RPC_URL":        "",
+		"SHOP3_WALLET_KEY":           "",
+		"SHOP3_TOKEN_ADDRESS":        "",
+		"SHOP3_WALLET_ADDRESS":       "",
+		"SHOP3_NFT_ADDRESS":          "",
 	} {
 		t.Setenv(name, value)
+	}
+}
+
+// hostedChainKey is a throwaway wallet key: valid hex, not the published Anvil one.
+var hostedChainKey = "0x" + strings.Repeat("11", 32)
+
+// hostedChainEnv adds a complete hosted chain setup to hostedEnv: an https RPC URL, a key and three non-default addresses.
+func hostedChainEnv(t *testing.T) {
+	t.Helper()
+	hostedEnv(t)
+	for name, value := range map[string]string{
+		"SHOP3_CHAIN_RPC_URL":  "https://rpc.example/v2/hosted-test-rpc-token",
+		"SHOP3_WALLET_KEY":     hostedChainKey,
+		"SHOP3_TOKEN_ADDRESS":  "0x" + strings.Repeat("ab", 20),
+		"SHOP3_WALLET_ADDRESS": "0x" + strings.Repeat("cd", 20),
+		"SHOP3_NFT_ADDRESS":    "0x" + strings.Repeat("ef", 20),
+	} {
+		t.Setenv(name, value)
+	}
+}
+
+func TestConfig_HostedChainEmptyTurnsNFTOff(t *testing.T) {
+	hostedEnv(t)
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.ChainRPCURL != "" {
+		t.Fatalf("an empty RPC URL must leave the NFT route off, got a chain URL")
+	}
+	hostedChainEnv(t)
+	if cfg, err = Load(); err != nil || cfg.ChainRPCURL == "" {
+		t.Fatalf("a full hosted chain setup must start with the NFT route on: %v", err)
+	}
+}
+
+func TestConfig_HostedChainRefusesPlaceholdersAndDefaults(t *testing.T) {
+	// hidden is what the message must leave out: the value, or for an unset address the default it falls back to.
+	tests := []struct{ name, value, hidden string }{
+		{"SHOP3_TOKEN_ADDRESS", defaultMockUSDC, defaultMockUSDC},
+		{"SHOP3_TOKEN_ADDRESS", strings.ToLower(defaultMockUSDC), strings.ToLower(defaultMockUSDC)},
+		{"SHOP3_TOKEN_ADDRESS", "", defaultMockUSDC},
+		{"SHOP3_WALLET_ADDRESS", defaultShopWallet, defaultShopWallet},
+		{"SHOP3_WALLET_ADDRESS", "", defaultShopWallet},
+		{"SHOP3_NFT_ADDRESS", defaultShopNFT, defaultShopNFT},
+		{"SHOP3_NFT_ADDRESS", "", defaultShopNFT},
+		{"SHOP3_WALLET_KEY", "", ""},
+		{"SHOP3_TOKEN_ADDRESS", "REPLACE_ME", "REPLACE_ME"},
+		{"SHOP3_WALLET_ADDRESS", "REPLACE_ME", "REPLACE_ME"},
+		{"SHOP3_NFT_ADDRESS", "REPLACE_ME", "REPLACE_ME"},
+		{"SHOP3_WALLET_KEY", "REPLACE_ME", "REPLACE_ME"},
+		{"SHOP3_CHAIN_RPC_URL", "https://REPLACE_ME.example", "REPLACE_ME"},
+		{"SHOP3_PUBLIC_URL", "https://REPLACE_ME.example", "REPLACE_ME"},
+		{"SHOP3_MERCHANT_NAME", "REPLACE_ME", "REPLACE_ME"},
+		{"SHOP3_ADMIN_KEY", "REPLACE_ME", "REPLACE_ME"},
+		{"SHOP3_API_KEYS", "one,REPLACE_ME", "REPLACE_ME"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name+"="+tt.value, func(t *testing.T) {
+			hostedChainEnv(t)
+			t.Setenv(tt.name, tt.value)
+			assertNamesNotValue(t, tt.name, tt.hidden)
+		})
+	}
+	t.Run("a placeholder is refused with the NFT route off too", func(t *testing.T) {
+		hostedEnv(t)
+		t.Setenv("SHOP3_TOKEN_ADDRESS", "REPLACE_ME")
+		assertNamesNotValue(t, "SHOP3_TOKEN_ADDRESS", "REPLACE_ME")
+	})
+	t.Run("the local default addresses are fine with the NFT route off", func(t *testing.T) {
+		hostedEnv(t)
+		if _, err := Load(); err != nil {
+			t.Fatal(err)
+		}
+	})
+}
+
+func TestConfig_HostedChainRefusesPublishedAnvilKey(t *testing.T) {
+	for _, key := range []string{anvilWalletKey, anvilWalletKey[2:], strings.ToUpper(anvilWalletKey[2:])} {
+		t.Run(key[:6], func(t *testing.T) {
+			hostedChainEnv(t)
+			t.Setenv("SHOP3_WALLET_KEY", key)
+			assertNamesNotValue(t, "SHOP3_WALLET_KEY", strings.ToLower(anvilWalletKey[2:12]))
+		})
+	}
+}
+
+func TestConfig_HostedChainRefusesHttpRPC(t *testing.T) {
+	hostedChainEnv(t)
+	t.Setenv("SHOP3_CHAIN_RPC_URL", "http://rpc.example/v2/hosted-test-rpc-token")
+	assertNamesNotValue(t, "SHOP3_CHAIN_RPC_URL", "hosted-test-rpc-token")
+}
+
+func TestConfig_LocalKeepsChainDefaults(t *testing.T) {
+	for name, value := range map[string]string{
+		"SHOP3_ENV": "", "SHOP3_CHAIN_RPC_URL": "http://localhost:8547", "SHOP3_WALLET_KEY": anvilWalletKey,
+		"SHOP3_TOKEN_ADDRESS": "", "SHOP3_WALLET_ADDRESS": "", "SHOP3_NFT_ADDRESS": "",
+	} {
+		t.Setenv(name, value)
+	}
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.TokenAddress != defaultMockUSDC || cfg.WalletAddress != defaultShopWallet || cfg.NFTAddress != defaultShopNFT {
+		t.Fatalf("local chain defaults changed: %s %s %s", cfg.TokenAddress, cfg.WalletAddress, cfg.NFTAddress)
+	}
+	t.Setenv("SHOP3_CHAIN_RPC_URL", "")
+	t.Setenv("SHOP3_WALLET_KEY", "")
+	if cfg, err = Load(); err != nil || cfg.ChainRPCURL != "" {
+		t.Fatalf("local with no RPC URL leaves the NFT route off: %v", err)
+	}
+}
+
+func TestConfig_NFTLimitsValidated(t *testing.T) {
+	t.Setenv("SHOP3_NFT_LIMIT_PER_ADDRESS", "")
+	t.Setenv("SHOP3_NFT_LIMIT_PER_DAY", "")
+	cfg, err := Load()
+	if err != nil || cfg.NFTLimitPerAddress != 3 || cfg.NFTLimitPerDay != 50 {
+		t.Fatalf("defaults: %d %d %v", cfg.NFTLimitPerAddress, cfg.NFTLimitPerDay, err)
+	}
+	t.Setenv("SHOP3_NFT_LIMIT_PER_ADDRESS", "1")
+	t.Setenv("SHOP3_NFT_LIMIT_PER_DAY", "10000")
+	if cfg, err = Load(); err != nil || cfg.NFTLimitPerAddress != 1 || cfg.NFTLimitPerDay != 10000 {
+		t.Fatalf("set: %d %d %v", cfg.NFTLimitPerAddress, cfg.NFTLimitPerDay, err)
+	}
+	for _, name := range []string{"SHOP3_NFT_LIMIT_PER_ADDRESS", "SHOP3_NFT_LIMIT_PER_DAY"} {
+		for _, bad := range []string{"0", "-1", "10001", "x", "1.5"} {
+			t.Run(name+"="+bad, func(t *testing.T) {
+				t.Setenv(name, bad)
+				assertNamesNotValue(t, name, "")
+			})
+		}
 	}
 }
 
@@ -170,7 +308,7 @@ func TestConfig_RateLimitTrustProxyAndPurgeVariables(t *testing.T) {
 }
 
 func TestConfig_NeverPrintsHostedFields(t *testing.T) {
-	hostedEnv(t)
+	hostedChainEnv(t)
 	cfg, err := Load()
 	if err != nil {
 		t.Fatal(err)
@@ -178,7 +316,7 @@ func TestConfig_NeverPrintsHostedFields(t *testing.T) {
 	var logged bytes.Buffer
 	slog.New(slog.NewJSONHandler(&logged, nil)).Info("cfg", "config", cfg)
 	for _, out := range []string{fmt.Sprintf("%v", cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg), logged.String()} {
-		for _, secret := range []string{"hosted-db-secret", "hosted-test-"} {
+		for _, secret := range []string{"hosted-db-secret", "hosted-test-", hostedChainKey[2:]} {
 			if strings.Contains(out, secret) {
 				t.Fatalf("%q leaked: %s", secret, out)
 			}

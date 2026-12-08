@@ -4,7 +4,9 @@ import (
 	"context"
 	"encoding/base64"
 	"errors"
+	"strconv"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -66,4 +68,106 @@ func TestMetadata_UnknownOrMalformedTokensAreNoSuchToken(t *testing.T) {
 			t.Errorf("%q: got %v", id, err)
 		}
 	}
+}
+
+func TestMetadata_RepeatRequest_NoSecondRPCCall(t *testing.T) {
+	chain := chaintest.New()
+	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 7)
+	svc := metadataService(chain, catalogMap{"stamp-07": {ID: "stamp-07", Name: "Seven"}})
+	first, err := svc.Metadata(context.Background(), token.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := svc.Metadata(context.Background(), token.String())
+	if err != nil || second != first {
+		t.Fatalf("got %+v, %v; want %+v", second, err, first)
+	}
+	if n := chain.ProductOfCalls(); n != 1 {
+		t.Fatalf("ProductOf called %d times, want 1", n)
+	}
+}
+
+func TestMetadata_CachesOnlyTheProduct_CatalogNameStaysLive(t *testing.T) {
+	chain := chaintest.New()
+	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 7)
+	products := catalogMap{"stamp-07": {ID: "stamp-07", Name: "Seven"}}
+	svc := metadataService(chain, products)
+	if _, err := svc.Metadata(context.Background(), token.String()); err != nil {
+		t.Fatal(err)
+	}
+	products["stamp-07"] = catalog.Product{ID: "stamp-07", Name: "Lucky Seven"}
+	m, err := svc.Metadata(context.Background(), token.String())
+	if err != nil || m.Name != "Lucky Seven" {
+		t.Fatalf("got %+v, %v", m, err)
+	}
+}
+
+func TestMetadata_UnmintedToken_NotCached(t *testing.T) {
+	chain := chaintest.New()
+	svc := metadataService(chain, catalogMap{})
+	if _, err := svc.Metadata(context.Background(), "1"); !errors.Is(err, nftsale.ErrNoSuchToken) {
+		t.Fatalf("got %v", err)
+	}
+	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 3)
+	if token.String() != "1" {
+		t.Fatalf("token %s", token)
+	}
+	m, err := svc.Metadata(context.Background(), "1")
+	if err != nil || m.Name != "Receipt stamp 03" {
+		t.Fatalf("minted after a miss: got %+v, %v", m, err)
+	}
+	if n := chain.ProductOfCalls(); n != 2 {
+		t.Fatalf("ProductOf called %d times, want 2", n)
+	}
+}
+
+func TestMetadata_RPCError_NotCached(t *testing.T) {
+	chain := chaintest.New()
+	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 3)
+	svc := metadataService(chain, catalogMap{})
+	chain.ReadErr = errors.New("rpc down")
+	if _, err := svc.Metadata(context.Background(), token.String()); err == nil {
+		t.Fatal("want the RPC error")
+	}
+	chain.ReadErr = nil
+	if _, err := svc.Metadata(context.Background(), token.String()); err != nil {
+		t.Fatal(err)
+	}
+	if n := chain.ProductOfCalls(); n != 2 {
+		t.Fatalf("ProductOf called %d times, want 2", n)
+	}
+}
+
+func TestMetadata_CacheBounded(t *testing.T) {
+	chain := chaintest.New()
+	svc := metadataService(chain, catalogMap{})
+	total := nftsale.MetadataCacheSize + 10
+	for i := 0; i < total; i++ {
+		chain.MarkMinted([32]byte{byte(i), byte(i >> 8)}, common.Address{1}, 3)
+	}
+	for i := 1; i <= total; i++ {
+		if _, err := svc.Metadata(context.Background(), strconv.Itoa(i)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := svc.MetadataCacheLen(); n > nftsale.MetadataCacheSize {
+		t.Fatalf("cache holds %d, bound is %d", n, nftsale.MetadataCacheSize)
+	}
+}
+
+func TestMetadata_ConcurrentRequests(t *testing.T) {
+	chain := chaintest.New()
+	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 7)
+	svc := metadataService(chain, catalogMap{})
+	var wg sync.WaitGroup
+	for i := 0; i < 20; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if m, err := svc.Metadata(context.Background(), token.String()); err != nil || m.Name != "Receipt stamp 07" {
+				t.Errorf("got %+v, %v", m, err)
+			}
+		}()
+	}
+	wg.Wait()
 }

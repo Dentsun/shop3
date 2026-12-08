@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/http/httptest"
 	"strings"
 	"sync"
 	"testing"
@@ -593,8 +594,11 @@ func TestComplete_PoolStarvedByQueuedUpdatesEndsInsteadOfHanging(t *testing.T) {
 
 	start := time.Now()
 	var wg sync.WaitGroup
-	completeCode := 0
-	wg.Go(func() { completeCode = sh.complete(sh.router, s.ID, "starve-pay", token).Code })
+	completeCode, completeBody := 0, ""
+	wg.Go(func() {
+		rec := sh.complete(sh.router, s.ID, "starve-pay", token)
+		completeCode, completeBody = rec.Code, rec.Body.String()
+	})
 	waiters(1) // complete queues first, so it wins the row when it is released
 	for i := range 3 {
 		wg.Go(func() { sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID, fmt.Sprintf("starve-%d", i), oneTee), 200) })
@@ -608,8 +612,72 @@ func TestComplete_PoolStarvedByQueuedUpdatesEndsInsteadOfHanging(t *testing.T) {
 	if took := time.Since(start); took > 20*time.Second {
 		t.Fatalf("took %s: complete waited on the pool instead of giving up", took)
 	}
-	if completeCode != 500 || sh.count("orders") != 0 {
-		t.Fatalf("complete answered %d with %d orders; it should fail and roll back", completeCode, sh.count("orders"))
+	if completeCode != 503 || !strings.Contains(completeBody, `"code":"busy"`) || sh.count("orders") != 0 {
+		t.Fatalf("complete answered %d with %d orders; it should answer busy and roll back", completeCode, sh.count("orders"))
+	}
+}
+
+// expectBusy checks a complete answered 503 busy with Retry-After and stored nothing under its key.
+func expectBusy(t *testing.T, sh *shop, rec *httptest.ResponseRecorder, key, sessionID string) {
+	t.Helper()
+	if rec.Code != 503 || rec.Header().Get("Retry-After") != "1" || !strings.Contains(rec.Body.String(), `"code":"busy"`) {
+		t.Fatalf("%d Retry-After %q: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	if n := sh.countWhere("idempotency", "key = $1", key); n != 0 {
+		t.Fatalf("a busy answer was stored: %d rows", n)
+	}
+	if n := sh.countWhere("payments", "session_id = $1", sessionID); n != 0 {
+		t.Fatalf("a busy answer left %d payments", n)
+	}
+}
+
+func TestComplete_BusyIntentWriteAnswers503(t *testing.T) {
+	// Two connections: the claim's transaction takes one, and the test holds the other, so the intent write finds none.
+	sh := newShopOn(t, dbtest.NewWithMaxConns(t, 2), shopOptions{adminKey: testAdminKey})
+	s := sh.newSession(oneTeeBody)
+	token := sh.token(cardApproved, s.ID, 3500)
+	held, err := sh.pool.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := sh.complete(sh.router, s.ID, "busy-intent", token)
+	held.Release()
+	expectBusy(t, sh, rec, "busy-intent", s.ID)
+
+	p := sh.decodePaid(sh.complete(sh.router, s.ID, "busy-intent", token), 200)
+	if !p.PaymentResult.Approved || p.Order == nil {
+		t.Fatalf("the same key after the pool freed up: %+v", p)
+	}
+}
+
+func TestComplete_GateWaitAnswers503(t *testing.T) {
+	sh := newShopOn(t, dbtest.NewWithMaxConns(t, 2), shopOptions{adminKey: testAdminKey}) // a gate of one slot
+	s := sh.newSession(oneTeeBody)
+	token := sh.token(cardApproved, s.ID, 3500)
+	release, err := sh.orders.Admit(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(release) // a failed run still frees the slot; release is safe to call twice
+
+	start := time.Now()
+	recs := make(chan *httptest.ResponseRecorder, 1)
+	go func() { recs <- sh.complete(sh.router, s.ID, "busy-gate", token) }()
+	var rec *httptest.ResponseRecorder
+	select {
+	case rec = <-recs:
+	case <-time.After(15 * time.Second):
+		t.Fatal("complete waited at a full gate with no bound")
+	}
+	release()
+	if took := time.Since(start); took < 4*time.Second || took > 9*time.Second {
+		t.Fatalf("gave up after %s, want about 5 seconds", took)
+	}
+	expectBusy(t, sh, rec, "busy-gate", s.ID)
+
+	p := sh.decodePaid(sh.complete(sh.router, s.ID, "busy-gate", token), 200)
+	if !p.PaymentResult.Approved || p.Order == nil {
+		t.Fatalf("the same key after the gate freed up: %+v", p)
 	}
 }
 

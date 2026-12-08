@@ -26,7 +26,8 @@ import (
 
 const (
 	acquirerTimeout = 10 * time.Second
-	currency        = "USD" // the acquirer takes ISO 4217 in capitals
+	gateWait        = 5 * time.Second // a payment request's wait for a gate slot (ADR 0048)
+	currency        = "USD"           // the acquirer takes ISO 4217 in capitals
 	kindGoods       = "goods"
 	kindNFT         = "nft"
 
@@ -54,6 +55,9 @@ var (
 	ErrWrongState = errors.New("order is not in a state for this step")
 	// ErrAcquirerUnavailable means the acquirer gave no answer; nothing was changed, so the call can be repeated.
 	ErrAcquirerUnavailable = errors.New("acquirer unavailable")
+	// ErrBusy means the shop ran out of room for the payment (a gate slot or a database connection) before it
+	// changed anything, so the call can be repeated (ADR 0048).
+	ErrBusy = errors.New("shop busy")
 
 	orderIDPattern = regexp.MustCompile(`^ord_[0-9a-f]{32}$`)
 )
@@ -217,7 +221,7 @@ func (s *Service) Complete(ctx context.Context, tx pgx.Tx, in CompleteInput) (Re
 // if the claim transaction later rolls back (P6). No query on the claim's transaction can see it, which is why
 // the row is returned from the values written. The session row is locked here, and updates that wait for it may
 // hold every other connection (they are not behind the gate), so the wait for a connection is bounded: a timeout
-// rolls back and frees the row.
+// is ErrBusy, which rolls back and frees the row.
 func (s *Service) recordIntent(ctx context.Context, sess checkout.Session, key, token string) (db.Payment, error) {
 	id, err := ids.New("pay_")
 	if err != nil {
@@ -230,7 +234,7 @@ func (s *Service) recordIntent(ctx context.Context, sess checkout.Session, key, 
 		ID: id, SessionID: sess.ID, IdempotencyKey: key, AmountMinor: sess.TotalMinor, PaymentToken: &token, Now: now,
 	})
 	if err != nil {
-		return db.Payment{}, fmt.Errorf("record payment intent: %w", err)
+		return db.Payment{}, fmt.Errorf("record payment intent: %w", busyOnTimeout(ctx, err))
 	}
 	if inserted != 1 { // the session lock makes a conflicting row impossible; fail rather than invent one
 		return db.Payment{}, fmt.Errorf("record payment intent: key %s already has a payment", key)
@@ -239,6 +243,15 @@ func (s *Service) recordIntent(ctx context.Context, sess checkout.Session, key, 
 		ID: id, SessionID: &sess.ID, Rail: "card", IdempotencyKey: key, Status: paymentPending,
 		AmountMinor: &sess.TotalMinor, PaymentToken: &token, CreatedAt: now, UpdatedAt: now,
 	}, nil
+}
+
+// busyOnTimeout turns the expiry of a wait the service bounded itself into ErrBusy. The caller's own cancel or
+// deadline is not the shop being busy, so it passes through.
+func busyOnTimeout(ctx context.Context, err error) error {
+	if errors.Is(err, context.DeadlineExceeded) && ctx.Err() == nil {
+		return ErrBusy
+	}
+	return err
 }
 
 // resolve asks the acquirer about a pending payment and applies the answer on tx. sess is the locked session as

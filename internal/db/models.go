@@ -109,6 +109,7 @@ type Payment struct {
 	Signature      *string
 	SettleTx       *string
 	MintTx         *string
+	MintAttempts   int32
 }
 
 type Product struct {
