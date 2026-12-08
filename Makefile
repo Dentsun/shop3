@@ -22,10 +22,10 @@ RACE ?=
 # Per test binary. Go's default is 10m, the same as the agent shell's cap, so a hang was cut off before Go could print where it hung.
 TEST_TIMEOUT ?= 5m
 
-.PHONY: help tools gen check-gen lint test test-contracts test-int test-ui test-cross-app up down demo test-e2e smoke-testnet
+.PHONY: help tools gen check-gen lint test test-contracts test-int test-ui test-cross-app up down demo test-e2e smoke-testnet image deploy-check
 
 help:
-	@echo "targets: tools gen check-gen lint test test-contracts test-int test-ui test-cross-app test-e2e up down demo smoke-testnet"
+	@echo "targets: tools gen check-gen lint test test-contracts test-int test-ui test-cross-app test-e2e up down demo smoke-testnet image deploy-check"
 
 # sqlc, goose and oapi-codegen need Go 1.26 or newer; go install downloads it unless GOTOOLCHAIN=local.
 tools:
@@ -112,3 +112,13 @@ test-e2e: $(CONTRACT_LIBS)
 # By hand, never in CI or test-e2e (ADR 0011): reads keys and RPC settings from the environment, spends faucet funds.
 smoke-testnet: $(CONTRACT_LIBS)
 	bash scripts/smoke-testnet.sh
+
+# The shop's image for the hosted deploy (deploy/k8s/shop3/README.md): tagged with the commit and as :latest, which the
+# manifests name. Nothing is pushed; Drizzle's deploy script loads it into the cluster.
+image:
+	docker build -t shop3:$$(git rev-parse --short HEAD) -t shop3:latest .
+
+# Renders the base with kubectl, then checks its files offline (test/deploy needs no kubectl and also runs in make test).
+deploy-check:
+	kubectl kustomize deploy/k8s/shop3 > /dev/null
+	go test -timeout $(TEST_TIMEOUT) -count=1 ./test/deploy/...

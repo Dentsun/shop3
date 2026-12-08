@@ -1,0 +1,10 @@
+# Shop3 for the hosted demo (ADR 0041). Drizzle's deploy script layers an overlay on this: the public URLs, the Secret
+# and the ingress. The base refuses to run as it stands: the URLs are placeholders the hosted check rejects, and the
+# Secret is not here. The namespace is Drizzle's, which creates it.
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+namespace: drizzle
+resources:
+  - configmap.yaml
+  - deployment.yaml
+  - service.yaml

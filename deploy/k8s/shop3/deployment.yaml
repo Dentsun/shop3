@@ -1,0 +1,88 @@
+# One replica: the rate limiter's buckets live in the process (ADR 0040). The Secret shop3-app is not defined here;
+# every key is required, so the pod does not start without it. The shop migrates its own database at start (ADR 0018).
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: shop3
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: shop3
+  template:
+    metadata:
+      labels:
+        app: shop3
+    spec:
+      enableServiceLinks: false
+      securityContext:
+        runAsNonRoot: true
+        runAsUser: 10001
+        seccompProfile:
+          type: RuntimeDefault
+      containers:
+        - name: shop3
+          image: shop3:latest
+          imagePullPolicy: IfNotPresent
+          envFrom:
+            - configMapRef:
+                name: shop3-config
+          env:
+            - name: SHOP3_DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: shop3-app
+                  key: SHOP3_DATABASE_URL
+            - name: SHOP3_API_KEYS
+              valueFrom:
+                secretKeyRef:
+                  name: shop3-app
+                  key: SHOP3_API_KEYS
+            - name: SHOP3_ADMIN_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: shop3-app
+                  key: SHOP3_ADMIN_KEY
+            - name: SHOP3_PAGE_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: shop3-app
+                  key: SHOP3_PAGE_KEY
+            - name: SHOP3_ACQUIRER_API_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: shop3-app
+                  key: SHOP3_ACQUIRER_API_KEY
+          ports:
+            - containerPort: 8082
+          securityContext:
+            allowPrivilegeEscalation: false
+            readOnlyRootFilesystem: true
+            capabilities:
+              drop: ["ALL"]
+          # The shop listens only after its migrations, so liveness waits up to two and a half minutes for the first answer.
+          startupProbe:
+            httpGet:
+              path: /healthz
+              port: 8082
+            periodSeconds: 5
+            failureThreshold: 30
+          # Liveness must not depend on Postgres, or a database restart would restart the shop too.
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 8082
+            periodSeconds: 10
+            timeoutSeconds: 5
+          readinessProbe:
+            httpGet:
+              path: /readyz
+              port: 8082
+            periodSeconds: 5
+            timeoutSeconds: 5
+          resources:
+            requests:
+              cpu: 10m
+              memory: 64Mi
+            limits:
+              memory: 256Mi
