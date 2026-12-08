@@ -429,6 +429,8 @@ Configuration is by environment variable; [`env.example`](env.example) lists the
 | `SHOP3_WALLET_ADDRESS` | Anvil account 3 | The shop's own wallet, which receives the USDC |
 | `SHOP3_WALLET_KEY` | none | The private key of `SHOP3_WALLET_ADDRESS` (64 hex digits). Required with `SHOP3_CHAIN_RPC_URL`; the shop exits at start if it is not that wallet's key. Never printed |
 | `SHOP3_NFT_ADDRESS` | `0x057e...8544` | The ShopNFT contract the shop mints from |
+| `SHOP3_NFT_LIMIT_PER_ADDRESS` | `3` | NFT sales one payer may make each UTC day, 1 to 10000 |
+| `SHOP3_NFT_LIMIT_PER_DAY` | `50` | NFT sales in total each UTC day, 1 to 10000 |
 | `SHOP3_CHAIN_LOG_RANGE` | `100` | The most blocks one `eth_getLogs` call spans (1 to 100000); public RPCs limit it (Base's public RPC allows 200) |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes. Empty leaves them open; required when `SHOP3_ENV=hosted`. `/mcp` takes no key, only the address limit |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The merchant ID, 1 to 15 characters, published in each session |
@@ -457,7 +459,14 @@ The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only
 - `SHOP3_PAGE_KEY`, `SHOP3_ACQUIRER_API_KEY` or `SHOP3_ADMIN_KEY` is the development value, or the acquirer key is unset;
 - `SHOP3_API_KEYS` or `SHOP3_ADMIN_KEY` is empty;
 - `SHOP3_ACQUIRER` is not `network-sim`, or `SHOP3_ACQUIRER_URL` or `SHOP3_ACQUIRER_BROWSER_URL` (which follows the first when unset) is not https;
-- `SHOP3_DATABASE_URL` logs in as the development user and password (`shop3:shop3`), or is unset.
+- `SHOP3_DATABASE_URL` logs in as the development user and password (`shop3:shop3`), or is unset;
+- any `SHOP3_` variable still holds the `REPLACE_ME` deploy placeholder, whether or not the NFT route is on.
+
+An empty `SHOP3_CHAIN_RPC_URL` is allowed and leaves the NFT purchase route off (ADR 0045). A set one turns it on, and the shop also exits when:
+
+- `SHOP3_CHAIN_RPC_URL` is not https, or reaches the local Anvil chain (ID 31337, checked once the token's terms are read at start);
+- `SHOP3_WALLET_KEY` is Anvil's published account 3 key;
+- `SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS` or `SHOP3_NFT_ADDRESS` is unset or the local chain's address.
 
 **Rate limits.** In memory, per page session and per client address, on `GET /bag/quote`, `POST /bag`, `POST /bag/remove` and `POST /bag/pay`. A page session is the signed cookie; with none, the address alone counts. A request over its limit gets `429` with `Retry-After` and is not stored, so the same key works once the window has passed. `/mcp` takes no key, so `create_checkout_session` and `update_checkout_session` draw on the same address bucket and answer a tool error when it is empty; the read tools are not limited. The state lives in one process, so the shop must run as **one replica**: two would each allow the full cap, and a restart starts the buckets full.
 
