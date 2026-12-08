@@ -408,6 +408,35 @@ func TestBagPay_Concurrent_OneOrder(t *testing.T) {
 	}
 }
 
+func TestBagPay_GateWaitAnswers503(t *testing.T) {
+	g := newBagRig(t, "/mock-acquirer")
+	c, q := g.paidBag()
+	token, key := g.token(mock.CardApproved, q), g.key()
+	var held []func()
+	for { // take every slot at the gate
+		ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+		release, err := g.d.Payments.Admit(ctx)
+		cancel()
+		if err != nil {
+			break
+		}
+		held = append(held, release)
+		t.Cleanup(release)
+	}
+
+	rec := g.pay(c, token, key)
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" || !strings.Contains(rec.Body.String(), html.EscapeString(notices["busy"])) {
+		t.Fatalf("%d Retry-After %q: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	if n := g.count(`select count(*) from payments where session_id = $1`, q.CheckoutSessionID); n != 0 {
+		t.Fatalf("a busy answer left %d payments", n)
+	}
+	for _, release := range held {
+		release()
+	}
+	expectSeeOther(t, g.pay(c, token, key), "/orders/ord_")
+}
+
 func TestBagPay_NewTokenAfterDecline_Approves(t *testing.T) {
 	g := newBagRig(t, "http://localhost:8091")
 	c, q := g.paidBag()
