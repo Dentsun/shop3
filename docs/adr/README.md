@@ -59,6 +59,7 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 ## Sprint 5 decisions
 
 - 0040 Hosted mode, rate limits and the purge
+- 0041 The deploy contract for Drizzle's deploy script
 
 ## Adding one
 

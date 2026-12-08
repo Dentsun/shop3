@@ -41,6 +41,8 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1
 | `make test-int` | Runs `make test-contracts`, then the integration tests, each with its own Postgres container |
 | `make test-ui` | Runs the browser tests of the pages ([below](#the-page)) and the unit tests of the journey's helpers, against a stack that is already up (`make up`); needs Node |
 | `make test-cross-app` | By hand only: the cross-app purchase journey against a running Drizzle stack and a shop on network-sim ([below](#the-cross-app-journey)) |
+| `make image` | Builds the shop's image for the hosted deploy, tagged with the commit and `latest`; pushes nothing ([below](#hosted)) |
+| `make deploy-check` | Renders `deploy/k8s/shop3` with `kubectl kustomize`, then runs the Go test that checks its files; the test alone also runs in `make test` |
 | `make test-e2e` | Starts its own stack (project `shop3-e2e`), runs the browser tests, then the end-to-end tests (B1 to B3 and the P4 log scan), stops it again. Stop the `make up` stack first: the ports are the same |
 
 The shop answers on `127.0.0.1:8082`: `GET /healthz` says the process is up, and `GET /readyz` also checks Postgres. Postgres is published on `127.0.0.1:5434`. Compose publishes both on localhost only (the binary itself listens on all interfaces).
@@ -367,6 +369,8 @@ The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only
 **The client address** is the connection's, unless `SHOP3_TRUST_PROXY=1`, when it is the rightmost `X-Forwarded-For` entry. Set that only behind a proxy that appends the header, because the shop trusts it blindly.
 
 **The purge** deletes checkout sessions that expired more than a day ago without completing (never one an order or a payment attempt names), page sessions left with no bag, idempotency rows older than a day and mock authorizations no order uses.
+
+**Deploying it.** `deploy/k8s/shop3` is a Kustomize base (a Deployment, a Service and a ConfigMap) for Drizzle's deploy script, and [its README](deploy/k8s/shop3/README.md) is the contract: the image, the Secret `shop3-app` and its five keys, the `shop3` database, the three URLs an overlay must set, and the origin network-sim must allow (ADR 0041). The base refuses to run as it stands (its URLs are `REPLACE_ME` and its Secret is not there). It sets no chain variable, so the NFT purchase route is off in that deployment. Compose behind Caddy stays the fallback.
 
 CI runs only on release pull requests into `main`, so each task is checked locally.
 
