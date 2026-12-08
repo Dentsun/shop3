@@ -138,10 +138,10 @@ sequenceDiagram
     participant Chain as EVM chain
 
     Buyer->>Shop: POST /v1/nfts/stamp-01/purchase with no payment
-    Shop-->>Buyer: 402 with PAYMENT-REQUIRED offer
+    Shop-->>Buyer: 402 with PAYMENT-REQUIRED offer, or 409 sold_out_today at the daily cap
     Note over Buyer: signs an EIP-3009 authorization for the price to the shop wallet
     Buyer->>Shop: POST purchase with PAYMENT-SIGNATURE
-    Note over Shop: checks the payment, then records payment and order in one transaction
+    Note over Shop: checks the payment, then under the daily mint limits records payment and order in one transaction (409 sold_out_today at a cap)
     Shop->>Chain: transferWithAuthorization, USDC to the shop wallet
     Chain-->>Shop: settled
     Shop->>Chain: mint, ShopNFT token to the buyer
@@ -378,7 +378,10 @@ The client signs an EIP-3009 authorization for `amount` to `payTo`, using the to
 | Not finished in 20 seconds | `202` with `order_id`, `payment_id`, `status` and `permalink_url`; `PAYMENT-RESPONSE` only once the payment has settled. The reconciler finishes it, and `GET /v1/orders/{id}` shows the token |
 | The same signed payment again, for the same product and address | The stored receipt, byte for byte, even after the authorization's window closed and when copies arrive together. The signature must still check out: a payer's address alone buys no receipt |
 | The same signed payment for another product or address | `409 payment_already_used` |
+| A new payment once the payer has bought `SHOP3_NFT_LIMIT_PER_ADDRESS` today, or the shop has sold `SHOP3_NFT_LIMIT_PER_DAY` today (UTC days) | `409 sold_out_today` with `Retry-After` set to the seconds until UTC midnight. Nothing is recorded or sent. A failed payment does not count, and a repeat of a recorded payment still gets its receipt |
 | The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`. The payment is failed and its order canceled. A repeat gets the same `402` |
+
+The limits are counted over the recorded payments, inside the transaction that records a new one and under a Postgres advisory lock, so concurrent purchases cannot pass a cap together and a restart forgets nothing. The offer without a payment also answers `409 sold_out_today` once the day's total is at the cap; that check takes no lock and only spares the buyer a signature.
 
 A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open. It asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is not sent, and is failed only once the chain's own clock is past `validBefore`, because an earlier transaction may still mine. A used authorization counts as paid only if the transaction that used it moved the full price to the shop. One shop process runs per wallet: a second would only waste gas.
 
