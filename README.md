@@ -382,7 +382,7 @@ The client signs an EIP-3009 authorization for `amount` to `payTo`, using the to
 
 A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open. It asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is not sent, and is failed only once the chain's own clock is past `validBefore`, because an earlier transaction may still mine. A used authorization counts as paid only if the transaction that used it moved the full price to the shop. One shop process runs per wallet: a second would only waste gas.
 
-`GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`). The product comes from the chain, and the image is an SVG of the stamp number and name inlined as a `data:` URI. An unknown or malformed token is 404.
+`GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`). The product comes from the chain (`productOf`); a valid answer is cached in process, up to 4096 tokens, so a repeat request makes no RPC call. An unminted token and an RPC error are not cached, and the catalog name is read live. The cache does not survive a restart, which is fine for one replica. The image is an SVG of the stamp number and name inlined as a `data:` URI. An unknown or malformed token is 404.
 
 ### Test hazards
 

@@ -78,6 +78,9 @@ type Service struct {
 
 	mu       sync.Mutex
 	inflight map[string]struct{} // payments this process is advancing
+
+	stampsMu sync.Mutex
+	stamps   map[string]uint64 // token ID to product number, for tokens the chain has answered for
 }
 
 // Catalog is the product lookup the metadata route needs; *catalog.Store satisfies it.
@@ -90,7 +93,7 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock, chain Chain, products Catal
 	if cfg.SettleBudget <= 0 {
 		cfg.SettleBudget = DefaultSettleBudget
 	}
-	return &Service{pool: pool, clock: clk, chain: chain, products: products, cfg: cfg, inflight: map[string]struct{}{}}
+	return &Service{pool: pool, clock: clk, chain: chain, products: products, cfg: cfg, inflight: map[string]struct{}{}, stamps: map[string]uint64{}}
 }
 
 // State is how far a sale has got.
