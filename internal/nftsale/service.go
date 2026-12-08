@@ -139,9 +139,9 @@ type Input struct {
 }
 
 // Purchase records the payment with its order, then drives the sale until it is delivered, failed, mint_failed or the
-// budget ends. A payment that was recorded before is answered from its row: ErrPaymentUsed for another product or address,
-// otherwise the stored sale. The work runs on a context the client cannot cancel, so a client that hangs up never
-// abandons half a payment. No transaction or pooled connection is held across a chain call or a poll.
+// budget ends. A payment that was recorded before is answered from its row: ErrPaymentUsed for another product or
+// address, otherwise the stored sale. The work runs on a context the client cannot cancel, so a client that hangs up
+// never abandons half a payment. No transaction or pooled connection is held across a chain call or a poll.
 func (s *Service) Purchase(ctx context.Context, in Input) (Result, error) {
 	ctx, cancel := s.budget(ctx)
 	defer cancel()
@@ -566,8 +566,7 @@ func (s *Service) markDelivered(ctx context.Context, p db.Payment, token *big.In
 }
 
 // Reconcile finishes every x402 payment that is pending or settled: settle it, expire it, or mint for it. A
-// mint_failed payment is final and not listed. A failed
-// unit never stops the others; the errors come back together.
+// mint_failed payment is final and not listed. A failed unit never stops the others; the errors come back together.
 func (s *Service) Reconcile(ctx context.Context) error {
 	ids, err := db.New(s.pool).ListOpenX402Payments(ctx)
 	if err != nil {
