@@ -39,7 +39,9 @@ func emptyPost(h http.Handler, c *http.Cookie, remote string) *httptest.Response
 	return rec
 }
 
-func cookieFor(id string) *http.Cookie { return Deps{PageKey: []byte(testPageKey)}.pageCookie("ps_" + id) }
+func cookieFor(id string) *http.Cookie {
+	return Deps{PageKey: []byte(testPageKey)}.pageCookie("ps_" + id)
+}
 
 func TestRateLimit_PageSession_429WithRetryAfter(t *testing.T) {
 	h, clk := limitedHandler(3, 1000, false)

@@ -10,6 +10,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"math"
 	"net/http"
 
 	"github.com/google/uuid"
@@ -22,6 +23,7 @@ import (
 	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/idempotency"
 	"github.com/Dentsun/shop3/internal/orders"
+	"github.com/Dentsun/shop3/internal/ratelimit"
 )
 
 const (
@@ -43,6 +45,13 @@ type Shop struct {
 	Orders    *orders.Service
 	Pool      *pgxpool.Pool
 	PublicURL string // no trailing slash; starts the NFT purchase URLs
+	// AddressLimit throttles create_checkout_session and update_checkout_session per client address (ADR 0040); the
+	// read tools are not limited. Nil leaves the limit off.
+	AddressLimit *ratelimit.Limiter
+	// TrustProxy says the shop sits behind a proxy: the client address is the rightmost X-Forwarded-For entry, and
+	// the SDK's loopback Host check is off, because a proxy on the same host reaches the shop over loopback with the
+	// public name in Host. /mcp is public and holds no cookie, so a rebinding page gains nothing there.
+	TrustProxy bool
 }
 
 type tools struct {
@@ -72,8 +81,28 @@ func NewHandler(s Shop) http.Handler {
 	sdk.AddTool(srv, &sdk.Tool{Name: "get_order", Annotations: readOnly,
 		Description: "Read an order by ID: its status and the items copied from the session it paid."}, t.getOrder)
 
-	return sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
-		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true})
+	h := sdk.NewStreamableHTTPHandler(func(*http.Request) *sdk.Server { return srv },
+		&sdk.StreamableHTTPOptions{Stateless: true, JSONResponse: true, DisableLocalhostProtection: s.TrustProxy})
+	// The tools have no request, so the address travels in the context.
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		h.ServeHTTP(w, r.WithContext(context.WithValue(r.Context(), addrKey{}, ratelimit.ClientAddr(r, s.TrustProxy))))
+	})
+}
+
+type addrKey struct{}
+
+// allow takes one token from the caller's address bucket, or refuses with the wait. A mutating tool calls it before
+// it reads anything or claims a key.
+func (t *tools) allow(ctx context.Context) error {
+	if t.AddressLimit == nil {
+		return nil
+	}
+	addr, _ := ctx.Value(addrKey{}).(string)
+	wait, ok := t.AddressLimit.Allow(addr)
+	if ok {
+		return nil
+	}
+	return refusal(fmt.Sprintf("too many requests from your address: wait %d seconds, then try again", int(math.Ceil(wait.Seconds()))))
 }
 
 type searchArgs struct {
@@ -150,6 +179,9 @@ func inputs(items []itemArg) []checkout.ItemInput {
 }
 
 func (t *tools) create(ctx context.Context, _ *sdk.CallToolRequest, in createArgs) (*sdk.CallToolResult, any, error) {
+	if err := t.allow(ctx); err != nil {
+		return nil, nil, err
+	}
 	body, err := t.change(ctx, "create_checkout_session", "MCP create_checkout_session", in.IdempotencyKey, inputs(in.Items),
 		func(tx pgx.Tx) (checkout.Session, error) { return t.Sessions.Create(ctx, tx, inputs(in.Items)) })
 	if err != nil {
@@ -159,6 +191,9 @@ func (t *tools) create(ctx context.Context, _ *sdk.CallToolRequest, in createArg
 }
 
 func (t *tools) update(ctx context.Context, _ *sdk.CallToolRequest, in updateArgs) (*sdk.CallToolResult, any, error) {
+	if err := t.allow(ctx); err != nil {
+		return nil, nil, err
+	}
 	if !checkout.ValidID(in.SessionID) { // before any idempotency claim, as on the REST route
 		return nil, nil, toolError(ctx, "update_checkout_session", checkout.ErrNotFound)
 	}
@@ -175,7 +210,6 @@ func (t *tools) update(ctx context.Context, _ *sdk.CallToolRequest, in updateArg
 // change runs fn in a transaction and returns the session body. With a key it runs once per (route, key) however
 // often and however concurrently it is called, on the same claim the REST routes use (ADR 0021); without one it
 // runs on every call. fingerprint identifies the normalized request, so a key reused with other items is refused.
-// shortcut: no rate limit or purge on /mcp, add a per-address limit or a purge of expired sessions and old idempotency rows before exposure beyond a demo
 func (t *tools) change(ctx context.Context, tool, route, key string, fingerprint any, fn func(pgx.Tx) (checkout.Session, error)) (json.RawMessage, error) {
 	run := func(tx pgx.Tx) (idempotency.Reply, error) {
 		s, err := fn(tx)
