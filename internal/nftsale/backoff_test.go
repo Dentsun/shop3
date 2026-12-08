@@ -34,4 +34,10 @@ func TestReconcile_BackoffResetsOnSuccess(t *testing.T) {
 	if !s.due("pay_b") {
 		t.Fatal("a payment waiting on the chain is not a failed unit")
 	}
+
+	s.noteUnit("pay_c", rpcDown)
+	s.keepBackoff(nil)
+	if !s.due("pay_c") || len(s.backoff) != 0 {
+		t.Fatal("a payment no longer open must lose its backoff")
+	}
 }
