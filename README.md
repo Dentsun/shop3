@@ -484,7 +484,7 @@ The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only
 | `make image` | Builds the shop's image for the hosted deploy, tagged with the commit and `latest`. Pushes nothing |
 | `make deploy-check` | Renders `deploy/k8s/shop3` with `kubectl kustomize`, then runs the Go test that checks its files. That test alone also runs in `make test` |
 
-CI runs only on pull requests into `main` (ADR 0006): `make check-gen`, `make lint`, `make test` with the race detector, `make test-int` and `make test-e2e`. Each change is checked locally with the same targets.
+CI (ADR 0046) runs on pull requests into `dev` and `main`, and on manual dispatch. The fast jobs run everywhere: `make check-gen`, `make lint` and `make test` with the race detector. They need no Docker, so a pull request into `dev` gets its answer in minutes. The Docker jobs, `make test-int` and `make test-e2e`, run only on pull requests into `main` and on dispatch. Each change is still checked locally with all of these targets.
 
 **Browser tests.** [`test/ui`](test/ui/package.json) is a Node package with one dependency, `@playwright/test` 1.65.2, pinned exactly (ADR 0039). It tests what the handler tests cannot see: the content security policy as a browser enforces it, the layout, and the htmx swaps and polling. It is for tests only; the shop and its Dockerfile do not use it.
 

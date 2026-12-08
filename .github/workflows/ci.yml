@@ -2,10 +2,10 @@ name: CI
 
 # Pull requests into dev and main run the fast jobs (generated, lint, test); integration and e2e
 # run on pull requests into main and on dispatch (ADR 0046, which supersedes ADR 0006's trigger).
-# Every task is still checked locally with the full suite. The triggers below follow in the CI task.
+# Every task is still checked locally with the full suite.
 on:
   pull_request:
-    branches: [main]
+    branches: [main, dev]
   workflow_dispatch:
 
 permissions:
@@ -45,6 +45,7 @@ jobs:
           RACE: "1"
 
   integration:
+    if: github.base_ref == 'main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
@@ -55,6 +56,7 @@ jobs:
       - run: make test-int
 
   e2e:
+    if: github.base_ref == 'main' || github.event_name == 'workflow_dispatch'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     steps:
