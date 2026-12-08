@@ -1,6 +1,6 @@
 # Acceptance criteria
 
-v1 is done when every scenario below passes as an automated end-to-end test. Every task runs B1 to B4 locally through `make test-e2e` (B4 also needs Node and the local Chromium; see ADR 0039); release CI runs the same suite on pull requests into `main`. B5 runs against Drizzle and Pour when `SHOP3_CROSS_APP=1` is set. S3-1 needs Drizzle and Pour, so it runs in Allowance's `make smoke`, by hand before a release. Other scenarios that use the shop together with Allowance live in Allowance's `docs/acceptance.md`. These IDs are public (ADR 0005), so issues and test names can cite them. Never weaken a P test.
+v1 is done when every scenario below passes as an automated end-to-end test. Every task runs B1 to B4 locally through `make test-e2e` (B4 also needs Node and the local Chromium; see ADR 0039); release CI runs the same suite on pull requests into `main`, after installing the pinned Chromium (ADR 0042). B5 runs against Drizzle and Pour when `SHOP3_CROSS_APP=1` is set. S3-1 needs Drizzle and Pour, so it runs in Allowance's `make smoke`, by hand before a release. Other scenarios that use the shop together with Allowance live in Allowance's `docs/acceptance.md`. These IDs are public (ADR 0005), so issues and test names can cite them. Never weaken a P test.
 
 ## Scenarios
 
