@@ -153,6 +153,7 @@ sequenceDiagram
 - The shop checks the payment in a fixed order: the header's shape and version, scheme, network, asset, recipient, value, validity window and signature. A failed check records nothing. The last step is the insert that makes (payer, nonce) unique, so a signed payment is accepted once.
 - If settling and minting are not done within 20 seconds, the reply is 202 and the reconciler finishes the sale. A repeat of the same payment returns the stored receipt byte for byte, and nothing is sent to the chain twice.
 - The shop pays gas from its own wallet and sends its transactions one at a time.
+- A gas price above `SHOP3_MAX_GAS_GWEI`, or a shop transaction still in flight, sends nothing: the purchase waits (202) and the reconciler sends once the chain clears. A transaction that never mines pauses NFT sales until a person replaces it at the same nonce; the shop logs it at error level after 10 minutes (ADR 0047).
 
 ### Checkout session states
 
@@ -379,7 +380,7 @@ The client signs an EIP-3009 authorization for `amount` to `payTo`, using the to
 | The same signed payment again, for the same product and address | The stored receipt, byte for byte, even after the authorization's window closed and when copies arrive together. The signature must still check out: a payer's address alone buys no receipt |
 | The same signed payment for another product or address | `409 payment_already_used` |
 | A new payment once the payer has bought `SHOP3_NFT_LIMIT_PER_ADDRESS` today, or the shop has sold `SHOP3_NFT_LIMIT_PER_DAY` today (UTC days) | `409 sold_out_today` with `Retry-After` set to the seconds until UTC midnight. Nothing is recorded or sent. A failed payment does not count, and a repeat of a recorded payment still gets its receipt |
-| The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`. The payment is failed and its order canceled. A repeat gets the same `402` |
+| The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason, read from the token's custom error or from Circle's USDC revert string, (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`. The payment is failed and its order canceled. A repeat gets the same `402` |
 
 The limits are counted over the recorded payments, inside the transaction that records a new one and under a Postgres advisory lock, so concurrent purchases cannot pass a cap together and a restart forgets nothing. The offer without a payment also answers `409 sold_out_today` once the day's total is at the cap; that check takes no lock and only spares the buyer a signature.
 
@@ -435,6 +436,7 @@ Configuration is by environment variable; [`env.example`](env.example) lists the
 | `SHOP3_NFT_LIMIT_PER_ADDRESS` | `3` | NFT sales one payer may make each UTC day, 1 to 10000 |
 | `SHOP3_NFT_LIMIT_PER_DAY` | `50` | NFT sales in total each UTC day, 1 to 10000 |
 | `SHOP3_CHAIN_LOG_RANGE` | `100` | The most blocks one `eth_getLogs` call spans (1 to 100000); public RPCs limit it (Base's public RPC allows 200) |
+| `SHOP3_MAX_GAS_GWEI` | `5` | The highest gas price the shop wallet pays, in whole gwei (1 to 10000). Above it nothing is sent and the purchase waits (ADR 0047) |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes. Empty leaves them open; required when `SHOP3_ENV=hosted`. `/mcp` takes no key, only the address limit |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |

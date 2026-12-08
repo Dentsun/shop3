@@ -413,6 +413,24 @@ func TestLoad_ChainLogRange(t *testing.T) {
 	}
 }
 
+func TestLoad_MaxGasGwei(t *testing.T) {
+	t.Setenv("SHOP3_MAX_GAS_GWEI", "")
+	cfg, err := Load()
+	if err != nil || cfg.MaxGasGwei != 5 {
+		t.Fatalf("default: %d %v", cfg.MaxGasGwei, err)
+	}
+	t.Setenv("SHOP3_MAX_GAS_GWEI", "40")
+	if cfg, err = Load(); err != nil || cfg.MaxGasGwei != 40 {
+		t.Fatalf("set: %d %v", cfg.MaxGasGwei, err)
+	}
+	for _, bad := range []string{"0", "-5", "1.5", "abc", "10001"} {
+		t.Setenv("SHOP3_MAX_GAS_GWEI", bad)
+		if _, err := Load(); err == nil || !strings.Contains(err.Error(), "SHOP3_MAX_GAS_GWEI") {
+			t.Fatalf("%q: want an error naming SHOP3_MAX_GAS_GWEI, got %v", bad, err)
+		}
+	}
+}
+
 func TestConfig_PageKeyRequired(t *testing.T) {
 	short := strings.Repeat("k", 31)
 	for name, value := range map[string]string{"missing": "", "31 bytes": short} {
