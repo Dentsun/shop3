@@ -18,11 +18,12 @@ import (
 	"github.com/Dentsun/shop3/internal/x402"
 )
 
-// reconcileUntil runs the reconciler until the payment is no longer settled, at most n times.
+// reconcileUntil runs the reconciler until the payment is no longer settled, at most n times, each past any backoff.
 func (r *rig) reconcileUntil(paymentID string, n int) paymentRow {
 	r.t.Helper()
 	row := r.row(paymentID)
 	for i := 0; i < n && row.Status == "settled"; i++ {
+		r.clock.Advance(5 * time.Minute)
 		_ = r.svc.Reconcile(context.Background())
 		row = r.row(paymentID)
 	}
@@ -109,6 +110,7 @@ func TestDeliver_WaitsDoNotCount(t *testing.T) {
 			}
 			for range 12 {
 				r.chain.ReadErr = nil
+				r.clock.Advance(5 * time.Minute)
 				ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
 				_ = r.svc.Reconcile(ctx)
 				cancel()

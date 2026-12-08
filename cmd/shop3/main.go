@@ -42,7 +42,7 @@ import (
 const (
 	shutdownTimeout          = 25 * time.Second // longer than nftsale.DefaultSettleBudget, so a purchase in flight finishes before the chain and pool close
 	telemetryShutdownTimeout = 5 * time.Second
-	reconcilerShutdownWait   = 10 * time.Second // after the request drain; the deploy's grace period must cover both
+	reconcilerShutdownWait   = 10 * time.Second // after the request drain; the grace period must cover all three timeouts
 	reconcileEvery           = 5 * time.Second  // short, so the default ship delay of 10 seconds is not stretched to 40
 	startupTimeout           = 30 * time.Second
 	addressLimitFactor       = 5 // an address may spend five page sessions' worth a minute
