@@ -182,6 +182,7 @@ Only questions that are still open are listed here.
 
 - **The signed payment does not bind the delivery address.** `deliver_to` is not part of the signed authorization, so a request that carries it must travel over TLS.
 - **A stuck transaction pauses NFT sales.** The shop sends nothing while its wallet has a transaction in flight (ADR 0047), so one that never mines holds every NFT payment until a person replaces it at its nonce. The only signal is an error log after 10 minutes.
+- **A paid NFT can end without a token.** A payment whose mint fails 10 counted times ends `mint_failed` (ADR 0047): the money is kept, the order stays `paid`, and the reconciler stops. A person mints it by hand, and one error log line is the only signal. The way back is to set the payment to `settled` with `mint_attempts = 0`: the reconciler mints it, or delivers the token already minted for it.
 - **One wallet, one process.** The nonce records, the rate limits and the reconciler's in-process claims assume one process. Scaling out needs a shared store and a shared limiter first.
 - **No stock levels.** Orders are not checked against inventory. Accepted for a demo.
 - **Live checks are by hand.** The checks that need Drizzle and Pour (ADRs 0030 and 0034) do not run in CI, so drift between the two sides is found by a person. The same holds for the acquirer contract copy: nothing compares it with Drizzle and Pour's file automatically (ADR 0043).
@@ -230,3 +231,4 @@ Domain terms (acquirer, bag, card token, checkout session, hazard, order, page s
 | 2026-12-07 | Both of those settled: ADR 0043 (the acquirer contract copied again from Drizzle and Pour's, byte for byte) and ADR 0044 (acceptance IDs are local to the repository). |
 | 2026-12-08 | Sprint 6 decisions: ADR 0045 (hosted NFT sales and mint limits), ADR 0046 (a fast CI job on pull requests into `dev`; supersedes the trigger of ADR 0006) and ADR 0047 (chain limits). The code follows in the sprint 6 tasks. |
 | 2026-12-08 | Task S7.5 (chain limits, ADR 0047): `SHOP3_MAX_GAS_GWEI` (default 5) and an idle-wallet gate in the chain adapter's send, both waits that send nothing; Circle's FiatToken v2.2 `Error(string)` reverts mapped to the x402 codes; the stuck-transaction risk added. |
+| 2026-12-08 | Task S7.6 (mint retry cap, ADR 0047): migration 00011 (`payments.mint_attempts` and the `mint_failed` status); a failed mint counts only when no token exists and the wallet is idle, and the tenth ends the payment `mint_failed`, answered 202 with no receipt; the paid-without-token risk added. |

@@ -124,6 +124,8 @@ type paymentRow struct {
 	MintTx   string
 	Order    string
 	Token    int64
+	// MintAttempts is the count of failed mint attempts.
+	MintAttempts int
 }
 
 func (r *rig) row(paymentID string) paymentRow {
@@ -132,9 +134,9 @@ func (r *rig) row(paymentID string) paymentRow {
 	var reason, settle, mint *string
 	var token *int64
 	err := r.pool.QueryRow(context.Background(), `
-		select p.status, p.response_code, p.signature is not null, p.settle_tx, p.mint_tx, o.status, o.token_id
+		select p.status, p.response_code, p.signature is not null, p.settle_tx, p.mint_tx, o.status, o.token_id, p.mint_attempts
 		from payments p join orders o on o.id = p.order_id where p.id = $1`, paymentID).
-		Scan(&p.Status, &reason, &p.HasSig, &settle, &mint, &p.Order, &token)
+		Scan(&p.Status, &reason, &p.HasSig, &settle, &mint, &p.Order, &token, &p.MintAttempts)
 	if err != nil {
 		r.t.Fatal(err)
 	}

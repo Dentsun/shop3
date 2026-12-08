@@ -337,6 +337,21 @@ func TestPurchase_AnUnfinishedSaleIs202AndCarriesPaymentResponseOnlyOnceSettled(
 	}
 }
 
+// A paid sale that cannot mint keeps its settlement and gets no receipt: the money moved, the token did not.
+func TestPurchase_AMintFailedSaleIs202WithTheSettlementAndNoReceipt(t *testing.T) {
+	stuck := deliveredSale
+	stuck.State, stuck.Status, stuck.TokenID, stuck.MintTx = nftsale.MintFailed, "mint_failed", "", ""
+	got := purchase(nftRouter(&fakeSales{res: stuck}), nftPath, "", signed(t, nil))
+	if got.Code != http.StatusAccepted || !decodeSettlement(t, got).Success {
+		t.Fatalf("got %d %v", got.Code, got.Header())
+	}
+	var body map[string]string
+	_ = json.Unmarshal(got.Body.Bytes(), &body)
+	if body["status"] != "mint_failed" || body["payment_id"] != deliveredSale.PaymentID || body["token_id"] != "" || body["mint_tx"] != "" {
+		t.Fatalf("body %s", got.Body)
+	}
+}
+
 func TestPurchase_AFailedSaleIs402WithTheReasonEverywhere(t *testing.T) {
 	failed := deliveredSale
 	failed.State, failed.Status, failed.TokenID, failed.MintTx, failed.SettleTx, failed.Reason = nftsale.Failed, "failed", "", "", "", "insufficient_funds"

@@ -10,6 +10,30 @@ import (
 	"time"
 )
 
+const countFailedMint = `-- name: CountFailedMint :one
+update payments
+set mint_attempts = mint_attempts + 1,
+    status = case when mint_attempts + 1 >= $1::integer then 'mint_failed' else status end,
+    updated_at = $2
+where id = $3 and status = 'settled'
+returning status
+`
+
+type CountFailedMintParams struct {
+	Cap int32
+	Now time.Time
+	ID  string
+}
+
+// Counts one failed mint; the attempt that reaches the cap ends the payment mint_failed. No row means it was no
+// longer settled.
+func (q *Queries) CountFailedMint(ctx context.Context, arg CountFailedMintParams) (string, error) {
+	row := q.db.QueryRow(ctx, countFailedMint, arg.Cap, arg.Now, arg.ID)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
 const countX402PaymentsSince = `-- name: CountX402PaymentsSince :one
 select count(*) filter (where payer = $1::text)::bigint as by_payer, count(*)::bigint as total
 from payments where rail = 'x402' and status <> 'failed' and created_at >= $2
@@ -72,7 +96,7 @@ func (q *Queries) FailX402Payment(ctx context.Context, arg FailX402PaymentParams
 }
 
 const getPayment = `-- name: GetPayment :one
-select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx from payments where id = $1
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx, mint_attempts from payments where id = $1
 `
 
 func (q *Queries) GetPayment(ctx context.Context, id string) (Payment, error) {
@@ -100,12 +124,13 @@ func (q *Queries) GetPayment(ctx context.Context, id string) (Payment, error) {
 		&i.Signature,
 		&i.SettleTx,
 		&i.MintTx,
+		&i.MintAttempts,
 	)
 	return i, err
 }
 
 const getPaymentByKey = `-- name: GetPaymentByKey :one
-select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx from payments where idempotency_key = $1
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx, mint_attempts from payments where idempotency_key = $1
 `
 
 func (q *Queries) GetPaymentByKey(ctx context.Context, idempotencyKey string) (Payment, error) {
@@ -133,12 +158,13 @@ func (q *Queries) GetPaymentByKey(ctx context.Context, idempotencyKey string) (P
 		&i.Signature,
 		&i.SettleTx,
 		&i.MintTx,
+		&i.MintAttempts,
 	)
 	return i, err
 }
 
 const getPaymentByOrder = `-- name: GetPaymentByOrder :one
-select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx from payments where order_id = $1::text
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx, mint_attempts from payments where order_id = $1::text
 `
 
 func (q *Queries) GetPaymentByOrder(ctx context.Context, orderID string) (Payment, error) {
@@ -166,12 +192,13 @@ func (q *Queries) GetPaymentByOrder(ctx context.Context, orderID string) (Paymen
 		&i.Signature,
 		&i.SettleTx,
 		&i.MintTx,
+		&i.MintAttempts,
 	)
 	return i, err
 }
 
 const getX402PaymentByPayerNonce = `-- name: GetX402PaymentByPayerNonce :one
-select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx from payments where payer = $1 and nonce = $2
+select id, order_id, session_id, rail, idempotency_key, status, response_code, amount_minor, payment_token, created_at, updated_at, amount_base, payer, nonce, product_id, deliver_to, valid_after, valid_before, signature, settle_tx, mint_tx, mint_attempts from payments where payer = $1 and nonce = $2
 `
 
 type GetX402PaymentByPayerNonceParams struct {
@@ -204,6 +231,7 @@ func (q *Queries) GetX402PaymentByPayerNonce(ctx context.Context, arg GetX402Pay
 		&i.Signature,
 		&i.SettleTx,
 		&i.MintTx,
+		&i.MintAttempts,
 	)
 	return i, err
 }

@@ -37,11 +37,14 @@ const (
 	pollEvery    = 100 * time.Millisecond
 	// reconcileUnit bounds one payment's work in the reconciler.
 	reconcileUnit = 30 * time.Second
+	// mintAttemptCap is the number of counted failed mints that ends a payment mint_failed, the card cap of ADR 0030.
+	mintAttemptCap = 10
 
-	statusPending   = "pending"
-	statusSettled   = "settled"
-	statusDelivered = "delivered"
-	statusFailed    = "failed"
+	statusPending    = "pending"
+	statusSettled    = "settled"
+	statusDelivered  = "delivered"
+	statusFailed     = "failed"
+	statusMintFailed = "mint_failed"
 
 	// limitLockKey serializes the mint-limit count and the insert across every shop process on the database.
 	limitLockKey int64 = 0x6e66746c696d
@@ -113,6 +116,8 @@ const (
 	InProgress State = "in_progress"
 	// Failed: settlement was refused before any money moved; Reason says why.
 	Failed State = "failed"
+	// MintFailed: the payment settled but its mint failed too often; the money is kept and a person must act.
+	MintFailed State = "mint_failed"
 )
 
 // Result is a sale as stored. Every field comes from the database rows, so the answer to a repeat is the answer to
@@ -121,7 +126,7 @@ type Result struct {
 	State     State
 	OrderID   string
 	PaymentID string
-	// Status is the payment's status: pending, settled, delivered or failed.
+	// Status is the payment's status: pending, settled, delivered, failed or mint_failed.
 	Status       string
 	Payer        string
 	ProductID    string
@@ -142,10 +147,10 @@ type Input struct {
 	DeliverTo string
 }
 
-// Purchase records the payment with its order, then drives the sale until it is delivered, failed or the budget
-// ends. A payment that was recorded before is answered from its row: ErrPaymentUsed for another product or address,
-// otherwise the stored sale. The work runs on a context the client cannot cancel, so a client that hangs up never
-// abandons half a payment. No transaction or pooled connection is held across a chain call or a poll.
+// Purchase records the payment with its order, then drives the sale until it is delivered, failed, mint_failed or the
+// budget ends. A payment that was recorded before is answered from its row: ErrPaymentUsed for another product or
+// address, otherwise the stored sale. The work runs on a context the client cannot cancel, so a client that hangs up
+// never abandons half a payment. No transaction or pooled connection is held across a chain call or a poll.
 func (s *Service) Purchase(ctx context.Context, in Input) (Result, error) {
 	ctx, cancel := s.budget(ctx)
 	defer cancel()
@@ -285,7 +290,7 @@ func (s *Service) drive(ctx context.Context, id string) (Result, error) {
 		if err != nil && ctx.Err() == nil {
 			return Result{}, fmt.Errorf("read payment: %w", err)
 		}
-		if ctx.Err() != nil || p.Status == statusDelivered || p.Status == statusFailed {
+		if ctx.Err() != nil || p.Status == statusDelivered || p.Status == statusFailed || p.Status == statusMintFailed {
 			return s.result(id)
 		}
 		progressed := false
@@ -336,6 +341,8 @@ func (s *Service) result(paymentID string) (Result, error) {
 		r.State = Delivered
 	case statusFailed:
 		r.State = Failed
+	case statusMintFailed:
+		r.State = MintFailed
 	}
 	return r, nil
 }
@@ -532,8 +539,11 @@ func (s *Service) deliver(ctx context.Context, p db.Payment) error {
 		if err != nil {
 			// A revert or a lost answer may hide a mint that did happen: the contract is the record.
 			token, rerr := s.chain.TokenOfPayment(ctx, paymentID)
-			if rerr != nil || token.Sign() == 0 {
+			if rerr != nil {
 				return err
+			}
+			if token.Sign() == 0 {
+				return s.countFailedMint(ctx, p, paymentID, err)
 			}
 			if mintTx, err = s.chain.MintedTx(ctx, paymentID); err != nil {
 				return err
@@ -545,6 +555,37 @@ func (s *Service) deliver(ctx context.Context, p db.Payment) error {
 		return err
 	}
 	return s.markDelivered(ctx, p, token, mintTx)
+}
+
+// countFailedMint counts a failed mint, but only one known not to have happened: not a wait, not one cut short by the
+// deadline, and none while a transaction of ours is still in flight. The attempt that reaches the cap ends the payment
+// mint_failed; it settled, so it is never failed.
+func (s *Service) countFailedMint(ctx context.Context, p db.Payment, paymentID [32]byte, mintErr error) error {
+	if errors.Is(mintErr, errWaiting) || ctx.Err() != nil {
+		return mintErr
+	}
+	idle, err := s.chain.WalletIdle(ctx)
+	if err != nil || !idle {
+		return mintErr
+	}
+	// A mint still pending at the first read may have mined since; only once the wallet is idle is a zero read final.
+	token, err := s.chain.TokenOfPayment(ctx, paymentID)
+	if err != nil || token.Sign() != 0 {
+		return mintErr
+	}
+	status, err := db.New(s.pool).CountFailedMint(ctx, db.CountFailedMintParams{ID: p.ID, Cap: mintAttemptCap, Now: s.clock.Now()})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return mintErr // another process moved the payment on
+	}
+	if err != nil {
+		return fmt.Errorf("count failed mint: %w", err)
+	}
+	if status != statusMintFailed {
+		return mintErr
+	}
+	slog.ErrorContext(ctx, "NFT payment settled but its mint failed too often; a person must mint it by hand",
+		"payment_id", p.ID, "attempts", mintAttemptCap, "error", mintErr)
+	return nil
 }
 
 func (s *Service) markDelivered(ctx context.Context, p db.Payment, token *big.Int, mintTx common.Hash) error {
@@ -586,8 +627,8 @@ func (s *Service) markDelivered(ctx context.Context, p db.Payment, token *big.In
 	return nil
 }
 
-// Reconcile finishes every x402 payment that is pending or settled: settle it, expire it, or mint for it. A failed
-// unit never stops the others; the errors come back together.
+// Reconcile finishes every x402 payment that is pending or settled: settle it, expire it, or mint for it. A
+// mint_failed payment is final and not listed. A failed unit never stops the others; the errors come back together.
 func (s *Service) Reconcile(ctx context.Context) error {
 	ids, err := db.New(s.pool).ListOpenX402Payments(ctx)
 	if err != nil {
