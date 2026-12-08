@@ -109,6 +109,45 @@ func TestProductsTable_Integration_RejectsBadRows(t *testing.T) {
 	}
 }
 
+// mint_failed is an x402 status only, and Down turns such a row back into settled so it can run with one present.
+func TestMintFailed_Integration_WidenedChecksDownThenUpAgain(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.New(t)
+	const wallet = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
+	x402Row := `insert into payments (id, rail, idempotency_key, status, payer, nonce, product_id, deliver_to, amount_base, valid_after, valid_before, settle_tx, mint_attempts, created_at, updated_at)
+		values ('pay_` + strings.Repeat("a", 32) + `', 'x402', 'k1', 'mint_failed', '` + wallet + `', '0x` + strings.Repeat("1", 64) + `', 'stamp-01', '` + wallet + `', 1, '0', '1', '0xab', 10, now(), now())`
+	if _, err := pool.Exec(ctx, x402Row); err != nil {
+		t.Fatalf("a mint_failed x402 payment was refused: %v", err)
+	}
+	_, err := pool.Exec(ctx, `insert into payments (id, session_id, rail, idempotency_key, status, amount_minor, created_at, updated_at)
+		values ('pay_`+strings.Repeat("b", 32)+`', 'cs_x', 'card', 'k2', 'mint_failed', 100, now(), now())`)
+	var pgErr *pgconn.PgError
+	if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+		t.Fatalf("a mint_failed card payment: want SQLSTATE 23514, got %v", err)
+	}
+
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	p, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DownTo(ctx, 10); err != nil {
+		t.Fatalf("down to 10 with a mint_failed row: %v", err)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `select status from payments`).Scan(&status); err != nil || status != "settled" {
+		t.Fatalf("after Down: status %q, err %v; want settled", status, err)
+	}
+	if err := migrations.Up(ctx, pool); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+	var attempts int
+	if err := pool.QueryRow(ctx, `select mint_attempts from payments`).Scan(&attempts); err != nil || attempts != 0 {
+		t.Fatalf("after Up: mint_attempts %d, err %v; want the default 0", attempts, err)
+	}
+}
+
 func TestPageSessions_Integration_DownThenUpAgain(t *testing.T) {
 	ctx := context.Background()
 	pool := dbtest.New(t)

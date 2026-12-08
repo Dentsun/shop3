@@ -45,6 +45,16 @@ where id = @id and status = 'pending';
 update payments set status = 'failed', response_code = @response_code, signature = null, updated_at = @now
 where id = @id and status = 'pending';
 
+-- Counts one failed mint; the attempt that reaches the cap ends the payment mint_failed. No row means it was no
+-- longer settled.
+-- name: CountFailedMint :one
+update payments
+set mint_attempts = mint_attempts + 1,
+    status = case when mint_attempts + 1 >= @cap::integer then 'mint_failed' else status end,
+    updated_at = @now
+where id = @id and status = 'settled'
+returning status;
+
 -- name: DeliverX402Payment :execrows
 update payments set status = 'delivered', mint_tx = @mint_tx, updated_at = @now
 where id = @id and status = 'settled';
