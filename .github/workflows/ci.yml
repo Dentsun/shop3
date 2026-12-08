@@ -1,6 +1,8 @@
 name: CI
 
-# Release pull requests into main only (ADR 0006); every task is checked locally.
+# Pull requests into dev and main run the fast jobs (generated, lint, test); integration and e2e
+# run on pull requests into main and on dispatch (ADR 0046, which supersedes ADR 0006's trigger).
+# Every task is still checked locally with the full suite. The triggers below follow in the CI task.
 on:
   pull_request:
     branches: [main]
