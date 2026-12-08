@@ -59,7 +59,7 @@ docker compose -f deploy/compose/compose.yml exec -T anvil cast send --unlocked 
 
 ## Base Sepolia
 
-`make smoke-testnet` (ADR 0011, ADR 0026) is run by hand, never in `make test-e2e` or CI. It deploys `ShopNFT` to Base Sepolia (chain 84532) from the shop's wallet, runs the shop against Circle's testnet USDC and has the sample buyer buy one NFT with a second wallet. It passes when the shop's USDC rose by the price, the NFT is at the buyer's address, and sending the same payment again returned the stored receipt.
+`make smoke-testnet` (ADR 0011, ADR 0026) is run by hand, never in `make test-e2e` or CI. It deploys `ShopNFT` to Base Sepolia (chain 84532) from the shop's wallet with `scripts/deploy-shopnft.sh` (the hosted deploy uses the same script; see the [Hosted NFT runbook](../deploy/k8s/shop3/README.md#hosted-nft-runbook)), runs the shop against Circle's testnet USDC and has the sample buyer buy one NFT with a second wallet. It passes when the shop's USDC rose by the price, the NFT is at the buyer's address, and sending the same payment again returned the stored receipt.
 
 Before you run it:
 

@@ -94,6 +94,9 @@ type Service struct {
 	mu       sync.Mutex
 	inflight map[string]struct{} // payments this process is advancing
 	backoff  map[string]retry    // open payments the reconciler skips until their retry time
+
+	stampsMu sync.Mutex
+	stamps   map[string]uint64 // token ID to product number, for tokens the chain has answered for
 }
 
 // retry is when the reconciler may next try a payment, and the wait that led there.
@@ -112,7 +115,7 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock, chain Chain, products Catal
 	if cfg.SettleBudget <= 0 {
 		cfg.SettleBudget = DefaultSettleBudget
 	}
-	return &Service{pool: pool, clock: clk, chain: chain, products: products, cfg: cfg, inflight: map[string]struct{}{}, backoff: map[string]retry{}}
+	return &Service{pool: pool, clock: clk, chain: chain, products: products, cfg: cfg, inflight: map[string]struct{}{}, backoff: map[string]retry{}, stamps: map[string]uint64{}}
 }
 
 // State is how far a sale has got.

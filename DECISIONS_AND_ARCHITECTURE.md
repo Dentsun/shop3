@@ -51,7 +51,7 @@ The three repos are testnet and portfolio work, with no production clients. Secu
 - One collection of 10 generated SVG tokens, priced in `_base` units (1 to 5 USDC).
 - `POST /v1/nfts/{id}/purchase` answers 402 with the terms (ADR 0017). A paid request carries `PAYMENT-SIGNATURE`: a signed EIP-3009 authorization. The shop checks it in a fixed order, records the payment with its order in one transaction, settles it on the chain, mints the token and answers with `PAYMENT-RESPONSE` and a receipt (ADR 0024).
 - A unique key on (payer, nonce) means a signed payment is accepted once. If settling and minting outlast 20 seconds, the reply is 202 and the reconciler finishes the sale.
-- The route is on when `SHOP3_CHAIN_RPC_URL` is set. The hosted deployment leaves it off.
+- The route is on when `SHOP3_CHAIN_RPC_URL` is set. The hosted base leaves the RPC URL and the wallet key to optional Secret keys, so the route stays off until the Secret carries the RPC URL.
 
 **MCP tools** (at `/mcp`, no login; ADR 0015): `search_products`, `get_product`, `create_checkout_session`, `update_checkout_session`, `get_checkout_session`, `get_order`. Paying is deliberately not a tool, so payment details never pass through a model.
 
@@ -61,7 +61,7 @@ The three repos are testnet and portfolio work, with no production clients. Secu
 
 **Pages and bag** (ADRs 0029, 0036, 0037, 0038). The front page, the shop grid, product and order pages, and the Bag page. The bag is the open checkout session of a page session (a signed cookie). On the Bag page the browser sends the card straight to the acquirer and the shop receives only the token. Every page POST takes a key and runs once. Cross-site POSTs are refused.
 
-**Hosted mode and deploy** (ADRs 0040, 0041). `SHOP3_ENV=hosted` makes the shop refuse to start on any development default. Its rate limits are in memory, so it runs as one replica. A purge job removes stale sessions and idempotency rows. `deploy/k8s/shop3` is a Kustomize base for Drizzle's deploy script. It refuses to run until an overlay sets its URLs and Secret.
+**Hosted mode and deploy** (ADRs 0040, 0041). `SHOP3_ENV=hosted` makes the shop refuse to start on any development default. Its rate limits are in memory, so it runs as one replica. A purge job removes stale sessions and idempotency rows. `deploy/k8s/shop3` is a Kustomize base for Drizzle's deploy script. It refuses to run until an overlay sets its URLs and chain addresses and the Secret exists.
 
 **Layout.**
 
@@ -86,7 +86,7 @@ The three repos are testnet and portfolio work, with no production clients. Secu
 | `internal/clock`, `internal/ids`, `internal/dbtest` | Clock, the one prefixed-ID helper, and a migrated test database |
 | `contracts/` | Foundry: `MockUSDC` and `ShopNFT` (ADR 0016) |
 | `examples/buyer` | The sample buyer, which imports no shop package (ADR 0025) |
-| `scripts/` | `smoke-testnet.sh` (by hand, Base Sepolia) and `live-card.sh` (a funded card for the live checks) |
+| `scripts/` | `deploy-shopnft.sh` (by hand: ShopNFT on Base Sepolia, owner check, funding figure), `smoke-testnet.sh` (by hand, Base Sepolia; calls the first), `chain.sh` (their shared Foundry-in-Docker helpers) and `live-card.sh` (a funded card for the live checks) |
 | `test/` | Contract, end-to-end, deploy and docs tests, and `test/ui` (Playwright) |
 | `deploy/` | `compose` (the local stack) and `k8s/shop3` (the hosted base) |
 

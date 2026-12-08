@@ -44,16 +44,17 @@ type Fake struct {
 	// OnWalletIdle runs at the start of every WalletIdle call; it may call MarkMinted to play a mint that mined meanwhile.
 	OnWalletIdle func()
 
-	mu       sync.Mutex
-	used     map[authKey]transfer
-	tokens   map[[32]byte]*big.Int
-	mintTxs  map[[32]byte]common.Hash
-	products map[string]uint64
-	owners   map[string]common.Address
-	next     int64
-	settles  int
-	mints    int
-	moved    int
+	mu           sync.Mutex
+	used         map[authKey]transfer
+	tokens       map[[32]byte]*big.Int
+	mintTxs      map[[32]byte]common.Hash
+	products     map[string]uint64
+	owners       map[string]common.Address
+	next         int64
+	settles      int
+	mints        int
+	productReads int
+	moved        int
 }
 
 // New returns an empty chain.
@@ -223,7 +224,11 @@ func (f *Fake) Mint(ctx context.Context, to common.Address, productNumber uint64
 func (f *Fake) ProductOf(_ context.Context, tokenID *big.Int) (*big.Int, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	f.productReads++
 	return new(big.Int).SetUint64(f.products[tokenID.String()]), f.ReadErr
 }
+
+// ProductOfCalls is the number of ProductOf calls, whatever their outcome.
+func (f *Fake) ProductOfCalls() int { f.mu.Lock(); defer f.mu.Unlock(); return f.productReads }
 
 var _ nftsale.Chain = (*Fake)(nil)
