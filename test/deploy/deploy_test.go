@@ -6,6 +6,7 @@ package deploy_test
 import (
 	"errors"
 	"io"
+	"maps"
 	"os"
 	"path/filepath"
 	"regexp"
@@ -229,8 +230,8 @@ func TestDeploy_BaseIsNonRootReadOnly(t *testing.T) {
 	}
 
 	// Drizzle's pattern (ADR 0094 there): one label, :latest from the node's own store, namespace from the kustomization.
-	if want := map[string]string{"app": "shop3"}; !mapsEqual(b.deployment.Spec.Template.Metadata.Labels, want) ||
-		!mapsEqual(b.deployment.Spec.Selector.MatchLabels, want) || !mapsEqual(b.service.Spec.Selector, want) {
+	if want := map[string]string{"app": "shop3"}; !maps.Equal(b.deployment.Spec.Template.Metadata.Labels, want) ||
+		!maps.Equal(b.deployment.Spec.Selector.MatchLabels, want) || !maps.Equal(b.service.Spec.Selector, want) {
 		t.Errorf("labels and selectors must be exactly app: shop3")
 	}
 	if c.Image != "shop3:latest" || c.ImagePullPolicy != "IfNotPresent" {
@@ -250,17 +251,6 @@ func TestDeploy_BaseIsNonRootReadOnly(t *testing.T) {
 	if dockerfile, err := os.ReadFile("../../Dockerfile"); err != nil || !strings.Contains(string(dockerfile), "-u 10001 ") {
 		t.Errorf("the Dockerfile must create uid %d (err %v)", shopUID, err)
 	}
-}
-
-func mapsEqual(a, b map[string]string) bool {
-	return len(a) == len(b) && func() bool {
-		for k, v := range a {
-			if b[k] != v {
-				return false
-			}
-		}
-		return true
-	}()
 }
 
 var (
