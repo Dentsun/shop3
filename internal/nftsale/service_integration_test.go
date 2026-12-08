@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -292,6 +293,52 @@ func TestAdvance_ChainClockBehindValidAfterWaits(t *testing.T) {
 	}
 	if row := r.row(res.PaymentID); row.Status != "delivered" || r.chain.Transfers() != 1 {
 		t.Fatalf("row %+v", row)
+	}
+}
+
+// A gas price above the cap or a busy wallet holds the payment where it is, at settlement and at the mint, and the
+// reconciler reports no error for it; once the chain clears, the sale finishes.
+func TestSettle_ChainWaitsHoldThePaymentWithoutFailingIt(t *testing.T) {
+	for _, wait := range []error{nftsale.ErrGasAboveCap, nftsale.ErrWalletBusy} {
+		t.Run(wait.Error(), func(t *testing.T) {
+			r := newRig(t, 300*time.Millisecond)
+			var settleWait, mintWait atomic.Bool
+			settleWait.Store(true)
+			r.chain.OnSettle = func(context.Context, int, nftsale.SettleRequest) error {
+				if settleWait.Load() {
+					return wait
+				}
+				return nil
+			}
+			r.chain.OnMint = func(context.Context, int) error {
+				if mintWait.Load() {
+					return wait
+				}
+				return nil
+			}
+			res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+			if err != nil || res.State != nftsale.InProgress {
+				t.Fatalf("got %+v, %v", res, err)
+			}
+			if row := r.row(res.PaymentID); row.Status != "pending" || row.Order != "paid" {
+				t.Fatalf("at settlement: row %+v", row)
+			}
+			settleWait.Store(false)
+			mintWait.Store(true)
+			if err := r.newService(time.Second).Reconcile(context.Background()); err != nil {
+				t.Fatalf("a wait is not a reconcile error: %v", err)
+			}
+			if row := r.row(res.PaymentID); row.Status != "settled" || row.Order != "paid" {
+				t.Fatalf("at the mint: row %+v", row)
+			}
+			mintWait.Store(false)
+			if err := r.newService(time.Second).Reconcile(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if row := r.row(res.PaymentID); row.Status != "delivered" || r.chain.Transfers() != 1 || r.chain.Tokens() != 1 {
+				t.Fatalf("row %+v", row)
+			}
+		})
 	}
 }
 

@@ -32,6 +32,8 @@ const (
 	maxPurgeMinutes     = 24 * 60
 	defaultLogRange     = 100
 	maxLogRange         = 100_000
+	defaultMaxGasGwei   = 5
+	maxMaxGasGwei       = 10_000
 	maxMerchantNameLen  = 100
 	minPageKeyLen       = 32
 	// The development values env.example and Compose carry; a hosted start refuses each (ADR 0040).
@@ -89,6 +91,8 @@ type Config struct {
 	ChainRPCURL string
 	// ChainLogRange is the most blocks one eth_getLogs call spans: public nodes refuse wide ranges (Base's allows 200).
 	ChainLogRange uint64
+	// MaxGasGwei is the highest gas price, in whole gwei, the shop wallet pays; above it a payment waits (ADR 0047).
+	MaxGasGwei uint64
 	// TokenAddress is the USDC contract the shop is paid in, and WalletAddress the shop's own wallet that receives it.
 	TokenAddress  string
 	WalletAddress string
@@ -174,6 +178,14 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("SHOP3_CHAIN_LOG_RANGE must be a block count from 1 to %d, got %q", maxLogRange, raw)
 		}
 		cfg.ChainLogRange = n
+	}
+	cfg.MaxGasGwei = defaultMaxGasGwei
+	if raw := os.Getenv("SHOP3_MAX_GAS_GWEI"); raw != "" {
+		n, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil || n < 1 || n > maxMaxGasGwei {
+			return Config{}, fmt.Errorf("SHOP3_MAX_GAS_GWEI must be whole gwei from 1 to %d, got %q", maxMaxGasGwei, raw)
+		}
+		cfg.MaxGasGwei = n
 	}
 
 	if raw := os.Getenv("SHOP3_SHIP_DELAY"); raw != "" {
