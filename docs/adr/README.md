@@ -1,6 +1,6 @@
 # Architecture decisions
 
-Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Two are partly superseded, and each says which parts: 0029 by 0036 and 0037. Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo.
+Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Two are partly superseded, and each says which parts: 0006 by 0046 (its trigger) and 0029 by 0036 and 0037. Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo.
 
 Some ADRs name working files that are not in this repository: the design spec, `docs/plan.md`, `docs/deps.md`, `docs/environment.md`, `docs/decisions-pending.md` and `CLAUDE.md`. They are local files (ADRs 0002 and 0003), and each ADR stands without them.
 
@@ -12,7 +12,8 @@ Some ADRs name working files that are not in this repository: the design spec, `
 - 0004 Public repository, governance files first
 - 0005 Acceptance scenario and safety property IDs are public (amended by 0044)
 - 0044 Acceptance scenario IDs are local to the repository
-- 0006 CI runs only on release pull requests
+- 0006 CI runs only on release pull requests (trigger superseded by 0046)
+- 0046 CI runs a fast job on pull requests into `dev` (supersedes the trigger of 0006)
 - 0027 Search before writing a helper, and mark generated code
 - 0035 Agent loop speed: Docker once per stream, no minor-only fix cycles, opt-in task briefs (drizzle ADR 0068)
 
@@ -45,6 +46,7 @@ Some ADRs name working files that are not in this repository: the design spec, `
 - 0024 Settle, mint and the reconciler
 - 0025 The sample buyer, `make demo` and the log scan
 - 0026 The Base Sepolia smoke script, and bounded log lookups
+- 0047 Chain limits: a gas cap, an idle wallet, a mint retry cap and a bounded shutdown (closes gaps left open by 0026)
 - 0028 Hazards: what each test switch does
 - 0031 Hazards: the switches API and how they are wired
 - 0033 The page sits in front of the router, and the checkout contract test shares the rig's validator
@@ -65,6 +67,7 @@ Some ADRs name working files that are not in this repository: the design spec, `
 
 - 0040 Hosted mode, rate limits and the purge
 - 0041 The deploy contract for Drizzle's deploy script
+- 0045 Hosted NFT sales and the daily mint limits
 
 ## Adding one
 
