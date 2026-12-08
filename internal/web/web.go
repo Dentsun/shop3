@@ -10,9 +10,12 @@ import (
 	"errors"
 	"io/fs"
 	"log/slog"
+	"math"
 	"mime"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/a-h/templ"
 	"github.com/jackc/pgx/v5"
@@ -23,6 +26,7 @@ import (
 	"github.com/Dentsun/shop3/internal/db"
 	"github.com/Dentsun/shop3/internal/idempotency"
 	"github.com/Dentsun/shop3/internal/orders"
+	"github.com/Dentsun/shop3/internal/ratelimit"
 )
 
 // pagePolicy is every page's Content-Security-Policy: only the shop's own script, styles and fonts load, and forms
@@ -60,6 +64,10 @@ type Deps struct {
 	// AcquirerBase is where the card script tokenizes: "/mock-acquirer" on the shop's own origin, or network-sim's
 	// browser URL.
 	AcquirerBase string
+	// SessionLimit and AddressLimit throttle GET /bag/quote and POST /bag, /bag/remove and /bag/pay per page session
+	// and per client address (ADR 0040). Nil leaves that limit off. TrustProxy says where the address comes from.
+	SessionLimit, AddressLimit *ratelimit.Limiter
+	TrustProxy                 bool
 }
 
 // New returns the pages in front of d.API: `GET /`, `/shop`, `/products/{id}`, `/orders/{id}`, `/bag`, `/bag/quote`
@@ -72,10 +80,11 @@ func New(d Deps) http.Handler {
 	files := secure(http.StripPrefix("/static/", http.FileServerFS(assets)))
 	home, shop := secure(http.HandlerFunc(d.home)), secure(http.HandlerFunc(d.shop))
 	product, order := secure(http.HandlerFunc(d.product)), secure(http.HandlerFunc(d.order))
-	bag, quote := secure(http.HandlerFunc(d.bag)), secure(http.HandlerFunc(d.bagQuote))
+	bag, quote := secure(http.HandlerFunc(d.bag)), secure(d.limit(http.HandlerFunc(d.bagQuote)))
 	// CSRF is the standard library's cross-origin check plus the cookie's SameSite=Strict (ADR 0037); a refused
-	// request gets its 403 here and never reaches a handler.
-	posts := secure(http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+	// request gets its 403 here and never reaches a handler. The limit sits outside it, so a request over the limit
+	// is refused before anything reads a form or the database.
+	posts := secure(d.limit(http.NewCrossOriginProtection().Handler(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.URL.Path {
 		case "/bag":
 			d.bagAdd(w, r)
@@ -84,7 +93,7 @@ func New(d Deps) http.Handler {
 		default:
 			d.bagPay(w, r)
 		}
-	})))
+	}))))
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		read := r.Method == http.MethodGet || r.Method == http.MethodHead
 		switch {
@@ -107,6 +116,27 @@ func New(d Deps) http.Handler {
 		default:
 			d.API.ServeHTTP(w, r)
 		}
+	})
+}
+
+// limit answers 429 with Retry-After once the client address or the request's page session has used its bucket. A
+// request with no valid cookie counts against its address only. The page session is the verified cookie's, so a
+// forged cookie buys no bucket of its own.
+func (d Deps) limit(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		wait, ok := time.Duration(0), true
+		if d.AddressLimit != nil {
+			wait, ok = d.AddressLimit.Allow(ratelimit.ClientAddr(r, d.TrustProxy))
+		}
+		if id, has := d.pageID(r); ok && has && d.SessionLimit != nil {
+			wait, ok = d.SessionLimit.Allow(id)
+		}
+		if !ok {
+			w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+			http.Error(w, "Too many requests. Wait a moment and try again.", http.StatusTooManyRequests)
+			return
+		}
+		next.ServeHTTP(w, r)
 	})
 }
 
