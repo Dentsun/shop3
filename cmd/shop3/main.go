@@ -12,7 +12,6 @@ import (
 	"os/signal"
 	"strconv"
 	"strings"
-	"sync"
 	"syscall"
 	"time"
 
@@ -43,7 +42,8 @@ import (
 const (
 	shutdownTimeout          = 25 * time.Second // longer than nftsale.DefaultSettleBudget, so a purchase in flight finishes before the chain and pool close
 	telemetryShutdownTimeout = 5 * time.Second
-	reconcileEvery           = 5 * time.Second // short, so the default ship delay of 10 seconds is not stretched to 40
+	reconcilerShutdownWait   = 10 * time.Second // after the request drain; the deploy's grace period must cover both
+	reconcileEvery           = 5 * time.Second  // short, so the default ship delay of 10 seconds is not stretched to 40
 	startupTimeout           = 30 * time.Second
 	addressLimitFactor       = 5 // an address may spend five page sessions' worth a minute
 )
@@ -79,7 +79,23 @@ func run() error {
 	if err != nil {
 		return errors.New("database pool: invalid SHOP3_DATABASE_URL")
 	}
-	defer pool.Close()
+	// The reconcilers use the pool and the chain, so those close only after every reconciler has returned. One that
+	// outlasts the wait leaves both open and the process exits anyway: the chain is the record and the next start
+	// recovers (ADR 0047).
+	reconcileCtx, stopReconcilers := context.WithCancel(ctx)
+	loops := reconcilers{}
+	var chain *nftsale.EthChain
+	defer func() {
+		stopReconcilers()
+		if running := waitBounded(loops, reconcilerShutdownWait); len(running) > 0 {
+			slog.Error("reconcilers still running at shutdown: the chain client and the database pool are left open", "reconcilers", running)
+			return
+		}
+		if chain != nil {
+			chain.Close()
+		}
+		pool.Close()
+	}()
 
 	store := catalog.NewStore(pool)
 	seeded, err := prepareDatabase(ctx, pool, store)
@@ -112,16 +128,9 @@ func run() error {
 		PublicURL: cfg.PublicURL, ShipDelay: cfg.ShipDelay, FingerprintSecret: cfg.AcquirerAPIKey,
 	})
 
-	// Every reconciler is stopped and awaited before the deferred pool.Close runs.
-	reconcileCtx, stopReconcilers := context.WithCancel(ctx)
-	var reconcilers sync.WaitGroup
-	defer func() {
-		stopReconcilers()
-		reconcilers.Wait()
-	}()
-	reconcilers.Go(func() { payments.Run(reconcileCtx, reconcileEvery) })
+	loops.Go("payments", func() { payments.Run(reconcileCtx, reconcileEvery) })
 	if cfg.PurgeEvery > 0 {
-		reconcilers.Go(func() { purge.New(pool, clock.System{}).Run(reconcileCtx, cfg.PurgeEvery) })
+		loops.Go("purge", func() { purge.New(pool, clock.System{}).Run(reconcileCtx, cfg.PurgeEvery) })
 	}
 	// One address bucket serves the page routes and /mcp, so a client cannot spend one cap on each (ADR 0040). The
 	// state is this process's: one replica only.
@@ -144,18 +153,11 @@ func run() error {
 		if err != nil {
 			return err
 		}
-		chain, err := dialChain(ctx, cfg, terms)
-		if err != nil {
+		if chain, err = dialChain(ctx, cfg, terms); err != nil {
 			return err
 		}
-		// The reconcilers use the chain, so they stop before it closes.
-		defer func() {
-			stopReconcilers()
-			reconcilers.Wait()
-			chain.Close()
-		}()
 		sales := nftsale.NewService(pool, clock.System{}, chain, store, nftsale.Config{PublicURL: cfg.PublicURL, PayTo: terms.PayTo})
-		reconcilers.Go(func() { sales.Run(reconcileCtx, reconcileEvery) })
+		loops.Go("nft", func() { sales.Run(reconcileCtx, reconcileEvery) })
 		nfts = api.NewNFTs(store, x402.Verifier{Terms: terms, Clock: clock.System{}}, sales, cfg.PublicURL).WithFaults(hazards)
 		merchant.X402 = &api.X402Info{Network: terms.Network(), Asset: terms.Asset.Hex(), PayTo: terms.PayTo.Hex(), DeliverTo: true}
 		slog.Info("x402 terms loaded", "network", terms.Network(), "token", terms.Name, "version", terms.Version)
@@ -186,11 +188,49 @@ func run() error {
 		return err
 	case <-ctx.Done():
 	}
-	stop() // a second Ctrl-C during shutdown then kills the process
+	stop()            // a second Ctrl-C during shutdown then kills the process
+	stopReconcilers() // they wind down while requests drain; the deferred wait is bounded
 	slog.Info("shop3 shutting down")
 	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
 	return srv.Shutdown(shutdownCtx)
+}
+
+// reconcilers are the background loops by name, each with a channel closed when it returns.
+type reconcilers map[string]chan struct{}
+
+// Go starts run as the loop called name.
+func (r reconcilers) Go(name string, run func()) {
+	done := make(chan struct{})
+	r[name] = done
+	go func() {
+		defer close(done)
+		run()
+	}()
+}
+
+// waitBounded waits at most limit for every loop to return and names those still running, nil if none.
+func waitBounded(r reconcilers, limit time.Duration) []string {
+	deadline := time.NewTimer(limit)
+	defer deadline.Stop()
+	expired := false
+	var running []string
+	for name, done := range r {
+		if !expired {
+			select {
+			case <-done:
+				continue
+			case <-deadline.C:
+				expired = true
+			}
+		}
+		select {
+		case <-done:
+		default:
+			running = append(running, name)
+		}
+	}
+	return running
 }
 
 // dialChain connects the shop wallet to the chain. It refuses a key that is not the wallet's own, so a mismatch stops
