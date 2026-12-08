@@ -181,6 +181,7 @@ Only questions that are still open are listed here.
 ## 5. Risks
 
 - **The signed payment does not bind the delivery address.** `deliver_to` is not part of the signed authorization, so a request that carries it must travel over TLS.
+- **A stuck transaction pauses NFT sales.** The shop sends nothing while its wallet has a transaction in flight (ADR 0047), so one that never mines holds every NFT payment until a person replaces it at its nonce. The only signal is an error log after 10 minutes.
 - **One wallet, one process.** The nonce records, the rate limits and the reconciler's in-process claims assume one process. Scaling out needs a shared store and a shared limiter first.
 - **No stock levels.** Orders are not checked against inventory. Accepted for a demo.
 - **Live checks are by hand.** The checks that need Drizzle and Pour (ADRs 0030 and 0034) do not run in CI, so drift between the two sides is found by a person. The same holds for the acquirer contract copy: nothing compares it with Drizzle and Pour's file automatically (ADR 0043).
@@ -228,3 +229,4 @@ Domain terms (acquirer, bag, card token, checkout session, hazard, order, page s
 | 2026-12-07 | Docs refresh of the README and this file: the README restructured top-down with three diagrams; section 2 rewritten to the code (catalog and bag, hosted mode, deploy base, package layout, stack); the decision log extended to ADRs 0027 to 0042 with the statuses of 0029, 0036 and 0037 and the Proposed rows now Accepted; open questions reduced to those still open (acquirer copy drift, the B4 and B5 ID collision with Allowance). |
 | 2026-12-07 | Both of those settled: ADR 0043 (the acquirer contract copied again from Drizzle and Pour's, byte for byte) and ADR 0044 (acceptance IDs are local to the repository). |
 | 2026-12-08 | Sprint 6 decisions: ADR 0045 (hosted NFT sales and mint limits), ADR 0046 (a fast CI job on pull requests into `dev`; supersedes the trigger of ADR 0006) and ADR 0047 (chain limits). The code follows in the sprint 6 tasks. |
+| 2026-12-08 | Task S7.5 (chain limits, ADR 0047): `SHOP3_MAX_GAS_GWEI` (default 5) and an idle-wallet gate in the chain adapter's send, both waits that send nothing; Circle's FiatToken v2.2 `Error(string)` reverts mapped to the x402 codes; the stuck-transaction risk added. |
