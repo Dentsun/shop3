@@ -59,7 +59,7 @@ docker compose -f deploy/compose/compose.yml exec -T anvil cast send --unlocked 
 
 ## Base Sepolia
 
-`make smoke-testnet` (ADR 0011, ADR 0026) is run by hand, never in `make test-e2e` or CI. It deploys `ShopNFT` to Base Sepolia (chain 84532) from the shop's wallet, runs the shop against Circle's testnet USDC and has the sample buyer buy one NFT with a second wallet. It passes when the shop's USDC rose by the price, the NFT is at the buyer's address, and sending the same payment again returned the stored receipt.
+`make smoke-testnet` (ADR 0011, ADR 0026) is run by hand, never in `make test-e2e` or CI. It deploys `ShopNFT` to Base Sepolia (chain 84532) from the shop's wallet with `scripts/deploy-shopnft.sh` (the hosted deploy uses the same script; see the [Hosted NFT runbook](../deploy/k8s/shop3/README.md#hosted-nft-runbook)), runs the shop against Circle's testnet USDC and has the sample buyer buy one NFT with a second wallet. It passes when the shop's USDC rose by the price, the NFT is at the buyer's address, and sending the same payment again returned the stored receipt.
 
 Before you run it:
 
@@ -74,6 +74,7 @@ Before you run it:
 | `BUYER_WALLET_KEY` | The buyer's key |
 | `SHOP3_NFT_ADDRESS` | Optional: an earlier deployment to reuse, so a re-run spends no gas on a deploy |
 | `SHOP3_CHAIN_LOG_RANGE` | Optional: blocks per `eth_getLogs` call, 100 by default; lower it for a provider that allows fewer |
+| `SHOP3_MAX_GAS_GWEI` | Optional: the highest gas price the shop wallet pays, 5 gwei by default; above it the purchase waits |
 
 3. Stop any `make up` stack first: the script starts Postgres on `SHOP3_PG_PORT` (5434) and the shop on `SHOP3_HTTP_PORT` (8082), under its own Compose project, and removes both when it ends.
 

@@ -6,8 +6,11 @@ import (
 	"encoding/json"
 	"errors"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
+	"time"
 
 	"github.com/ethereum/go-ethereum/common"
 	"github.com/go-chi/chi/v5"
@@ -23,6 +26,8 @@ type Sales interface {
 	Purchase(ctx context.Context, in nftsale.Input) (nftsale.Result, error)
 	Repeat(ctx context.Context, in nftsale.Input) (nftsale.Result, error)
 	Metadata(ctx context.Context, tokenID string) (nftsale.Metadata, error)
+	// SoldOut reports whether today's sales in total are at the cap.
+	SoldOut(ctx context.Context) (bool, error)
 }
 
 // NFTs serves the x402-protected purchase route and the token metadata. The purchase route takes no
@@ -74,6 +79,9 @@ func (n *NFTs) purchase(w http.ResponseWriter, r *http.Request) {
 	resource := n.publicURL + "/v1/nfts/" + product.ID + "/purchase"
 	header := r.Header.Get(x402.HeaderSignature)
 	if header == "" {
+		if n.offerSoldOut(w, r) {
+			return
+		}
 		n.requirePayment(w, resource, product, "payment_required", missingPayment, "payment_required")
 		return
 	}
@@ -119,13 +127,16 @@ func (n *NFTs) answerRepeat(w http.ResponseWriter, r *http.Request, header strin
 	return true
 }
 
-// answer writes a sale as the reply. A delivered sale is 200 with the receipt. One still in progress is 202 and
-// carries PAYMENT-RESPONSE only once the payment has settled. A failed one is 402 with the reason, in the offer's
-// error field, the body and a PAYMENT-RESPONSE with success false.
+// answer writes a sale as the reply. A delivered sale is 200 with the receipt. One still in progress, or settled but
+// mint_failed, is 202 and carries PAYMENT-RESPONSE only once the payment has settled. A failed one is 402 with the
+// reason, in the offer's error field, the body and a PAYMENT-RESPONSE with success false.
 func (n *NFTs) answer(w http.ResponseWriter, r *http.Request, resource string, p catalog.Product, res nftsale.Result, err error) {
 	switch {
 	case errors.Is(err, nftsale.ErrPaymentUsed):
 		writeError(w, http.StatusConflict, x402.CodePaymentUsed, "this signed payment was already used for another purchase")
+		return
+	case errors.Is(err, nftsale.ErrSoldOut):
+		n.writeSoldOut(w)
 		return
 	case err != nil:
 		n.fail(w, r, err)
@@ -155,6 +166,29 @@ func (n *NFTs) answer(w http.ResponseWriter, r *http.Request, resource string, p
 			"order_id": res.OrderID, "payment_id": res.PaymentID, "status": res.Status, "permalink_url": res.PermalinkURL,
 		})
 	}
+}
+
+// offerSoldOut answers 409 in place of the offer when today's sales are at the cap, and reports whether it did. The
+// count takes no lock, so it only spares a buyer a signature; the sale itself has the final say. A failed count
+// serves the offer.
+func (n *NFTs) offerSoldOut(w http.ResponseWriter, r *http.Request) bool {
+	sold, err := n.sales.SoldOut(r.Context())
+	if err != nil {
+		slog.WarnContext(r.Context(), "nft sold-out check failed; serving the offer", "error", err)
+		return false
+	}
+	if sold {
+		n.writeSoldOut(w)
+	}
+	return sold
+}
+
+// writeSoldOut is the mint limits' 409, with Retry-After set to the seconds until the limits reset at UTC midnight.
+func (n *NFTs) writeSoldOut(w http.ResponseWriter) {
+	now := n.verifier.Clock.Now()
+	wait := nftsale.DayStart(now).Add(24 * time.Hour).Sub(now)
+	w.Header().Set("Retry-After", strconv.FormatInt(int64(math.Ceil(wait.Seconds())), 10))
+	writeError(w, http.StatusConflict, "sold_out_today", "sold out for today")
 }
 
 func (n *NFTs) setSettlement(w http.ResponseWriter, r *http.Request, s x402.Settlement) bool {

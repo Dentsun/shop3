@@ -7,6 +7,7 @@ import (
 	"errors"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -295,6 +296,52 @@ func TestAdvance_ChainClockBehindValidAfterWaits(t *testing.T) {
 	}
 }
 
+// A gas price above the cap or a busy wallet holds the payment where it is, at settlement and at the mint, and the
+// reconciler reports no error for it; once the chain clears, the sale finishes.
+func TestSettle_ChainWaitsHoldThePaymentWithoutFailingIt(t *testing.T) {
+	for _, wait := range []error{nftsale.ErrGasAboveCap, nftsale.ErrWalletBusy} {
+		t.Run(wait.Error(), func(t *testing.T) {
+			r := newRig(t, 300*time.Millisecond)
+			var settleWait, mintWait atomic.Bool
+			settleWait.Store(true)
+			r.chain.OnSettle = func(context.Context, int, nftsale.SettleRequest) error {
+				if settleWait.Load() {
+					return wait
+				}
+				return nil
+			}
+			r.chain.OnMint = func(context.Context, int) error {
+				if mintWait.Load() {
+					return wait
+				}
+				return nil
+			}
+			res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+			if err != nil || res.State != nftsale.InProgress {
+				t.Fatalf("got %+v, %v", res, err)
+			}
+			if row := r.row(res.PaymentID); row.Status != "pending" || row.Order != "paid" {
+				t.Fatalf("at settlement: row %+v", row)
+			}
+			settleWait.Store(false)
+			mintWait.Store(true)
+			if err := r.newService(time.Second).Reconcile(context.Background()); err != nil {
+				t.Fatalf("a wait is not a reconcile error: %v", err)
+			}
+			if row := r.row(res.PaymentID); row.Status != "settled" || row.Order != "paid" {
+				t.Fatalf("at the mint: row %+v", row)
+			}
+			mintWait.Store(false)
+			if err := r.newService(time.Second).Reconcile(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			if row := r.row(res.PaymentID); row.Status != "delivered" || r.chain.Transfers() != 1 || r.chain.Tokens() != 1 {
+				t.Fatalf("row %+v", row)
+			}
+		})
+	}
+}
+
 // Another process settled the payment while this one was failing it: the failure writes nothing, the order stays paid.
 func TestAdvance_FailingAPaymentAnotherProcessSettledCancelsNothing(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
@@ -407,6 +454,85 @@ func TestPurchase_MintTimeoutIsInProgressWithSettlement(t *testing.T) {
 	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
 	if err != nil || res.State != nftsale.InProgress || res.Status != "settled" || res.SettleTx == "" {
 		t.Fatalf("got %+v, %v", res, err)
+	}
+}
+
+// A payment whose unit fails is not tried again inside its backoff: 5 seconds, doubling to at most 5 minutes. The
+// chain turns unreadable after each mint, so no failure counts toward the mint cap and the payment stays open.
+func TestReconcile_BacksOffAfterAFailedUnit(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	r.chain.OnMint = func(context.Context, int) error { r.chain.ReadErr = errRPCDown; return errRPCDown }
+	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	if err != nil || res.Status != "settled" {
+		t.Fatalf("got %+v, %v", res, err)
+	}
+	svc := r.newService(time.Second)
+	reconcile := func() error {
+		r.chain.ReadErr = nil
+		return svc.Reconcile(context.Background())
+	}
+	if err := reconcile(); !errors.Is(err, errRPCDown) {
+		t.Fatalf("first unit: %v", err)
+	}
+	for _, wait := range []time.Duration{5 * time.Second, 10 * time.Second, 20 * time.Second, 40 * time.Second,
+		80 * time.Second, 160 * time.Second, 5 * time.Minute, 5 * time.Minute} {
+		mints := r.chain.MintCalls()
+		r.clock.Advance(wait - time.Microsecond)
+		if err := reconcile(); err != nil || r.chain.MintCalls() != mints {
+			t.Fatalf("inside a %s backoff: %v, %d mint calls, want %d", wait, err, r.chain.MintCalls(), mints)
+		}
+		r.clock.Advance(time.Microsecond)
+		if err := reconcile(); !errors.Is(err, errRPCDown) || r.chain.MintCalls() != mints+1 {
+			t.Fatalf("after a %s backoff: %v, %d mint calls, want %d", wait, err, r.chain.MintCalls(), mints+1)
+		}
+	}
+	if row := r.row(res.PaymentID); row.Status != "settled" || row.MintAttempts != 0 {
+		t.Fatalf("row %+v: an unreadable chain was counted", row)
+	}
+}
+
+// Run returns once its context ends, even while a unit waits on a chain call, and starts no further unit.
+func TestRun_StopsOnCancel(t *testing.T) {
+	r := newRig(t, 300*time.Millisecond)
+	r.chain.OnMint = func(context.Context, int) error { r.chain.ReadErr = errRPCDown; return errRPCDown }
+	for _, product := range []string{"stamp-01", "stamp-02"} {
+		r.chain.ReadErr = nil
+		if res, err := r.svc.Purchase(context.Background(), r.input(product, nil)); err != nil || res.Status != "settled" {
+			t.Fatalf("%s: got %+v, %v", product, res, err)
+		}
+	}
+	r.chain.ReadErr = nil
+	entered := make(chan struct{}, 1)
+	r.chain.OnMint = func(ctx context.Context, _ int) error {
+		select {
+		case entered <- struct{}{}:
+		default:
+		}
+		<-ctx.Done()
+		return ctx.Err()
+	}
+	mints := r.chain.MintCalls()
+	svc := r.newService(time.Second)
+	ctx, cancel := context.WithCancel(context.Background())
+	stopped := make(chan struct{})
+	go func() {
+		svc.Run(ctx, time.Hour)
+		close(stopped)
+	}()
+	<-entered
+	cancel()
+	select {
+	case <-stopped:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Run did not return after its context ended")
+	}
+	if got := r.chain.MintCalls(); got != mints+1 {
+		t.Fatalf("%d mint calls after the cancel, want %d: a second unit started", got, mints+1)
+	}
+	// A unit started after the cancel would fail and back its payment off; the untouched one is still due.
+	r.chain.OnMint = nil
+	if err := svc.Reconcile(context.Background()); err != nil || r.chain.MintCalls() != mints+2 {
+		t.Fatalf("after the cancel: %v, %d mint calls, want %d: the second payment was backed off", err, r.chain.MintCalls(), mints+2)
 	}
 }
 

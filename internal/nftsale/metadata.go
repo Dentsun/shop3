@@ -16,6 +16,9 @@ import (
 // ErrNoSuchToken means the token ID is malformed or the chain has no such token.
 var ErrNoSuchToken = errors.New("no such token")
 
+// MetadataCacheSize bounds how many tokens' products the metadata route remembers.
+const MetadataCacheSize = 4096
+
 var tokenIDPattern = regexp.MustCompile(`^[1-9][0-9]{0,18}$`)
 
 // Metadata is the ERC-721 token metadata the shop serves for a token.
@@ -32,15 +35,10 @@ func (s *Service) Metadata(ctx context.Context, tokenID string) (Metadata, error
 	if !tokenIDPattern.MatchString(tokenID) {
 		return Metadata{}, ErrNoSuchToken
 	}
-	id, _ := new(big.Int).SetString(tokenID, 10)
-	product, err := s.chain.ProductOf(ctx, id)
+	number, err := s.productNumber(ctx, tokenID)
 	if err != nil {
 		return Metadata{}, err
 	}
-	if product.Sign() == 0 || !product.IsUint64() || product.Uint64() > 99 {
-		return Metadata{}, ErrNoSuchToken
-	}
-	number := product.Uint64()
 	name, description := fmt.Sprintf("Receipt stamp %02d", number), "A Shop3 receipt stamp."
 	if p, err := s.products.Get(ctx, fmt.Sprintf("stamp-%02d", number)); err == nil {
 		name, description = p.Name, p.Description
@@ -48,6 +46,37 @@ func (s *Service) Metadata(ctx context.Context, tokenID string) (Metadata, error
 		return Metadata{}, fmt.Errorf("read product: %w", err)
 	}
 	return Metadata{Name: name, Description: description, Image: "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(drawStamp(number, name))}, nil
+}
+
+// productNumber is the product a token was minted for. A token's product never changes once minted, so a valid
+// answer is kept and a repeat request makes no RPC call (the public route would otherwise spend the RPC key on every
+// hit). Misses and errors are not kept: the token may be minted a moment later. One replica, so in process is enough.
+func (s *Service) productNumber(ctx context.Context, tokenID string) (uint64, error) {
+	s.stampsMu.Lock()
+	number, ok := s.stamps[tokenID]
+	s.stampsMu.Unlock()
+	if ok {
+		return number, nil
+	}
+	id, _ := new(big.Int).SetString(tokenID, 10)
+	product, err := s.chain.ProductOf(ctx, id)
+	if err != nil {
+		return 0, err
+	}
+	if product.Sign() == 0 || !product.IsUint64() || product.Uint64() > 99 {
+		return 0, ErrNoSuchToken
+	}
+	number = product.Uint64()
+	s.stampsMu.Lock()
+	if len(s.stamps) >= MetadataCacheSize {
+		for k := range s.stamps { // shortcut: evicts an arbitrary entry, upgrade to LRU if hit rates ever matter
+			delete(s.stamps, k)
+			break
+		}
+	}
+	s.stamps[tokenID] = number
+	s.stampsMu.Unlock()
+	return number, nil
 }
 
 func drawStamp(number uint64, name string) []byte {

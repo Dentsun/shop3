@@ -51,7 +51,7 @@ The three repos are testnet and portfolio work, with no production clients. Secu
 - One collection of 10 generated SVG tokens, priced in `_base` units (1 to 5 USDC).
 - `POST /v1/nfts/{id}/purchase` answers 402 with the terms (ADR 0017). A paid request carries `PAYMENT-SIGNATURE`: a signed EIP-3009 authorization. The shop checks it in a fixed order, records the payment with its order in one transaction, settles it on the chain, mints the token and answers with `PAYMENT-RESPONSE` and a receipt (ADR 0024).
 - A unique key on (payer, nonce) means a signed payment is accepted once. If settling and minting outlast 20 seconds, the reply is 202 and the reconciler finishes the sale.
-- The route is on when `SHOP3_CHAIN_RPC_URL` is set. The hosted deployment leaves it off.
+- The route is on when `SHOP3_CHAIN_RPC_URL` is set. The hosted base leaves the RPC URL and the wallet key to optional Secret keys, so the route stays off until the Secret carries the RPC URL.
 
 **MCP tools** (at `/mcp`, no login; ADR 0015): `search_products`, `get_product`, `create_checkout_session`, `update_checkout_session`, `get_checkout_session`, `get_order`. Paying is deliberately not a tool, so payment details never pass through a model.
 
@@ -61,7 +61,7 @@ The three repos are testnet and portfolio work, with no production clients. Secu
 
 **Pages and bag** (ADRs 0029, 0036, 0037, 0038). The front page, the shop grid, product and order pages, and the Bag page. The bag is the open checkout session of a page session (a signed cookie). On the Bag page the browser sends the card straight to the acquirer and the shop receives only the token. Every page POST takes a key and runs once. Cross-site POSTs are refused.
 
-**Hosted mode and deploy** (ADRs 0040, 0041). `SHOP3_ENV=hosted` makes the shop refuse to start on any development default. Its rate limits are in memory, so it runs as one replica. A purge job removes stale sessions and idempotency rows. `deploy/k8s/shop3` is a Kustomize base for Drizzle's deploy script. It refuses to run until an overlay sets its URLs and Secret.
+**Hosted mode and deploy** (ADRs 0040, 0041). `SHOP3_ENV=hosted` makes the shop refuse to start on any development default. Its rate limits are in memory, so it runs as one replica. A purge job removes stale sessions and idempotency rows. `deploy/k8s/shop3` is a Kustomize base for Drizzle's deploy script. It refuses to run until an overlay sets its URLs and chain addresses and the Secret exists.
 
 **Layout.**
 
@@ -86,7 +86,7 @@ The three repos are testnet and portfolio work, with no production clients. Secu
 | `internal/clock`, `internal/ids`, `internal/dbtest` | Clock, the one prefixed-ID helper, and a migrated test database |
 | `contracts/` | Foundry: `MockUSDC` and `ShopNFT` (ADR 0016) |
 | `examples/buyer` | The sample buyer, which imports no shop package (ADR 0025) |
-| `scripts/` | `smoke-testnet.sh` (by hand, Base Sepolia) and `live-card.sh` (a funded card for the live checks) |
+| `scripts/` | `deploy-shopnft.sh` (by hand: ShopNFT on Base Sepolia, owner check, funding figure), `smoke-testnet.sh` (by hand, Base Sepolia; calls the first), `chain.sh` (their shared Foundry-in-Docker helpers) and `live-card.sh` (a funded card for the live checks) |
 | `test/` | Contract, end-to-end, deploy and docs tests, and `test/ui` (Playwright) |
 | `deploy/` | `compose` (the local stack) and `k8s/shop3` (the hosted base) |
 
@@ -154,6 +154,7 @@ Status: **Accepted** (an ADR exists), **Decided** (settled in the private spec o
 | ADR 0045 | Hosted NFT sales: an empty `SHOP3_CHAIN_RPC_URL` keeps the route off, a set one turns every chain check on (https, a key that is not the published Anvil one, real addresses, no `REPLACE_ME`, not chain 31337); mint limits of 3 per payer and 50 in total per UTC day, counted over recorded payments that are not `failed` under an advisory lock in `record`, 409 `sold_out_today` at the cap, a repeat never refused; the metadata route caches positive results | Accepted (decided by Denton, 2026-12-07) | A counter table with a purge; requiring the NFT route in hosted; refusing a repeat at the cap; caching misses too; a rate limit instead of a cache | The shop wallet pays gas for every sale and the route is open to any x402 wallet | Medium |
 | ADR 0046 | CI runs `generated`, `lint` and `test` on pull requests into `dev` and `main`; `integration` and `e2e` run on pull requests into `main` and on dispatch; supersedes the trigger of ADR 0006 | Accepted (decided by Denton, 2026-12-07) | The whole suite on every pull request; release pull requests only; a nightly run | A workflow error or stale generated code should show before the release, and the fast job needs no Docker | Low |
 | ADR 0047 | Chain limits: a gas cap (`SHOP3_MAX_GAS_GWEI`, default 5) that makes a payment wait; a WalletIdle gate before any new send; a mint retry cap of 10 that ends `mint_failed` (settled, money kept, order `paid`, never `failed`); Circle's `Error(string)` reverts decoded; per-payment reconciler backoff; a bounded shutdown | Accepted (decided by Denton, 2026-12-07) | Failing a payment above the cap; queueing behind a stuck transaction or sending a duplicate; marking an unmintable payment `failed` or refunding it; a persisted backoff; an unbounded shutdown wait | A public chain spends real gas, and a settled payment is never undone by the shop | Medium: one migration (`mint_attempts`, `mint_failed`) |
+| ADR 0048 | A busy pool answers 503 `busy` with `Retry-After: 1`: the payment intent write's timeout and a 5 second bound on the gate wait in `Pay` return `orders.ErrBusy`; nothing is stored, so the same key retries; the Bag page shows the bag with a 503; other failures stay 500 | Accepted (decided by Denton, 2026-12-07; the Bag page's answer picked by Claude under his delegation, 2026-12-08) | Keep the 500; 429; reuse `acquirer_unavailable`; bound `Admit` for Ship too | A client must be able to tell a retryable wait from a fault | Low |
 | Merchants | The shop stands alone: it knows nothing about Allowance or agents | Decided | Build agent-specific hooks into the shop | Any buyer works; the shop is a realistic outside merchant | High |
 | Two payment paths | Goods by card, NFTs in USDC over x402 | Decided | Card only; crypto only | Exercises both of the ecosystem's payment paths | High |
 | Checkout shape | Card checkout follows the Agentic Commerce Protocol's shape | Accepted (ADR 0013: ACP 2026-04-17; flagged for review) | A custom API | Real agents already speak it | Medium |
@@ -181,6 +182,8 @@ Only questions that are still open are listed here.
 ## 5. Risks
 
 - **The signed payment does not bind the delivery address.** `deliver_to` is not part of the signed authorization, so a request that carries it must travel over TLS.
+- **A stuck transaction pauses NFT sales.** The shop sends nothing while its wallet has a transaction in flight (ADR 0047), so one that never mines holds every NFT payment until a person replaces it at its nonce. The only signal is an error log after 10 minutes.
+- **A paid NFT can end without a token.** A payment whose mint fails 10 counted times ends `mint_failed` (ADR 0047): the money is kept, the order stays `paid`, and the reconciler stops. A person mints it by hand, and one error log line is the only signal. The way back is to set the payment to `settled` with `mint_attempts = 0`: the reconciler mints it, or delivers the token already minted for it.
 - **One wallet, one process.** The nonce records, the rate limits and the reconciler's in-process claims assume one process. Scaling out needs a shared store and a shared limiter first.
 - **No stock levels.** Orders are not checked against inventory. Accepted for a demo.
 - **Live checks are by hand.** The checks that need Drizzle and Pour (ADRs 0030 and 0034) do not run in CI, so drift between the two sides is found by a person. The same holds for the acquirer contract copy: nothing compares it with Drizzle and Pour's file automatically (ADR 0043).
@@ -228,3 +231,7 @@ Domain terms (acquirer, bag, card token, checkout session, hazard, order, page s
 | 2026-12-07 | Docs refresh of the README and this file: the README restructured top-down with three diagrams; section 2 rewritten to the code (catalog and bag, hosted mode, deploy base, package layout, stack); the decision log extended to ADRs 0027 to 0042 with the statuses of 0029, 0036 and 0037 and the Proposed rows now Accepted; open questions reduced to those still open (acquirer copy drift, the B4 and B5 ID collision with Allowance). |
 | 2026-12-07 | Both of those settled: ADR 0043 (the acquirer contract copied again from Drizzle and Pour's, byte for byte) and ADR 0044 (acceptance IDs are local to the repository). |
 | 2026-12-08 | Sprint 6 decisions: ADR 0045 (hosted NFT sales and mint limits), ADR 0046 (a fast CI job on pull requests into `dev`; supersedes the trigger of ADR 0006) and ADR 0047 (chain limits). The code follows in the sprint 6 tasks. |
+| 2026-12-08 | Task S7.5 (chain limits, ADR 0047): `SHOP3_MAX_GAS_GWEI` (default 5) and an idle-wallet gate in the chain adapter's send, both waits that send nothing; Circle's FiatToken v2.2 `Error(string)` reverts mapped to the x402 codes; the stuck-transaction risk added. |
+| 2026-12-08 | Task S7.6 (mint retry cap, ADR 0047): migration 00011 (`payments.mint_attempts` and the `mint_failed` status); a failed mint counts only when no token exists and the wallet is idle, and the tenth ends the payment `mint_failed`, answered 202 with no receipt; the paid-without-token risk added. |
+| 2026-12-08 | Task S7.7 (reconciler backoff and a bounded shutdown, ADR 0047): the NFT reconciler skips a payment whose unit failed for 5 seconds, doubling to 5 minutes, until a success; `cmd/shop3` cancels the reconcilers before the request drain, waits at most 10 seconds for them, and closes the chain and the pool only after a clean wait. |
+| 2026-12-08 | Task S7.8 (busy pool): ADR 0048; complete and the Bag page answer 503 `busy` when the gate or the pool is full. |

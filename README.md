@@ -138,10 +138,10 @@ sequenceDiagram
     participant Chain as EVM chain
 
     Buyer->>Shop: POST /v1/nfts/stamp-01/purchase with no payment
-    Shop-->>Buyer: 402 with PAYMENT-REQUIRED offer
+    Shop-->>Buyer: 402 with PAYMENT-REQUIRED offer, or 409 sold_out_today at the daily cap
     Note over Buyer: signs an EIP-3009 authorization for the price to the shop wallet
     Buyer->>Shop: POST purchase with PAYMENT-SIGNATURE
-    Note over Shop: checks the payment, then records payment and order in one transaction
+    Note over Shop: checks the payment, then under the daily mint limits records payment and order in one transaction (409 sold_out_today at a cap)
     Shop->>Chain: transferWithAuthorization, USDC to the shop wallet
     Chain-->>Shop: settled
     Shop->>Chain: mint, ShopNFT token to the buyer
@@ -153,6 +153,7 @@ sequenceDiagram
 - The shop checks the payment in a fixed order: the header's shape and version, scheme, network, asset, recipient, value, validity window and signature. A failed check records nothing. The last step is the insert that makes (payer, nonce) unique, so a signed payment is accepted once.
 - If settling and minting are not done within 20 seconds, the reply is 202 and the reconciler finishes the sale. A repeat of the same payment returns the stored receipt byte for byte, and nothing is sent to the chain twice.
 - The shop pays gas from its own wallet and sends its transactions one at a time.
+- A gas price above `SHOP3_MAX_GAS_GWEI`, or a shop transaction still in flight, sends nothing: the purchase waits (202) and the reconciler sends once the chain clears. A transaction that never mines pauses NFT sales until a person replaces it at the same nonce; the shop logs it at error level after 10 minutes (ADR 0047).
 
 ### Checkout session states
 
@@ -259,6 +260,7 @@ Two error shapes:
 | Declined (51, 61, 57, 62, and 91 when the issuer never answered) | 200: the session, still `ready_for_payment`, a `payment_declined` message and `payment_result` (`approved: false`, `response_code`). The next try needs a new token and gets a new attempt |
 | The acquirer refused the token (spent, expired, wrong session or merchant, total over its maximum) | 200: the session, still open, with `payment_result` (`approved: false`, `error: "token_rejected"`) |
 | The acquirer did not answer | 503 `acquirer_unavailable` with `Retry-After: 1`. Nothing is stored; repeat the request with the same `Idempotency-Key` |
+| The shop is busy: no payment slot within 5 seconds, or no database connection for the payment intent within 10 | 503 `busy` with `Retry-After: 1`. Nothing is stored; repeat with the same `Idempotency-Key` (ADR 0048). The Bag page shows the bag again with a 503 |
 | Not `ready_for_payment` (completed, canceled, expired, not ready) | 409 with the session, and its `order` once it has completed |
 | `handler_id` is not `card_tokenized`, or the token is empty or over 512 characters | 400 |
 
@@ -378,11 +380,15 @@ The client signs an EIP-3009 authorization for `amount` to `payTo`, using the to
 | Not finished in 20 seconds | `202` with `order_id`, `payment_id`, `status` and `permalink_url`; `PAYMENT-RESPONSE` only once the payment has settled. The reconciler finishes it, and `GET /v1/orders/{id}` shows the token |
 | The same signed payment again, for the same product and address | The stored receipt, byte for byte, even after the authorization's window closed and when copies arrive together. The signature must still check out: a payer's address alone buys no receipt |
 | The same signed payment for another product or address | `409 payment_already_used` |
-| The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`. The payment is failed and its order canceled. A repeat gets the same `402` |
+| A new payment once the payer has bought `SHOP3_NFT_LIMIT_PER_ADDRESS` today, or the shop has sold `SHOP3_NFT_LIMIT_PER_DAY` today (UTC days) | `409 sold_out_today` with `Retry-After` set to the seconds until UTC midnight. Nothing is recorded or sent. A failed payment does not count, and a repeat of a recorded payment still gets its receipt |
+| Settled, but the mint failed 10 times | `202` with `status: "mint_failed"`, the `PAYMENT-RESPONSE` of the settlement and no receipt. The money is kept and the order stays `paid`; the reconciler stops, and a person mints it by hand (ADR 0047). Once the cause is fixed, the operator sets the payment back to `status = 'settled'` with `mint_attempts = 0`; the reconciler then mints it, or delivers the token already minted for it |
+| The chain refused the settlement (the payer is short, or the window closed first) | `402` with the reason, read from the token's custom error or from Circle's USDC revert string, (`insufficient_funds`, `invalid_transaction_state`, ...) in the offer's `error` field and the body, and a `PAYMENT-RESPONSE` with `success: false`. The payment is failed and its order canceled. A repeat gets the same `402` |
 
-A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open. It asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is not sent, and is failed only once the chain's own clock is past `validBefore`, because an earlier transaction may still mine. A used authorization counts as paid only if the transaction that used it moved the full price to the shop. One shop process runs per wallet: a second would only waste gas.
+The limits are counted over the recorded payments, inside the transaction that records a new one and under a Postgres advisory lock, so concurrent purchases cannot pass a cap together and a restart forgets nothing. The offer without a payment also answers `409 sold_out_today` once the day's total is at the cap; that check takes no lock and only spares the buyer a signature.
 
-`GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`). The product comes from the chain, and the image is an SVG of the stamp number and name inlined as a `data:` URI. An unknown or malformed token is 404.
+A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open. It asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is not sent, and is failed only once the chain's own clock is past `validBefore`, because an earlier transaction may still mine. A used authorization counts as paid only if the transaction that used it moved the full price to the shop. A failed mint counts toward the cap of 10 only when the NFT contract shows no token for the payment and the shop wallet has nothing in flight; a wait never counts. The tenth ends the payment `mint_failed` with one error-level log line naming the payment. One shop process runs per wallet: a second would only waste gas. A payment whose step fails (an RPC error, say) is skipped by the reconciler for 5 seconds, then 10, doubling to at most 5 minutes; a success ends the wait, a payment waiting on the chain does not start one, and a repeat request still tries at once. The wait is kept in memory, so a restart tries again at once (ADR 0047).
+
+`GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`). The product comes from the chain (`productOf`); a valid answer is cached in process, up to 4096 tokens, so a repeat request makes no RPC call. An unminted token and an RPC error are not cached, and the catalog name is read live. The cache does not survive a restart, which is fine for one replica. The image is an SVG of the stamp number and name inlined as a `data:` URI. An unknown or malformed token is 404.
 
 ### Test hazards
 
@@ -429,7 +435,10 @@ Configuration is by environment variable; [`env.example`](env.example) lists the
 | `SHOP3_WALLET_ADDRESS` | Anvil account 3 | The shop's own wallet, which receives the USDC |
 | `SHOP3_WALLET_KEY` | none | The private key of `SHOP3_WALLET_ADDRESS` (64 hex digits). Required with `SHOP3_CHAIN_RPC_URL`; the shop exits at start if it is not that wallet's key. Never printed |
 | `SHOP3_NFT_ADDRESS` | `0x057e...8544` | The ShopNFT contract the shop mints from |
+| `SHOP3_NFT_LIMIT_PER_ADDRESS` | `3` | NFT sales one payer may make each UTC day, 1 to 10000 |
+| `SHOP3_NFT_LIMIT_PER_DAY` | `50` | NFT sales in total each UTC day, 1 to 10000 |
 | `SHOP3_CHAIN_LOG_RANGE` | `100` | The most blocks one `eth_getLogs` call spans (1 to 100000); public RPCs limit it (Base's public RPC allows 200) |
+| `SHOP3_MAX_GAS_GWEI` | `5` | The highest gas price the shop wallet pays, in whole gwei (1 to 10000). Above it nothing is sent and the purchase waits (ADR 0047) |
 | `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes. Empty leaves them open; required when `SHOP3_ENV=hosted`. `/mcp` takes no key, only the address limit |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |
@@ -457,7 +466,14 @@ The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only
 - `SHOP3_PAGE_KEY`, `SHOP3_ACQUIRER_API_KEY` or `SHOP3_ADMIN_KEY` is the development value, or the acquirer key is unset;
 - `SHOP3_API_KEYS` or `SHOP3_ADMIN_KEY` is empty;
 - `SHOP3_ACQUIRER` is not `network-sim`, or `SHOP3_ACQUIRER_URL` or `SHOP3_ACQUIRER_BROWSER_URL` (which follows the first when unset) is not https;
-- `SHOP3_DATABASE_URL` logs in as the development user and password (`shop3:shop3`), or is unset.
+- `SHOP3_DATABASE_URL` logs in as the development user and password (`shop3:shop3`), or is unset;
+- any `SHOP3_` variable still holds the `REPLACE_ME` deploy placeholder, whether or not the NFT route is on.
+
+An empty `SHOP3_CHAIN_RPC_URL` is allowed and leaves the NFT purchase route off (ADR 0045). A set one turns it on, and the shop also exits when:
+
+- `SHOP3_CHAIN_RPC_URL` is not https, or reaches the local Anvil chain (ID 31337, checked once the token's terms are read at start);
+- `SHOP3_WALLET_KEY` is Anvil's published account 3 key;
+- `SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS` or `SHOP3_NFT_ADDRESS` is unset or the local chain's address.
 
 **Rate limits.** In memory, per page session and per client address, on `GET /bag/quote`, `POST /bag`, `POST /bag/remove` and `POST /bag/pay`. A page session is the signed cookie; with none, the address alone counts. A request over its limit gets `429` with `Retry-After` and is not stored, so the same key works once the window has passed. `/mcp` takes no key, so `create_checkout_session` and `update_checkout_session` draw on the same address bucket and answer a tool error when it is empty; the read tools are not limited. The state lives in one process, so the shop must run as **one replica**: two would each allow the full cap, and a restart starts the buckets full.
 
@@ -465,7 +481,9 @@ The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only
 
 **The purge** deletes checkout sessions that expired more than a day ago without completing (never one an order or a payment attempt names), page sessions left with no bag, idempotency rows older than a day and mock authorizations no order uses.
 
-**Deploying it.** [`deploy/k8s/shop3`](deploy/k8s/shop3/kustomization.yaml) is a Kustomize base (a Deployment, a Service and a ConfigMap) for Drizzle's deploy script. Its [README](deploy/k8s/shop3/README.md) is the contract: the image, the Secret `shop3-app` and its five keys, the `shop3` database, the three URLs an overlay must set, and the origin network-sim must allow (ADR 0041). The base refuses to run as it stands: its URLs are `REPLACE_ME` and its Secret is not there. It sets no chain variable, so the NFT purchase route is off in that deployment. The Compose stack in [`deploy/compose/compose.yml`](deploy/compose/compose.yml) runs the same image on one machine; the repo holds no reverse proxy config.
+**Stopping.** On `SIGTERM` the shop cancels its reconcilers, drains requests for up to 25 seconds, then waits at most 10 seconds for the reconcilers, logging any still running by name. It closes the chain client and the database pool only after a clean wait; otherwise it exits with them open, because the chain is the record and the next start finishes the work (ADR 0047). Last, it flushes telemetry for up to 5 seconds. The deploy's termination grace period must exceed those 40 seconds (25 + 10 + 5).
+
+**Deploying it.** [`deploy/k8s/shop3`](deploy/k8s/shop3/kustomization.yaml) is a Kustomize base (a Deployment, a Service and a ConfigMap) for Drizzle's deploy script. Its [README](deploy/k8s/shop3/README.md) is the contract: the image, the Secret `shop3-app` with its five keys and two optional chain keys, the `shop3` database, the three URLs and three chain addresses an overlay must set, and the origin network-sim must allow (ADR 0041). The base refuses to run as it stands: its URLs and addresses are `REPLACE_ME` and its Secret is not there. The Secret's chain keys (`SHOP3_CHAIN_RPC_URL`, `SHOP3_WALLET_KEY`) are optional: without the RPC URL the NFT purchase route is off in that deployment. Turning NFT sales on follows its [Hosted NFT runbook](deploy/k8s/shop3/README.md#hosted-nft-runbook): the shop wallet, `scripts/deploy-shopnft.sh` (which deploys ShopNFT with the hosted URL as its fixed base URI and prints the gas money the wallet needs), the buyer run, and what to do about a stuck transaction or a stuck mint. The Compose stack in [`deploy/compose/compose.yml`](deploy/compose/compose.yml) runs the same image on one machine; the repo holds no reverse proxy config.
 
 ## Tests and tools
 
@@ -484,7 +502,7 @@ The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only
 | `make image` | Builds the shop's image for the hosted deploy, tagged with the commit and `latest`. Pushes nothing |
 | `make deploy-check` | Renders `deploy/k8s/shop3` with `kubectl kustomize`, then runs the Go test that checks its files. That test alone also runs in `make test` |
 
-CI runs only on pull requests into `main` (ADR 0006): `make check-gen`, `make lint`, `make test` with the race detector, `make test-int` and `make test-e2e`. Each change is checked locally with the same targets.
+CI (ADR 0046) runs on pull requests into `dev` and `main`, and on manual dispatch. The fast jobs run everywhere: `make check-gen`, `make lint` and `make test` with the race detector. They need no Docker, so a pull request into `dev` gets its answer in minutes. The Docker jobs, `make test-int` and `make test-e2e`, run only on pull requests into `main` and on dispatch. Each change is still checked locally with all of these targets.
 
 **Browser tests.** [`test/ui`](test/ui/package.json) is a Node package with one dependency, `@playwright/test` 1.65.2, pinned exactly (ADR 0039). It tests what the handler tests cannot see: the content security policy as a browser enforces it, the layout, and the htmx swaps and polling. It is for tests only; the shop and its Dockerfile do not use it.
 
@@ -505,7 +523,7 @@ CI runs only on pull requests into `main` (ADR 0006): `make check-gen`, `make li
 | `DRIZZLE_CTL` | `drizzlectl` | The command that runs `drizzlectl`: a program and arguments split on spaces, run without a shell. Build it in Drizzle with `go build -o bin/drizzlectl.exe ./apps/drizzlectl/cmd/drizzlectl` |
 | `SHOP3_UI_SECRET_FILE` | unset | A file the test writes the issued card number to, owner-only, for the log scan |
 
-The card number never goes into a log line or an error message: failures are scrubbed of long digit runs. `make test-cross-app` creates the secret file, runs the journey, runs the Go log scan over the shop's Compose logs (`SHOP3_E2E_COMPOSE_PROJECT` names the project; the scan skips, with a message, when it is unset) and removes the file. Each run issues a new card and leaves a hold on network-sim and some rows on Drizzle, so use a stack you can throw away.
+The card number never goes into a log line or an error message: failures are scrubbed of long digit runs. `make test-cross-app` creates the secret file, runs the journey, runs the Go log scan over the shop's Compose logs (`SHOP3_E2E_COMPOSE_PROJECT` names the project and defaults to `shop3`, the `make up` stack) and removes the file. Each run issues a new card and leaves a hold on network-sim and some rows on Drizzle, so use a stack you can throw away.
 
 ## Repository
 

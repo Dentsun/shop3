@@ -41,6 +41,17 @@ type fakeSales struct {
 	err    error
 	// repeatErr is what Repeat answers when set; otherwise it answers like Purchase.
 	repeatErr error
+	// soldOut and soldOutErr are what SoldOut answers; soldOutCalls counts the asks.
+	soldOut      bool
+	soldOutErr   error
+	soldOutCalls int
+}
+
+func (f *fakeSales) SoldOut(context.Context) (bool, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.soldOutCalls++
+	return f.soldOut, f.soldOutErr
 }
 
 func (f *fakeSales) Purchase(_ context.Context, in nftsale.Input) (nftsale.Result, error) {
@@ -238,6 +249,37 @@ func TestPurchase_APaymentUsedForAnotherPurchaseIs409(t *testing.T) {
 	}
 }
 
+// soldOutToday checks the 409 a mint limit answers. nftNow is 08:00 UTC, 16 hours before the limits reset.
+func soldOutToday(t *testing.T, got *httptest.ResponseRecorder) {
+	t.Helper()
+	want := `{"error":"sold_out_today","message":"sold out for today"}`
+	if got.Code != http.StatusConflict || strings.TrimSpace(got.Body.String()) != want || got.Header().Get("Retry-After") != "57600" ||
+		got.Header().Get(x402.HeaderRequired) != "" || got.Header().Get(x402.HeaderResponse) != "" {
+		t.Fatalf("got %d %s %v", got.Code, got.Body, got.Header())
+	}
+}
+
+func TestMintLimit_SoldOutIs409WithRetryAfter(t *testing.T) {
+	soldOutToday(t, purchase(nftRouter(&fakeSales{err: nftsale.ErrSoldOut}), nftPath, "", signed(t, nil)))
+}
+
+func TestMintLimit_OfferAtTheDailyCapIs409(t *testing.T) {
+	soldOutToday(t, purchase(nftRouter(&fakeSales{soldOut: true}), nftPath, "", ""))
+	for name, sales := range map[string]*fakeSales{"below the cap": {}, "a failed count": {soldOutErr: errors.New("db down")}} {
+		if got := purchase(nftRouter(sales), nftPath, "", ""); got.Code != http.StatusPaymentRequired || got.Header().Get(x402.HeaderRequired) == "" {
+			t.Fatalf("%s: got %d %s", name, got.Code, got.Body)
+		}
+	}
+}
+
+// The offer's count is only a hint: a request that carries a payment goes to the sale, which decides.
+func TestMintLimit_APaidRequestSkipsTheOfferCheck(t *testing.T) {
+	sales := &fakeSales{soldOut: true, res: deliveredSale}
+	if got := purchase(nftRouter(sales), nftPath, "", signed(t, nil)); got.Code != http.StatusOK || sales.soldOutCalls != 0 {
+		t.Fatalf("got %d %s, %d offer checks", got.Code, got.Body, sales.soldOutCalls)
+	}
+}
+
 func decodeSettlement(t *testing.T, rec *httptest.ResponseRecorder) x402.Settlement {
 	t.Helper()
 	raw, err := base64.StdEncoding.DecodeString(rec.Header().Get(x402.HeaderResponse))
@@ -292,6 +334,21 @@ func TestPurchase_AnUnfinishedSaleIs202AndCarriesPaymentResponseOnlyOnceSettled(
 	got = purchase(nftRouter(&fakeSales{res: settled}), nftPath, "", signed(t, nil))
 	if got.Code != http.StatusAccepted || !decodeSettlement(t, got).Success {
 		t.Fatalf("got %d %v", got.Code, got.Header())
+	}
+}
+
+// A paid sale that cannot mint keeps its settlement and gets no receipt: the money moved, the token did not.
+func TestPurchase_AMintFailedSaleIs202WithTheSettlementAndNoReceipt(t *testing.T) {
+	stuck := deliveredSale
+	stuck.State, stuck.Status, stuck.TokenID, stuck.MintTx = nftsale.MintFailed, "mint_failed", "", ""
+	got := purchase(nftRouter(&fakeSales{res: stuck}), nftPath, "", signed(t, nil))
+	if got.Code != http.StatusAccepted || !decodeSettlement(t, got).Success {
+		t.Fatalf("got %d %v", got.Code, got.Header())
+	}
+	var body map[string]string
+	_ = json.Unmarshal(got.Body.Bytes(), &body)
+	if body["status"] != "mint_failed" || body["payment_id"] != deliveredSale.PaymentID || body["token_id"] != "" || body["mint_tx"] != "" {
+		t.Fatalf("body %s", got.Body)
 	}
 }
 

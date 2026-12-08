@@ -5,6 +5,7 @@ import (
 	"crypto/ecdsa"
 	"errors"
 	"fmt"
+	"log/slog"
 	"math/big"
 	"strings"
 	"time"
@@ -32,6 +33,15 @@ type SettleRequest struct {
 type Revert struct{ Reason string }
 
 func (r *Revert) Error() string { return "transaction reverted: " + r.Reason }
+
+var (
+	// ErrGasAboveCap means the suggested gas price is above the shop's cap: nothing was sent and the payment waits
+	// for the price to fall (ADR 0047).
+	ErrGasAboveCap = fmt.Errorf("gas price above the cap: %w", errWaiting)
+	// ErrWalletBusy means the shop wallet has a transaction in flight: nothing was sent, because a new one would queue
+	// behind it. A stuck one is replaced by hand at its nonce (ADR 0047).
+	ErrWalletBusy = fmt.Errorf("shop wallet has a transaction in flight: %w", errWaiting)
+)
 
 // Chain is what the sale needs from the chain. Every method honours ctx. Calls that send a transaction wait for
 // its receipt (one confirmation). An error that is not a *Revert leaves the outcome unknown.
@@ -86,6 +96,9 @@ const (
 const (
 	receiptPoll      = 100 * time.Millisecond
 	gasLimitHeadroom = 120 // percent of the estimate
+	gwei             = 1_000_000_000
+	// stuckAlarm is how long the wallet may stay busy before the shop logs it at error level, once.
+	stuckAlarm = 10 * time.Minute
 )
 
 var (
@@ -99,6 +112,19 @@ var (
 		errorID(tokenABI, "AuthorizationNotYetValid"): x402.CodeValidAfter,
 		errorID(tokenABI, "InvalidSignature"):         x402.CodeSignature,
 		errorID(tokenABI, "InvalidRecipient"):         x402.CodeRecipient,
+	}
+
+	// The same for the require strings of Circle's FiatToken v2.2 (EIP3009, ECRecover and the ERC-20 transfer), which
+	// reverts with Error(string), not custom errors.
+	revertStrings = map[string]string{
+		"FiatTokenV2: authorization is not yet valid": x402.CodeValidAfter,
+		"FiatTokenV2: authorization is expired":       x402.CodeValidBefore,
+		"FiatTokenV2: invalid signature":              x402.CodeSignature,
+		"ECRecover: invalid signature":                x402.CodeSignature,
+		"ECRecover: invalid signature 's' value":      x402.CodeSignature,
+		"ECRecover: invalid signature 'v' value":      x402.CodeSignature,
+		"ECRecover: invalid signature length":         x402.CodeSignature,
+		"ERC20: transfer amount exceeds balance":      x402.CodeInsufficientFunds,
 	}
 )
 
@@ -130,16 +156,26 @@ type EthChain struct {
 	seq     chan struct{}
 	// logRange is the most blocks one eth_getLogs call may span; public nodes refuse wide ranges.
 	logRange uint64
+	// maxGasPrice is the gas price cap in wei.
+	maxGasPrice *big.Int
+	now         func() time.Time
+	// busySince and busyLogged track a wallet that stays busy; the sequencer guards them.
+	busySince  time.Time
+	busyLogged bool
 }
 
 // logLookback is how far back the reconciler looks for a payment's or a mint's log: about five and a half hours on
 // Base Sepolia (ADR 0026).
 const logLookback = 10_000
 
-// DialChain connects to the chain at rpcURL. Errors never include the URL, which may carry an API key.
-func DialChain(ctx context.Context, rpcURL string, key *ecdsa.PrivateKey, chainID int64, token, nft common.Address, logRange uint64) (*EthChain, error) {
+// DialChain connects to the chain at rpcURL. maxGasGwei caps the gas price the wallet pays. Errors never include the
+// URL, which may carry an API key.
+func DialChain(ctx context.Context, rpcURL string, key *ecdsa.PrivateKey, chainID int64, token, nft common.Address, logRange, maxGasGwei uint64) (*EthChain, error) {
 	if logRange == 0 {
 		return nil, errors.New("nftsale: log range must be at least 1")
+	}
+	if maxGasGwei == 0 {
+		return nil, errors.New("nftsale: gas cap must be at least 1 gwei")
 	}
 	client, err := ethclient.DialContext(ctx, rpcURL)
 	if err != nil {
@@ -148,6 +184,7 @@ func DialChain(ctx context.Context, rpcURL string, key *ecdsa.PrivateKey, chainI
 	return &EthChain{
 		client: client, key: key, wallet: crypto.PubkeyToAddress(key.PublicKey), chainID: big.NewInt(chainID),
 		token: token, nft: nft, seq: make(chan struct{}, 1), logRange: logRange,
+		maxGasPrice: new(big.Int).Mul(new(big.Int).SetUint64(maxGasGwei), big.NewInt(gwei)), now: time.Now,
 	}, nil
 }
 
@@ -199,15 +236,19 @@ func (c *EthChain) HeadTime(ctx context.Context) (time.Time, error) {
 
 // WalletIdle implements Chain.
 func (c *EthChain) WalletIdle(ctx context.Context) (bool, error) {
-	pending, err := c.client.PendingNonceAt(ctx, c.wallet)
-	if err != nil {
-		return false, scrub("pending nonce", err)
+	pending, mined, err := c.nonces(ctx)
+	return err == nil && pending == mined, err
+}
+
+// nonces reads the wallet's next nonce counting transactions in flight, and its next mined nonce.
+func (c *EthChain) nonces(ctx context.Context) (pending, mined uint64, err error) {
+	if pending, err = c.client.PendingNonceAt(ctx, c.wallet); err != nil {
+		return 0, 0, scrub("pending nonce", err)
 	}
-	mined, err := c.client.NonceAt(ctx, c.wallet, nil)
-	if err != nil {
-		return false, scrub("nonce", err)
+	if mined, err = c.client.NonceAt(ctx, c.wallet, nil); err != nil {
+		return 0, 0, scrub("nonce", err)
 	}
-	return pending == mined, nil
+	return pending, mined, nil
 }
 
 // logWindows splits the last lookback blocks up to head into windows of at most size blocks, newest first.
@@ -356,14 +397,24 @@ func (c *EthChain) lock(ctx context.Context) (unlock func(), err error) {
 	}
 }
 
-// send signs and sends one transaction from the shop wallet and waits for its receipt. The gas estimate is the
-// simulation: a revert there is a *Revert and nothing is sent. A receipt with status 0 is a *Revert too.
+// send signs and sends one transaction from the shop wallet and waits for its receipt. A wallet with a transaction
+// still in flight sends nothing (ErrWalletBusy). The gas estimate is the simulation: a revert there is a *Revert and
+// nothing is sent. A gas price above the cap sends nothing (ErrGasAboveCap). A receipt with status 0 is a *Revert too.
 func (c *EthChain) send(ctx context.Context, op string, to common.Address, data []byte) (*types.Receipt, error) {
 	unlock, err := c.lock(ctx)
 	if err != nil {
 		return nil, scrub(op, err)
 	}
 	defer unlock()
+	nonce, mined, err := c.nonces(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if nonce != mined {
+		c.noteBusy(ctx, nonce, mined)
+		return nil, ErrWalletBusy
+	}
+	c.busySince, c.busyLogged = time.Time{}, false
 	msg := ethereum.CallMsg{From: c.wallet, To: &to, Data: data}
 	gas, err := c.client.EstimateGas(ctx, msg)
 	if err != nil {
@@ -372,13 +423,12 @@ func (c *EthChain) send(ctx context.Context, op string, to common.Address, data 
 		}
 		return nil, scrub(op, err)
 	}
-	nonce, err := c.client.PendingNonceAt(ctx, c.wallet)
-	if err != nil {
-		return nil, scrub(op, err)
-	}
 	price, err := c.client.SuggestGasPrice(ctx)
 	if err != nil {
 		return nil, scrub(op, err)
+	}
+	if price.Cmp(c.maxGasPrice) > 0 {
+		return nil, ErrGasAboveCap
 	}
 	tx, err := types.SignTx(types.NewTx(&types.LegacyTx{
 		Nonce: nonce, GasPrice: price, Gas: gas * gasLimitHeadroom / 100, To: &to, Data: data,
@@ -397,6 +447,20 @@ func (c *EthChain) send(ctx context.Context, op string, to common.Address, data 
 		return nil, c.replay(ctx, msg, receipt)
 	}
 	return receipt, nil
+}
+
+// noteBusy logs once at error level when the wallet has been busy for stuckAlarm: a transaction that never mines
+// pauses every NFT sale until a person replaces it at its nonce. The caller holds the sequencer.
+func (c *EthChain) noteBusy(ctx context.Context, pending, mined uint64) {
+	now := c.now()
+	if c.busySince.IsZero() {
+		c.busySince = now
+	}
+	if !c.busyLogged && now.Sub(c.busySince) >= stuckAlarm {
+		c.busyLogged = true
+		slog.ErrorContext(ctx, "shop wallet transaction stuck: NFT sales wait until it is replaced by hand at its nonce",
+			"wallet", c.wallet.Hex(), "mined_nonce", mined, "pending_nonce", pending, "busy_for", now.Sub(c.busySince).String())
+	}
 }
 
 func (c *EthChain) waitReceipt(ctx context.Context, op string, hash common.Hash) (*types.Receipt, error) {
@@ -427,8 +491,9 @@ func (c *EthChain) replay(ctx context.Context, msg ethereum.CallMsg, receipt *ty
 	return &Revert{Reason: x402.CodeInvalidTransactionState}
 }
 
-// revertOf reads a node's answer to a simulated call. A revert carries data (a custom error's 4-byte selector) or
-// says so in its message; any other failure is not a revert, and nil is returned for it.
+// revertOf reads a node's answer to a simulated call. A revert carries data (a custom error's 4-byte selector, or
+// Error(string) with its reason) or says so in its message; any other failure is not a revert, and nil is returned
+// for it.
 func revertOf(err error) *Revert {
 	var de rpc.DataError
 	if err == nil || !errors.As(err, &de) {
@@ -446,6 +511,11 @@ func revertOf(err error) *Revert {
 	copy(selector[:], raw)
 	if reason, ok := revertReasons[selector]; ok {
 		return &Revert{Reason: reason}
+	}
+	if msg, err := abi.UnpackRevert(raw); err == nil {
+		if reason, ok := revertStrings[msg]; ok {
+			return &Revert{Reason: reason}
+		}
 	}
 	return &Revert{Reason: x402.CodeInvalidTransactionState}
 }

@@ -3,6 +3,7 @@ package api
 import (
 	"errors"
 	"fmt"
+	"log/slog"
 	"net/http"
 
 	"github.com/Dentsun/shop3/internal/checkout"
@@ -52,6 +53,13 @@ func (c *Checkout) CompleteCheckoutSession(w http.ResponseWriter, r *http.Reques
 	}
 	reply, replayed, err := c.payments.Pay(r.Context(), c.keys, caller(r), r.Method+" "+r.URL.Path, p.IdempotencyKey,
 		orders.CompleteInput{SessionID: id, Token: token}, c.completeReply)
+	if errors.Is(err, orders.ErrBusy) {
+		slog.WarnContext(r.Context(), "complete answered busy", "error", err)
+		writeACPError(w, http.StatusServiceUnavailable, Error{ // writeReply adds Retry-After to every 503
+			Type: ServiceUnavailable, Code: "busy", Message: "the shop is busy; repeat the request with the same Idempotency-Key",
+		})
+		return
+	}
 	if claimed(w, r, p.IdempotencyKey, err, acpRefusals) {
 		writeReply(w, reply, replayed)
 	}

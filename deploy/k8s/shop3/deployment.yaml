@@ -1,5 +1,6 @@
 # One replica: the rate limiter's buckets live in the process (ADR 0040). The Secret shop3-app is not defined here;
-# every key is required, so the pod does not start without it. The shop migrates its own database at start (ADR 0018).
+# five keys are required, so the pod does not start without it; the two chain keys are optional.
+# The shop migrates its own database at start (ADR 0018).
 apiVersion: apps/v1
 kind: Deployment
 metadata:
@@ -14,6 +15,9 @@ spec:
       labels:
         app: shop3
     spec:
+      # The shop's shutdown budget is 25 s to drain requests, up to 10 s for the reconcilers and 5 s to close up
+      # (ADR 0047): 40 s, plus 5 s of margin.
+      terminationGracePeriodSeconds: 45
       enableServiceLinks: false
       securityContext:
         runAsNonRoot: true
@@ -53,6 +57,19 @@ spec:
                 secretKeyRef:
                   name: shop3-app
                   key: SHOP3_ACQUIRER_API_KEY
+            # Optional: without the RPC URL the NFT purchase route is off. It can carry a provider key, so it is a Secret.
+            - name: SHOP3_CHAIN_RPC_URL
+              valueFrom:
+                secretKeyRef:
+                  name: shop3-app
+                  key: SHOP3_CHAIN_RPC_URL
+                  optional: true
+            - name: SHOP3_WALLET_KEY
+              valueFrom:
+                secretKeyRef:
+                  name: shop3-app
+                  key: SHOP3_WALLET_KEY
+                  optional: true
           ports:
             - containerPort: 8082
           securityContext:
