@@ -55,6 +55,7 @@ Read this index first, then open only the ADRs your task depends on. Every ADR h
 - 0037 The bag, the page session and CSRF
 - 0038 Card entry on the Bag page: the browser tokenizes at the acquirer
 - 0039 Playwright for the shop's UI tests
+- 0042 CI installs the pinned Playwright browser (settles the CI question left open in 0039)
 
 ## Adding one
 

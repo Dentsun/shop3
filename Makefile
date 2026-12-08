@@ -90,9 +90,10 @@ demo: up
 	@echo "The stack is still running: make down stops it."
 
 # The browser tests of the shop's pages (ADR 0039) against a stack that is already up: `make up`, then this. The browser
-# is the Chromium already installed for the pinned Playwright; nothing here downloads one. PW_HEADED=1 shows the window.
+# is the Chromium already installed for the pinned Playwright. PW_HEADED=1 shows the window.
+# CI (GitHub sets CI=true) installs the pinned Chromium; a local run never downloads one (ADRs 0039, 0042).
 test-ui:
-	cd test/ui && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci && npx playwright test --project=local --project=unit
+	cd test/ui && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci && $(if $(CI),npx playwright install --with-deps chromium && ,)npx playwright test --project=local --project=unit
 
 # By hand (ADR 0039, test/ui/README.md): the cross-app purchase journey against a running Drizzle stack and a shop on
 # network-sim. The issued card goes to an owner-only file that the P4 scan reads once the journey is over and that is
