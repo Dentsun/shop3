@@ -41,8 +41,9 @@ type fakeSales struct {
 	err    error
 	// repeatErr is what Repeat answers when set; otherwise it answers like Purchase.
 	repeatErr error
-	// soldOut is what SoldOut answers; soldOutCalls counts the asks.
+	// soldOut and soldOutErr are what SoldOut answers; soldOutCalls counts the asks.
 	soldOut      bool
+	soldOutErr   error
 	soldOutCalls int
 }
 
@@ -50,7 +51,7 @@ func (f *fakeSales) SoldOut(context.Context) (bool, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	f.soldOutCalls++
-	return f.soldOut, nil
+	return f.soldOut, f.soldOutErr
 }
 
 func (f *fakeSales) Purchase(_ context.Context, in nftsale.Input) (nftsale.Result, error) {
@@ -264,9 +265,10 @@ func TestMintLimit_SoldOutIs409WithRetryAfter(t *testing.T) {
 
 func TestMintLimit_OfferAtTheDailyCapIs409(t *testing.T) {
 	soldOutToday(t, purchase(nftRouter(&fakeSales{soldOut: true}), nftPath, "", ""))
-	got := purchase(nftRouter(&fakeSales{}), nftPath, "", "")
-	if got.Code != http.StatusPaymentRequired {
-		t.Fatalf("below the cap: got %d %s", got.Code, got.Body)
+	for name, sales := range map[string]*fakeSales{"below the cap": {}, "a failed count": {soldOutErr: errors.New("db down")}} {
+		if got := purchase(nftRouter(sales), nftPath, "", ""); got.Code != http.StatusPaymentRequired || got.Header().Get(x402.HeaderRequired) == "" {
+			t.Fatalf("%s: got %d %s", name, got.Code, got.Body)
+		}
 	}
 }
 
