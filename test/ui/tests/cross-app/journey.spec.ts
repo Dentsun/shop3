@@ -6,7 +6,7 @@ import { ctl, expiryForForm, parseCloseDay, parseFields, recordsOf, writeSecretF
 // The cross-app purchase journey: a person signs up at Drizzle, gets a card, buys from Shop3 with it, and the purchase
 // shows on Drizzle's dashboard as a hold and then, after close-day, as a cleared and settled posting. Neither repo's own
 // suite can show this: each one fakes the other side. Run it against a Drizzle stack (services, chain) and a Shop3 with
-// SHOP3_ACQUIRER=network-sim; see test/ui/README.md.
+// SHOP3_ACQUIRER=network-sim; see "Tests and tools" in the root README.md.
 
 const dashboardURL = (process.env.DRIZZLE_DASHBOARD_URL ?? 'http://localhost:8092').replace(/\/$/, '');
 // The browser-facing base of network-sim, where the shop's Bag page posts its card to be tokenized and where the clearing

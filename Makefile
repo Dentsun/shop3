@@ -95,10 +95,10 @@ demo: up
 test-ui:
 	cd test/ui && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci && $(if $(CI),npx playwright install --with-deps chromium && ,)npx playwright test --project=local --project=unit
 
-# By hand (ADR 0039, test/ui/README.md): the cross-app purchase journey against a running Drizzle stack and a shop on
+# By hand (ADR 0039, README.md "Tests and tools"): the cross-app purchase journey against a running Drizzle stack and a shop on
 # network-sim. The issued card goes to an owner-only file that the P4 scan reads once the journey is over and that is
 # removed afterwards. The scan reads the shop's Compose logs when SHOP3_E2E_COMPOSE_PROJECT names the project; without
-# it the scan skips and says so. Needs DRIZZLE_CTL and the other variables in test/ui/README.md.
+# it the scan skips and says so. Needs DRIZZLE_CTL and the other variables in that README section.
 test-cross-app:
 	@set -e; root=$$(pwd -W 2>/dev/null || pwd); secret="$$root/test/ui/.issued-card"; 	trap 'rm -f "$$secret"' EXIT; : > "$$secret"; chmod 600 "$$secret"; 	export SHOP3_CROSS_APP=1 SHOP3_UI_SECRET_FILE="$$secret"; 	status=0; 	(cd test/ui && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci && npx playwright test --project=cross-app) || status=$$?; 	if [ -s "$$secret" ]; then go test -tags e2e -count=1 -v -run 'TestP4_CrossAppRun' ./test/e2e/... || status=$$?; fi; 	exit $$status
 
