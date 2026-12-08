@@ -41,6 +41,8 @@ type Fake struct {
 	HeadClock func() time.Time
 	// WalletBusy makes WalletIdle report a transaction in flight.
 	WalletBusy bool
+	// OnWalletIdle runs at the start of every WalletIdle call; it may call MarkMinted to play a mint that mined meanwhile.
+	OnWalletIdle func()
 
 	mu       sync.Mutex
 	used     map[authKey]transfer
@@ -137,6 +139,12 @@ func (f *Fake) HeadTime(context.Context) (time.Time, error) {
 
 // WalletIdle implements nftsale.Chain.
 func (f *Fake) WalletIdle(context.Context) (bool, error) {
+	f.mu.Lock()
+	hook := f.OnWalletIdle
+	f.mu.Unlock()
+	if hook != nil {
+		hook()
+	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	return !f.WalletBusy, f.ReadErr

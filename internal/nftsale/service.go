@@ -486,7 +486,7 @@ func (s *Service) deliver(ctx context.Context, p db.Payment) error {
 				return err
 			}
 			if token.Sign() == 0 {
-				return s.mintFailed(ctx, p, err)
+				return s.countFailedMint(ctx, p, paymentID, err)
 			}
 			if mintTx, err = s.chain.MintedTx(ctx, paymentID); err != nil {
 				return err
@@ -500,15 +500,20 @@ func (s *Service) deliver(ctx context.Context, p db.Payment) error {
 	return s.markDelivered(ctx, p, token, mintTx)
 }
 
-// mintFailed counts a failed mint, but only one known not to have happened: not a wait, not one cut short by the
+// countFailedMint counts a failed mint, but only one known not to have happened: not a wait, not one cut short by the
 // deadline, and none while a transaction of ours is still in flight. The attempt that reaches the cap ends the payment
 // mint_failed; it settled, so it is never failed.
-func (s *Service) mintFailed(ctx context.Context, p db.Payment, mintErr error) error {
+func (s *Service) countFailedMint(ctx context.Context, p db.Payment, paymentID [32]byte, mintErr error) error {
 	if errors.Is(mintErr, errWaiting) || ctx.Err() != nil {
 		return mintErr
 	}
 	idle, err := s.chain.WalletIdle(ctx)
 	if err != nil || !idle {
+		return mintErr
+	}
+	// A mint still pending at the first read may have mined since; only once the wallet is idle is a zero read final.
+	token, err := s.chain.TokenOfPayment(ctx, paymentID)
+	if err != nil || token.Sign() != 0 {
 		return mintErr
 	}
 	status, err := db.New(s.pool).CountFailedMint(ctx, db.CountFailedMintParams{ID: p.ID, Cap: mintAttemptCap, Now: s.clock.Now()})

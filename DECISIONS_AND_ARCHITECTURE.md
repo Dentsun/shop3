@@ -181,7 +181,7 @@ Only questions that are still open are listed here.
 ## 5. Risks
 
 - **The signed payment does not bind the delivery address.** `deliver_to` is not part of the signed authorization, so a request that carries it must travel over TLS.
-- **A paid NFT can end without a token.** A payment whose mint fails 10 counted times ends `mint_failed` (ADR 0047): the money is kept, the order stays `paid`, and the reconciler stops. A person mints it by hand, and one error log line is the only signal.
+- **A paid NFT can end without a token.** A payment whose mint fails 10 counted times ends `mint_failed` (ADR 0047): the money is kept, the order stays `paid`, and the reconciler stops. A person mints it by hand, and one error log line is the only signal. The way back is to set the payment to `settled` with `mint_attempts = 0`: the reconciler mints it, or delivers the token already minted for it.
 - **One wallet, one process.** The nonce records, the rate limits and the reconciler's in-process claims assume one process. Scaling out needs a shared store and a shared limiter first.
 - **No stock levels.** Orders are not checked against inventory. Accepted for a demo.
 - **Live checks are by hand.** The checks that need Drizzle and Pour (ADRs 0030 and 0034) do not run in CI, so drift between the two sides is found by a person. The same holds for the acquirer contract copy: nothing compares it with Drizzle and Pour's file automatically (ADR 0043).

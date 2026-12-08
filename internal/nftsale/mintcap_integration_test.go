@@ -3,10 +3,16 @@
 package nftsale_test
 
 import (
+	"bytes"
 	"context"
+	"encoding/json"
 	"fmt"
+	"log/slog"
+	"strings"
 	"testing"
 	"time"
+
+	"github.com/ethereum/go-ethereum/common"
 
 	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/x402"
@@ -27,6 +33,10 @@ func TestDeliver_CapsMintAttemptsAtTen(t *testing.T) {
 	r := newRig(t, 20*time.Second)
 	r.chain.OnMint = func(context.Context, int) error { return errRPCDown }
 	in := r.input("stamp-01", nil)
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
 	began := time.Now()
 	res, err := r.svc.Purchase(context.Background(), in)
 	if err != nil {
@@ -49,6 +59,26 @@ func TestDeliver_CapsMintAttemptsAtTen(t *testing.T) {
 	}
 	if err := r.svc.Reconcile(context.Background()); err != nil || r.chain.MintCalls() != 10 {
 		t.Fatalf("after the cap: %v, %d mints", err, r.chain.MintCalls())
+	}
+
+	if strings.Contains(logs.String(), strings.TrimPrefix(in.Payment.Signature, "0x")) {
+		t.Fatal("a log line carries the signature")
+	}
+	var errorsLogged int
+	for line := range strings.Lines(logs.String()) {
+		var rec struct {
+			Level     string
+			PaymentID string `json:"payment_id"`
+		}
+		if json.Unmarshal([]byte(line), &rec) == nil && rec.Level == "ERROR" {
+			errorsLogged++
+			if rec.PaymentID != res.PaymentID {
+				t.Fatalf("error record without the payment ID: %s", line)
+			}
+		}
+	}
+	if errorsLogged != 1 {
+		t.Fatalf("%d error records, want 1:\n%s", errorsLogged, logs.String())
 	}
 }
 
@@ -87,6 +117,30 @@ func TestDeliver_WaitsDoNotCount(t *testing.T) {
 				t.Fatalf("row %+v after %d mints: a wait was counted", row, r.chain.MintCalls())
 			}
 		})
+	}
+}
+
+// A mint whose answer was lost while it was still pending, and that mines before the wallet reads idle, is not counted.
+func TestDeliver_MintMinedAfterItsFailureDoesNotCount(t *testing.T) {
+	r := newRig(t, 5*time.Second)
+	in := r.input("stamp-01", nil)
+	var paymentID [32]byte
+	r.chain.OnSettle = func(context.Context, int, nftsale.SettleRequest) error {
+		var id string
+		_ = r.pool.QueryRow(context.Background(), `select id from payments`).Scan(&id)
+		paymentID = chainID(id)
+		return nil
+	}
+	r.chain.OnMint = func(context.Context, int) error {
+		r.chain.OnWalletIdle = func() { r.chain.MarkMinted(paymentID, common.HexToAddress(in.DeliverTo), 1) }
+		return errRPCDown
+	}
+	res, err := r.svc.Purchase(context.Background(), in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if row := r.row(res.PaymentID); res.State != nftsale.Delivered || row.Status != "delivered" || row.MintAttempts != 0 || r.chain.Tokens() != 1 {
+		t.Fatalf("got %+v, row %+v", res, row)
 	}
 }
 
