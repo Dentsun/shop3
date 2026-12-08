@@ -26,10 +26,18 @@ const (
 	defaultPublicURL    = "http://localhost:8082"
 	defaultMerchantName = "Shop3"
 	defaultMCC          = "5651" // clothing stores
+	defaultRateLimit    = 60     // per page session a minute; an address gets addressLimitFactor times as many (ADR 0040)
+	maxRateLimit        = 100_000
+	hostedPurgeEvery    = 10 * time.Minute
+	maxPurgeMinutes     = 24 * 60
 	defaultLogRange     = 100
 	maxLogRange         = 100_000
 	maxMerchantNameLen  = 100
 	minPageKeyLen       = 32
+	// The development values env.example and Compose carry; a hosted start refuses each (ADR 0040).
+	devPageKey  = "dev-page-key-not-a-secret-0000-0000" //nolint:gosec // local development value, not a secret
+	devAdminKey = "dev-admin-key-not-a-secret-0000"     //nolint:gosec // local development value, not a secret
+	devDBLogin  = "shop3:shop3"                         //nolint:gosec // the development database's user and password
 	// The local chain's deterministic addresses (ADR 0016): MockUSDC is the first transaction of Anvil account 0, and
 	// the shop wallet is Anvil account 3.
 	defaultMockUSDC   = "0x5FbDB2315678afecb367f032d93F642f64180aa3"
@@ -91,11 +99,21 @@ type Config struct {
 	WalletKey string
 	// PageKey signs the page-session cookie (ADR 0037): at least 32 bytes, required, and never printed.
 	PageKey string
+	// Env is "local" (the default, which keeps every development default) or "hosted", which refuses them (ADR 0040).
+	Env string
+	// RateLimitPerMinute is the page-session cap on the Bag routes and the unit of the address cap; 0 turns both off.
+	RateLimitPerMinute int
+	// TrustProxy makes the rightmost X-Forwarded-For entry the client address. Set it only behind a proxy that appends it.
+	TrustProxy bool
+	// PurgeEvery is how often expired sessions and old idempotency rows are deleted; 0 is off. It defaults to ten
+	// minutes when hosted and off locally.
+	PurgeEvery time.Duration
 }
 
 // Load reads and validates the environment. Errors name the variable and never echo the database URL or a key.
 func Load() (Config, error) {
 	cfg := Config{
+		Env: envOr("SHOP3_ENV", "local"), RateLimitPerMinute: defaultRateLimit,
 		DatabaseURL: envOr("SHOP3_DATABASE_URL", defaultDatabaseURL), HTTPPort: defaultHTTPPort,
 		MerchantID: envOr("SHOP3_MERCHANT_ID", defaultMerchantID), Acquirer: envOr("SHOP3_ACQUIRER", "mock"),
 		AcquirerAPIKey: envOr("SHOP3_ACQUIRER_API_KEY", defaultAcquirerKey),
@@ -104,6 +122,9 @@ func Load() (Config, error) {
 		ChainRPCURL: os.Getenv("SHOP3_CHAIN_RPC_URL"), TokenAddress: envOr("SHOP3_TOKEN_ADDRESS", defaultMockUSDC),
 		WalletAddress: envOr("SHOP3_WALLET_ADDRESS", defaultShopWallet), NFTAddress: envOr("SHOP3_NFT_ADDRESS", defaultShopNFT),
 		WalletKey: os.Getenv("SHOP3_WALLET_KEY"), PageKey: os.Getenv("SHOP3_PAGE_KEY"),
+	}
+	if cfg.Env != "local" && cfg.Env != "hosted" {
+		return Config{}, errors.New("SHOP3_ENV must be local or hosted")
 	}
 	if len(cfg.PageKey) < minPageKeyLen {
 		return Config{}, fmt.Errorf("SHOP3_PAGE_KEY is required: at least %d characters (see env.example)", minPageKeyLen)
@@ -184,7 +205,85 @@ func Load() (Config, error) {
 	if u, err := url.Parse(cfg.DatabaseURL); err != nil || (u.Scheme != "postgres" && u.Scheme != "postgresql") {
 		return Config{}, fmt.Errorf("SHOP3_DATABASE_URL must be a postgres:// or postgresql:// URL")
 	}
+
+	if raw := os.Getenv("SHOP3_RATE_LIMIT_PER_MINUTE"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n > maxRateLimit {
+			return Config{}, fmt.Errorf("SHOP3_RATE_LIMIT_PER_MINUTE must be a whole number from 0 (off) to %d, got %q", maxRateLimit, raw)
+		}
+		cfg.RateLimitPerMinute = n
+	}
+	switch raw := os.Getenv("SHOP3_TRUST_PROXY"); raw {
+	case "", "0":
+	case "1":
+		cfg.TrustProxy = true
+	default:
+		return Config{}, fmt.Errorf("SHOP3_TRUST_PROXY must be 1 or 0, got %q", raw)
+	}
+	if cfg.Env == "hosted" {
+		cfg.PurgeEvery = hostedPurgeEvery
+	}
+	if raw := os.Getenv("SHOP3_PURGE_EVERY_MINUTES"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 || n > maxPurgeMinutes {
+			return Config{}, fmt.Errorf("SHOP3_PURGE_EVERY_MINUTES must be whole minutes from 0 (off) to %d, got %q", maxPurgeMinutes, raw)
+		}
+		cfg.PurgeEvery = time.Duration(n) * time.Minute
+	}
+
+	if cfg.Env == "hosted" {
+		if err := cfg.checkHosted(); err != nil {
+			return Config{}, err
+		}
+	}
 	return cfg, nil
+}
+
+// checkHosted refuses what only a development run may use. Each error names the variable and never its value.
+func (c Config) checkHosted() error {
+	secure := func(name, raw string) error {
+		if !strings.HasPrefix(raw, "https://") {
+			return fmt.Errorf("%s must be an https:// URL when SHOP3_ENV=hosted", name)
+		}
+		return nil
+	}
+	u, _ := url.Parse(c.DatabaseURL) // Load has checked it parses
+	if pw, _ := u.User.Password(); u.User.Username()+":"+pw == devDBLogin {
+		return errors.New("SHOP3_DATABASE_URL must not use the development database login when SHOP3_ENV=hosted")
+	}
+	for _, check := range []error{
+		secure("SHOP3_PUBLIC_URL", c.PublicURL),
+		devValue("SHOP3_PAGE_KEY", c.PageKey, devPageKey),
+		devValue("SHOP3_ACQUIRER_API_KEY", c.AcquirerAPIKey, defaultAcquirerKey),
+		required("SHOP3_API_KEYS", len(c.APIKeys) > 0),
+		required("SHOP3_ADMIN_KEY", c.AdminKey != ""),
+		devValue("SHOP3_ADMIN_KEY", c.AdminKey, devAdminKey),
+	} {
+		if check != nil {
+			return check
+		}
+	}
+	if c.Acquirer != "network-sim" {
+		return errors.New("SHOP3_ACQUIRER must be network-sim when SHOP3_ENV=hosted: the built-in mock is for local runs")
+	}
+	if err := secure("SHOP3_ACQUIRER_URL", c.AcquirerURL); err != nil {
+		return err
+	}
+	return secure("SHOP3_ACQUIRER_BROWSER_URL", c.AcquirerBrowserURL)
+}
+
+func required(name string, set bool) error {
+	if !set {
+		return fmt.Errorf("%s is required when SHOP3_ENV=hosted", name)
+	}
+	return nil
+}
+
+func devValue(name, got, dev string) error {
+	if got == dev {
+		return fmt.Errorf("%s must not be the development value when SHOP3_ENV=hosted", name)
+	}
+	return nil
 }
 
 func parseBaseURL(name, raw string) (string, error) {

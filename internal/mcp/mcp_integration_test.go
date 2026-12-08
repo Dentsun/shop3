@@ -27,6 +27,7 @@ import (
 	"github.com/Dentsun/shop3/internal/dbtest"
 	"github.com/Dentsun/shop3/internal/faults"
 	"github.com/Dentsun/shop3/internal/orders"
+	"github.com/Dentsun/shop3/internal/ratelimit"
 )
 
 const (
@@ -67,7 +68,8 @@ func newRig(t *testing.T, pool *pgxpool.Pool) *rig {
 	hazards := faults.New()
 	sessions := checkout.NewService(clk, testMerchant, "mock").WithFaults(hazards)
 	payments := orders.NewService(pool, clk, sessions, acq, orders.Config{PublicURL: publicURL, ShipDelay: time.Hour, FingerprintSecret: testAcqKey})
-	shop := Shop{Catalog: faults.WrapCatalog(store, hazards), Sessions: sessions, Orders: payments, Pool: pool, PublicURL: publicURL}
+	// The address limit is on, far above what any test here sends, so the duplicate and concurrent tool tests run with it.
+	shop := Shop{Catalog: faults.WrapCatalog(store, hazards), Sessions: sessions, Orders: payments, Pool: pool, PublicURL: publicURL, AddressLimit: ratelimit.New(clk, 100_000)}
 	router := api.NewRouter(pool, store, api.NewCheckout(sessions, payments, pool, nil), api.NewOrders(payments, pool, ""), nil,
 		api.NewMerchant(api.MerchantInfo{Name: "Shop3", MerchantID: testMerchant, MCC: "5651", PaymentProvider: "mock", PublicURL: publicURL}), NewHandler(shop), nil)
 	srv := httptest.NewServer(router)

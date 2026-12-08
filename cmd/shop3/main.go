@@ -33,6 +33,8 @@ import (
 	"github.com/Dentsun/shop3/internal/mcp"
 	"github.com/Dentsun/shop3/internal/nftsale"
 	"github.com/Dentsun/shop3/internal/orders"
+	"github.com/Dentsun/shop3/internal/purge"
+	"github.com/Dentsun/shop3/internal/ratelimit"
 	"github.com/Dentsun/shop3/internal/telemetry"
 	"github.com/Dentsun/shop3/internal/web"
 	"github.com/Dentsun/shop3/internal/x402"
@@ -43,6 +45,7 @@ const (
 	telemetryShutdownTimeout = 5 * time.Second
 	reconcileEvery           = 5 * time.Second // short, so the default ship delay of 10 seconds is not stretched to 40
 	startupTimeout           = 30 * time.Second
+	addressLimitFactor       = 5 // an address may spend five page sessions' worth a minute
 )
 
 func main() {
@@ -87,7 +90,7 @@ func run() error {
 	if len(cfg.APIKeys) == 0 {
 		slog.Warn("SHOP3_API_KEYS is empty: the checkout routes are open to anyone")
 	} else {
-		slog.Warn("SHOP3_API_KEYS does not apply to /mcp: create_checkout_session and update_checkout_session there need no key")
+		slog.Warn("SHOP3_API_KEYS does not apply to /mcp: create_checkout_session and update_checkout_session there need no key, only the per-address limit")
 	}
 
 	if cfg.AdminKey == "" {
@@ -117,6 +120,16 @@ func run() error {
 		reconcilers.Wait()
 	}()
 	reconcilers.Go(func() { payments.Run(reconcileCtx, reconcileEvery) })
+	if cfg.PurgeEvery > 0 {
+		reconcilers.Go(func() { purge.New(pool, clock.System{}).Run(reconcileCtx, cfg.PurgeEvery) })
+	}
+	// One address bucket serves the page routes and /mcp, so a client cannot spend one cap on each (ADR 0040). The
+	// state is this process's: one replica only.
+	var sessionLimit, addressLimit *ratelimit.Limiter
+	if cfg.RateLimitPerMinute > 0 {
+		sessionLimit = ratelimit.New(clock.System{}, cfg.RateLimitPerMinute)
+		addressLimit = ratelimit.New(clock.System{}, cfg.RateLimitPerMinute*addressLimitFactor)
+	}
 
 	merchant := api.MerchantInfo{
 		Name: cfg.MerchantName, MerchantID: cfg.MerchantID, MCC: cfg.MCC, PaymentProvider: cfg.Acquirer, PublicURL: cfg.PublicURL,
@@ -150,7 +163,9 @@ func run() error {
 
 	products := faults.WrapCatalog(store, hazards)
 	router := api.NewRouter(pool, products, api.NewCheckout(sessions, payments, pool, cfg.APIKeys), api.NewOrders(payments, pool, cfg.AdminKey).WithFaults(hazards),
-		mockHandler, api.NewMerchant(merchant), mcp.NewHandler(mcp.Shop{Catalog: products, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL}),
+		mockHandler, api.NewMerchant(merchant), mcp.NewHandler(mcp.Shop{
+			Catalog: products, Sessions: sessions, Orders: payments, Pool: pool, PublicURL: cfg.PublicURL, AddressLimit: addressLimit, TrustProxy: cfg.TrustProxy,
+		}),
 		nfts, telemetry.Middleware)
 	srv := &http.Server{
 		Addr: net.JoinHostPort("", strconv.Itoa(cfg.HTTPPort)),
@@ -158,7 +173,7 @@ func run() error {
 		Handler: web.New(web.Deps{
 			API: router, Catalog: products, DB: pool, Sessions: sessions, Payments: payments, Keys: idempotency.New(pool),
 			Clock: clock.System{}, PageKey: []byte(cfg.PageKey), SecureCookie: strings.HasPrefix(cfg.PublicURL, "https://"),
-			AcquirerBase: acquirerBase,
+			AcquirerBase: acquirerBase, SessionLimit: sessionLimit, AddressLimit: addressLimit, TrustProxy: cfg.TrustProxy,
 		}),
 		ReadHeaderTimeout: 5 * time.Second,
 	}

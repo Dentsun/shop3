@@ -27,6 +27,7 @@ import (
 	"github.com/Dentsun/shop3/internal/idempotency"
 	"github.com/Dentsun/shop3/internal/ids"
 	"github.com/Dentsun/shop3/internal/orders"
+	"github.com/Dentsun/shop3/internal/ratelimit"
 )
 
 const (
@@ -67,6 +68,8 @@ func newBagRig(t *testing.T, acquirerBase string) *bagRig {
 		API:     http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) { _, _ = io.WriteString(w, "api") }),
 		Catalog: store, DB: pool, Sessions: sessions, Payments: payments, Keys: idempotency.New(pool), Clock: clk,
 		PageKey: []byte(testPageKey), AcquirerBase: acquirerBase,
+		// Far above what any test here sends from the one address httptest uses, so the sprint-4 duplicate and concurrent tests run with the limiter on.
+		SessionLimit: ratelimit.New(clk, 10_000), AddressLimit: ratelimit.New(clk, 50_000),
 	}
 	return &bagRig{t: t, pool: pool, clk: clk, d: d, h: New(d), mock: handler}
 }
@@ -493,5 +496,54 @@ func TestBagAdd_RefusedItems(t *testing.T) {
 	assertContains(t, body, `<a href="/bag">Bag (100)</a>`, "Black Cap", "Quantity 100", "Pay $1800.00", `data-acquirer-base="/mock-acquirer"`)
 	if shop := g.get("/products/cap-black", c).Body.String(); !strings.Contains(shop, `<a href="/bag">Bag (100)</a>`) {
 		t.Error("the product page's top bar does not count the bag")
+	}
+}
+
+// limit swaps the rig's limiters for ones with the given caps, on the rig's clock.
+func (g *bagRig) limit(sessionCap, addressCap int) {
+	g.d.SessionLimit, g.d.AddressLimit = ratelimit.New(g.clk, sessionCap), ratelimit.New(g.clk, addressCap)
+	g.h = New(g.d)
+}
+
+func TestRateLimit_RefusedRequestIsNotStored(t *testing.T) {
+	g := newBagRig(t, "/mock-acquirer")
+	g.limit(2, 1000)
+	c := g.newCookie()
+	first, second := g.key(), g.key()
+	expectSeeOther(t, g.add(c, "tee-black-m", g.key()), "/bag") // the first add makes the page session
+	expectSeeOther(t, g.add(c, "tee-black-m", first), "/bag")
+
+	if rec := g.add(c, "cap-black", second); rec.Code != http.StatusTooManyRequests || rec.Header().Get("Retry-After") != "30" {
+		t.Fatalf("over the cap: %d, Retry-After %q", rec.Code, rec.Header().Get("Retry-After"))
+	}
+	if n := g.count(`select count(*) from idempotency where key = $1`, second); n != 0 {
+		t.Fatalf("the refused key was stored: %d rows", n)
+	}
+	if lineQuantities(g.bag(c))["cap-black"] != 0 {
+		t.Fatal("the refused add reached the bag")
+	}
+
+	g.clk.Advance(time.Minute)
+	expectSeeOther(t, g.add(c, "cap-black", second), "/bag")
+	expectSeeOther(t, g.add(c, "cap-black", second), "/bag") // the same key again replays, never adds twice
+	if n := g.count(`select count(*) from idempotency where key = $1`, second); n != 1 {
+		t.Fatalf("the key after the window: %d rows, want 1", n)
+	}
+	if got := lineQuantities(g.bag(c)); got["cap-black"] != 1 || got["tee-black-m"] != 2 {
+		t.Fatalf("bag %v, want 2 tees and 1 cap", got)
+	}
+}
+
+func TestRateLimit_RefusedRequestCreatesNoSession(t *testing.T) {
+	g := newBagRig(t, "/mock-acquirer")
+	g.limit(1000, 1)
+	expectSeeOther(t, g.add(nil, "tee-black-m", g.key()), "/bag")
+	rows := g.count(`select count(*) from page_sessions`)
+	rec := g.add(nil, "tee-black-m", g.key())
+	if rec.Code != http.StatusTooManyRequests || rec.Header().Get("Set-Cookie") != "" {
+		t.Fatalf("%d, Set-Cookie %q", rec.Code, rec.Header().Get("Set-Cookie"))
+	}
+	if g.count(`select count(*) from page_sessions`) != rows || g.count(`select count(*) from idempotency`) != 1 {
+		t.Fatal("a refused request left a session or a key behind")
 	}
 }

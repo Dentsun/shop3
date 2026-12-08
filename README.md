@@ -41,6 +41,8 @@ Prerequisites: Go 1.25.4, Docker, GNU Make and bash. `make tools` downloads Go 1
 | `make test-int` | Runs `make test-contracts`, then the integration tests, each with its own Postgres container |
 | `make test-ui` | Runs the browser tests of the pages ([below](#the-page)) and the unit tests of the journey's helpers, against a stack that is already up (`make up`); needs Node |
 | `make test-cross-app` | By hand only: the cross-app purchase journey against a running Drizzle stack and a shop on network-sim ([below](#the-cross-app-journey)) |
+| `make image` | Builds the shop's image for the hosted deploy, tagged with the commit and `latest`; pushes nothing ([below](#hosted)) |
+| `make deploy-check` | Renders `deploy/k8s/shop3` with `kubectl kustomize`, then runs the Go test that checks its files; the test alone also runs in `make test` |
 | `make test-e2e` | Starts its own stack (project `shop3-e2e`), runs the browser tests, then the end-to-end tests (B1 to B3 and the P4 log scan), stops it again. Stop the `make up` stack first: the ports are the same |
 
 The shop answers on `127.0.0.1:8082`: `GET /healthz` says the process is up, and `GET /readyz` also checks Postgres. Postgres is published on `127.0.0.1:5434`. Compose publishes both on localhost only (the binary itself listens on all interfaces).
@@ -171,6 +173,10 @@ Four switches make the shop misbehave on purpose, so a buyer's defences can be t
 ## The page
 
 The shop has pages in the shared design system (ADR 0036): `GET /` is the front page, with the 20 newest orders under it refreshed every 2 seconds with htmx; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from by card. There is no login, and the pages show no token, key, payer or delivery data. They are built with `templ` (the generated `internal/web/*_templ.go` files are committed; `make gen` rebuilds them). htmx 2.0.11, the design tokens and the Inter and JetBrains Mono fonts (SIL OFL 1.1, licences beside them) are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADR 0029, ADR 0036). Anyone who can reach the shop can read them, so they are for a local or demo network. ADR 0033 explains how the pages sit in front of the API.
+
+### Bag and card
+
+A person picks goods on the shop pages, adds them to the bag, types a test card into the Bag page and presses Pay; the order page then shows it paid. The shop never sees the card number: the page sends the card straight to the acquirer, which answers with a one-time token for exactly that total, and the shop receives only the token (ADR 0038). On the built-in mock the card is one of the [test cards](#the-mock-acquirer) and the acquirer is the shop's own `/mock-acquirer`. With `SHOP3_ACQUIRER=network-sim` the card is one Drizzle issued and the page sends it to Drizzle's simulated network ([the journey](#the-cross-app-journey)). The [demo script](#demo-script) walks both.
 
 ### The bag
 
@@ -311,6 +317,39 @@ The command is `go run ./examples/buyer -shop http://127.0.0.1:8082 -faucet-rpc 
 
 The package `examples/buyer/buyer` is what scenarios B2 and B3 in `make test-e2e` drive. The last test of that run, the P4 scan, reads the Compose logs of the shop, Postgres and the deploy step (not Anvil, which prints its own published development keys at start) and fails if a payment token, a signed payment, a signature, a wallet or API key or a test card number appears in them.
 
+## Demo script
+
+Two paths, both testnet only: no real card, money or wallet is involved. The hosted URL and the demo video are not in this repository.
+
+### The shop alone
+
+About five minutes, with Docker, Go, Make and a browser. The agent path is `make demo` (above); this is the page a person sees.
+
+1. `make up`, then open `http://localhost:8082`. The front page lists the newest orders, none yet, and refreshes every 2 seconds.
+2. Open the shop and sort the goods low to high, then open a product, such as a Black Tee (each size is its own product), for its page.
+3. Add it to the bag; add a second product, such as the Black Cap, then remove one. The bag shows its lines and a total set by the catalog.
+4. In the Bag page's card form type `4000000000000002` with any future expiry and press Pay. The card goes to the shop's mock acquirer from the browser; the shop gets only the token.
+5. The order page opens showing it paid, and about 10 seconds later shipped (`SHOP3_SHIP_DELAY`).
+6. Fill a bag again and pay with `4000000000000010`: the bag stays, with a plain sentence about the decline, and another card can be tried from the same page.
+7. `make test-ui` replays this in a real browser, including a check that no request from the Bag page to the shop carries the card; `make down` ends the stack.
+
+### Across the three apps
+
+Needs Drizzle's stack up and the shop on `network-sim` ([how](#against-network-sim)); `make test-cross-app` runs all of it unattended ([the journey](#the-cross-app-journey)). By hand:
+
+1. Sign up on Drizzle's dashboard.
+2. Issue a card with `drizzlectl card issue` (the dashboard has no card page yet). The number is printed once; reading the card back later shows none.
+3. Fund it with `drizzlectl fund` and top up treasury (`drizzlectl treasury topup`).
+4. In the shop, put a Black Tee in the bag and pay with that card. A new card can be declined until the issuer has seen it, so press Pay again after a few seconds.
+5. The order page shows paid, and Drizzle's dashboard shows one hold for that amount.
+6. Once the order is shipped, run `drizzlectl close-day` on Drizzle's side. The day ends settled, the dashboard shows one purchase instead of the hold, and a second `close-day` posts nothing for it.
+
+### What the demo cannot show
+
+- Real money, real cards or a mainnet: everything is test cards, a simulated network and a local or test chain.
+- The hosted app. It needs a VM, a domain and keys that are not in this repository; [Hosted](#hosted) says what the shop refuses to start without. In that deployment the NFT purchase route is off.
+- The cross-app path without Drizzle: it is by hand only (acceptance scenario B5), and each run leaves a hold and some rows on the stack.
+
 ## The contracts
 
 `make up` starts Anvil (chain 31337, `127.0.0.1:8547`) and deploys two contracts from [`contracts/`](contracts/README.md): `MockUSDC`, an EIP-3009 token with the same interface as Allowance's, and `ShopNFT`, the ERC-721 the shop mints from. The shop's wallet is Anvil's account 3, prefunded with test ETH. The addresses are fixed and printed as the last line of `make up`. Details and the reasoning are in ADR 0016.
@@ -331,7 +370,7 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_WALLET_KEY` | none | The private key of `SHOP3_WALLET_ADDRESS` (64 hex digits). Required with `SHOP3_CHAIN_RPC_URL`; the shop exits at start if it is not that wallet's key. Never printed. Compose passes Anvil's published account 3 key (`.gitleaks.toml` allows that one value) |
 | `SHOP3_NFT_ADDRESS` | `0x057e...8544` | The ShopNFT contract the shop mints from: where the shop wallet's first deployment lands on a fresh Anvil |
 | `SHOP3_CHAIN_LOG_RANGE` | `100` | The most blocks one `eth_getLogs` call spans (1 to 100000); public RPCs limit it (Base's public RPC allows 200); ADR 0026 |
-| `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login). Empty leaves them open to any agent |
+| `SHOP3_API_KEYS` | empty | Comma-separated bearer keys for the checkout routes (`/mcp` needs no login, only the address limit below). Empty leaves them open to any agent; required when `SHOP3_ENV=hosted` |
 | `SHOP3_MERCHANT_ID` | `SHOP30000000001` | The shop's merchant ID, 1 to 15 characters, published in each session |
 | `SHOP3_MERCHANT_NAME` | `Shop3` | The shop's name, 1 to 100 characters, published by `GET /v1/merchant` |
 | `SHOP3_MCC` | `5651` | The merchant category code, four digits, published by `GET /v1/merchant` |
@@ -343,8 +382,32 @@ Configuration is by environment variable; [env.example](env.example) lists them:
 | `SHOP3_ADMIN_KEY` | none | Bearer key for the ship and refund routes and the test hazard routes. Empty: they answer 401 to everyone. Never logged |
 | `SHOP3_SHIP_DELAY` | `10` | Whole seconds a paid goods order waits before the shop ships it |
 | `SHOP3_PUBLIC_URL` | `http://localhost:8082` | The shop's own address as a payer sees it (http or https, no trailing slash); order permalinks, NFT purchase URLs and the descriptor start with it |
+| `SHOP3_ENV` | `local` | `local` or `hosted` ([below](#hosted)) |
+| `SHOP3_RATE_LIMIT_PER_MINUTE` | `60` | Tokens a page session spends a minute on the limited routes; one client address gets five times as many. `0` turns the limits off |
+| `SHOP3_TRUST_PROXY` | `0` | `1` reads the client address from the rightmost `X-Forwarded-For` entry and lets `/mcp` accept the public `Host` behind a proxy on the same host |
+| `SHOP3_PURGE_EVERY_MINUTES` | `10` hosted, off locally | Minutes between purges; `0` is off |
 
 The standard `OTEL_EXPORTER_OTLP_ENDPOINT` is honoured: traces are exported only when it is set.
+
+### Hosted
+
+`SHOP3_ENV=hosted` (ADR 0040) makes the shop refuse to start on anything meant for a local run. It exits, naming the variable and never its value, when:
+
+- `SHOP3_PUBLIC_URL` is not https (unset counts: its default is `http://localhost:8082`);
+- `SHOP3_PAGE_KEY`, `SHOP3_ACQUIRER_API_KEY` or `SHOP3_ADMIN_KEY` is the development value, or the acquirer key is unset;
+- `SHOP3_API_KEYS` or `SHOP3_ADMIN_KEY` is empty;
+- `SHOP3_ACQUIRER` is not `network-sim`, or `SHOP3_ACQUIRER_URL` or `SHOP3_ACQUIRER_BROWSER_URL` (which follows the first when unset) is not https;
+- `SHOP3_DATABASE_URL` logs in as the development user and password (`shop3:shop3`), or is unset.
+
+`local` keeps every development default.
+
+**Rate limits.** In memory, per page session and per client address, on `GET /bag/quote` and `POST /bag`, `/bag/remove` and `/bag/pay` (a page session is the signed cookie; with none, the address alone counts). A request over its limit gets `429` with `Retry-After`, and is not stored, so the same key works once the window has passed. `/mcp` takes no key, so its `create_checkout_session` and `update_checkout_session` draw on the same address bucket and answer a tool error when it is empty; the read tools are not limited. A person clicking through the bag never meets the limit; a script that hammers it gets `429` and waits `Retry-After` seconds. The state lives in one process, so the shop must run as **one replica**: two would each allow the full cap, and a restart starts the buckets full.
+
+**The client address** is the connection's, unless `SHOP3_TRUST_PROXY=1`, when it is the rightmost `X-Forwarded-For` entry. Set that only behind a proxy that appends the header, because the shop trusts it blindly.
+
+**The purge** deletes checkout sessions that expired more than a day ago without completing (never one an order or a payment attempt names), page sessions left with no bag, idempotency rows older than a day and mock authorizations no order uses.
+
+**Deploying it.** `deploy/k8s/shop3` is a Kustomize base (a Deployment, a Service and a ConfigMap) for Drizzle's deploy script, and [its README](deploy/k8s/shop3/README.md) is the contract: the image, the Secret `shop3-app` and its five keys, the `shop3` database, the three URLs an overlay must set, and the origin network-sim must allow (ADR 0041). The base refuses to run as it stands (its URLs are `REPLACE_ME` and its Secret is not there). It sets no chain variable, so the NFT purchase route is off in that deployment. Compose behind Caddy stays the fallback.
 
 CI runs only on release pull requests into `main`, so each task is checked locally.
 
