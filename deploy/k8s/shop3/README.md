@@ -61,11 +61,11 @@ The Secret is named `shop3-app`, not `drizzle-app`: Drizzle's `make k8s-secrets`
 
 Turning on NFT sales in the hosted shop, by hand and in this order. Never paste a key into a chat, a log, a file in this repo or a command line: the commands below read it from your shell's environment and pass it to Docker by name.
 
-The commands use Foundry's image. Set this up once per shell (`read -rs` keeps the key out of your history):
+The commands use Foundry's image. Set this up once per shell; `read -rs` keeps the RPC URL (it can carry a provider key) and the wallet key out of your history:
 
 ```sh
 foundry() { docker run --rm -e ETH_RPC_URL -e SHOP3_WALLET_KEY --entrypoint sh ghcr.io/foundry-rs/foundry:v1.10.1 -c "$*"; }
-export ETH_RPC_URL=<Base Sepolia RPC URL> SHOP3_CHAIN_RPC_URL=<the same URL>
+read -rs SHOP3_CHAIN_RPC_URL && export SHOP3_CHAIN_RPC_URL ETH_RPC_URL=$SHOP3_CHAIN_RPC_URL
 read -rs SHOP3_WALLET_KEY && export SHOP3_WALLET_KEY
 ```
 
