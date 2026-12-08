@@ -29,8 +29,20 @@ const (
 // The Secret keys the base references and never defines.
 var secretKeys = []string{"SHOP3_DATABASE_URL", "SHOP3_API_KEYS", "SHOP3_ADMIN_KEY", "SHOP3_PAGE_KEY", "SHOP3_ACQUIRER_API_KEY"}
 
+// The Secret keys the base references as optional: with the RPC URL absent the NFT purchase route is off.
+var chainSecretKeys = []string{"SHOP3_CHAIN_RPC_URL", "SHOP3_WALLET_KEY"}
+
 // The ConfigMap's placeholder URLs: the hosted check must refuse each one until an overlay sets it.
 var placeholderURLs = []string{"SHOP3_PUBLIC_URL", "SHOP3_ACQUIRER_URL", "SHOP3_ACQUIRER_BROWSER_URL"}
+
+// The ConfigMap's placeholder chain addresses, refused the same way.
+var placeholderAddresses = []string{"SHOP3_TOKEN_ADDRESS", "SHOP3_WALLET_ADDRESS", "SHOP3_NFT_ADDRESS"}
+
+// minGraceSeconds covers the shop's shutdown: 25 s to drain, 10 s for the reconcilers and 5 s to close up (ADR 0047).
+const minGraceSeconds = 40
+
+// anvilKey is Anvil's published account 3 key, the shop wallet of the local stack; it must never reach the base.
+const anvilKey = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6" //nolint:gosec // published in Foundry's docs
 
 type kustomization struct {
 	Namespace string   `yaml:"namespace"`
@@ -96,8 +108,9 @@ type deployment struct {
 				Labels map[string]string `yaml:"labels"`
 			} `yaml:"metadata"`
 			Spec struct {
-				EnableServiceLinks *bool `yaml:"enableServiceLinks"`
-				SecurityContext    struct {
+				TerminationGracePeriodSeconds int   `yaml:"terminationGracePeriodSeconds"`
+				EnableServiceLinks            *bool `yaml:"enableServiceLinks"`
+				SecurityContext               struct {
 					RunAsNonRoot *bool `yaml:"runAsNonRoot"`
 					RunAsUser    int   `yaml:"runAsUser"`
 				} `yaml:"securityContext"`
@@ -260,13 +273,13 @@ var (
 
 // The development values env.example and Compose carry (config's hosted check refuses each).
 var devValues = []string{ //nolint:gosec // published development values, not secrets
-	"dev-page-key-not-a-secret-0000-0000", "dev-admin-key-not-a-secret-0000", "dev-acquirer-key-not-a-secret-0000", "shop3:shop3",
+	"dev-page-key-not-a-secret-0000-0000", "dev-admin-key-not-a-secret-0000", "dev-acquirer-key-not-a-secret-0000", "shop3:shop3", anvilKey[2:],
 }
 
 func TestDeploy_BaseHasNoSecretValues(t *testing.T) {
 	b := loadBase(t)
 	for _, dev := range devValues {
-		if strings.Contains(b.text, dev) {
+		if strings.Contains(strings.ToLower(b.text), dev) {
 			t.Errorf("the base carries a development value, %q", dev)
 		}
 	}
@@ -286,18 +299,21 @@ func TestDeploy_BaseHasNoSecretValues(t *testing.T) {
 		}
 		if ref.Key != "" {
 			got[ref.Key] = true
-			if ref.Name != secretRef || ref.Key != e.Name || ref.Optional {
-				t.Errorf("%s must come from the required key %s of Secret %s", e.Name, e.Name, secretRef)
+			if ref.Name != secretRef || ref.Key != e.Name {
+				t.Errorf("%s must come from the key %s of Secret %s", e.Name, e.Name, secretRef)
+			}
+			if want := slices.Contains(chainSecretKeys, ref.Key); ref.Optional != want {
+				t.Errorf("%s: optional = %v, want %v (only the chain keys are optional)", e.Name, ref.Optional, want)
 			}
 		}
 	}
-	for _, key := range secretKeys {
+	for _, key := range append(slices.Clone(secretKeys), chainSecretKeys...) {
 		if !got[key] {
 			t.Errorf("the Deployment does not read %s from Secret %s", key, secretRef)
 		}
 	}
 	for name := range b.configMap.Data {
-		if slices.Contains(secretKeys, name) {
+		if slices.Contains(secretKeys, name) || slices.Contains(chainSecretKeys, name) {
 			t.Errorf("%s is a secret key and sits in the ConfigMap", name)
 		}
 	}
@@ -328,15 +344,35 @@ func setEnv(t *testing.T, cm map[string]string) {
 	}
 }
 
+// chainAddresses stand for an overlay's real addresses: valid, and none the local chain's.
+var chainAddresses = map[string]string{
+	"SHOP3_TOKEN_ADDRESS":  "0x" + strings.Repeat("11", 20),
+	"SHOP3_WALLET_ADDRESS": "0x" + strings.Repeat("22", 20),
+	"SHOP3_NFT_ADDRESS":    "0x" + strings.Repeat("33", 20),
+}
+
+// overlaid is the base ConfigMap with every placeholder filled, as an overlay does.
+func overlaid(cm map[string]string) map[string]string {
+	filled := maps.Clone(cm)
+	for _, name := range placeholderURLs {
+		filled[name] = "https://replaced.example"
+	}
+	maps.Copy(filled, chainAddresses)
+	return filled
+}
+
 func TestDeploy_PlaceholdersFailHostedCheck(t *testing.T) {
 	cm := loadBase(t).configMap.Data
-	for _, name := range placeholderURLs {
+	for _, name := range append(slices.Clone(placeholderURLs), placeholderAddresses...) {
 		if cm[name] != "REPLACE_ME" {
 			t.Fatalf("%s = %q in the base, want the REPLACE_ME placeholder", name, cm[name])
 		}
 	}
 	if cm["SHOP3_ENV"] != "hosted" || cm["SHOP3_ACQUIRER"] != "network-sim" || cm["SHOP3_TRUST_PROXY"] != "1" {
 		t.Fatalf("the base must set SHOP3_ENV=hosted, SHOP3_ACQUIRER=network-sim and SHOP3_TRUST_PROXY=1")
+	}
+	if cm["SHOP3_NFT_LIMIT_PER_ADDRESS"] != "3" || cm["SHOP3_NFT_LIMIT_PER_DAY"] != "50" || cm["SHOP3_MAX_GAS_GWEI"] != "5" {
+		t.Fatalf("the base must set the mint limits 3 and 50 and the gas cap 5 gwei")
 	}
 
 	t.Run("as it stands", func(t *testing.T) {
@@ -345,34 +381,65 @@ func TestDeploy_PlaceholdersFailHostedCheck(t *testing.T) {
 			t.Fatal("the base with its secrets but no overlay started: the placeholders must refuse")
 		}
 	})
-	for _, name := range placeholderURLs {
+	for _, name := range append(slices.Clone(placeholderURLs), placeholderAddresses...) {
 		t.Run(name, func(t *testing.T) {
-			filled := map[string]string{}
-			for k, v := range cm {
-				filled[k] = v
-			}
-			for _, other := range placeholderURLs {
-				filled[other] = "https://replaced.example"
-			}
+			filled := overlaid(cm)
 			filled[name] = cm[name]
 			setEnv(t, filled)
 			_, err := config.Load()
-			if err == nil || !strings.Contains(err.Error(), name) {
-				t.Fatalf("with only %s left as a placeholder, Load = %v, want an error naming it", name, err)
+			if err == nil || !strings.Contains(err.Error(), name) || strings.Contains(err.Error(), "REPLACE_ME") {
+				t.Fatalf("with only %s left as a placeholder, Load = %v, want an error naming it and not its value", name, err)
 			}
 		})
 	}
-	t.Run("an overlay that sets the URLs starts", func(t *testing.T) {
-		filled := map[string]string{}
-		for k, v := range cm {
-			filled[k] = v
+	t.Run("an overlay that sets the URLs and addresses starts, with the NFT route off", func(t *testing.T) {
+		setEnv(t, overlaid(cm))
+		cfg, err := config.Load()
+		if err != nil {
+			t.Fatalf("the base plus https URLs, chain addresses and the five secrets does not start: %v", err)
 		}
-		for _, name := range placeholderURLs {
-			filled[name] = "https://replaced.example"
-		}
-		setEnv(t, filled)
-		if _, err := config.Load(); err != nil {
-			t.Fatalf("the base plus https URLs and the five secrets does not start: %v", err)
+		if cfg.ChainRPCURL != "" {
+			t.Fatal("no RPC URL is supplied, so the NFT route must be off")
 		}
 	})
+	t.Run("an overlay with the chain on starts", func(t *testing.T) {
+		filled := overlaid(cm)
+		filled["SHOP3_CHAIN_RPC_URL"] = "https://rpc.example/v2/overlay-test-token"
+		filled["SHOP3_WALLET_KEY"] = "0x" + strings.Repeat("11", 32)
+		setEnv(t, filled)
+		if _, err := config.Load(); err != nil {
+			t.Fatalf("the base plus a chain overlay does not start: %v", err)
+		}
+	})
+	t.Run("a Secret with the RPC URL but no wallet key is refused by name", func(t *testing.T) {
+		filled := overlaid(cm)
+		filled["SHOP3_CHAIN_RPC_URL"] = "https://rpc.example/v2/overlay-test-token"
+		setEnv(t, filled)
+		if _, err := config.Load(); err == nil || !strings.Contains(err.Error(), "SHOP3_WALLET_KEY") {
+			t.Fatalf("Load = %v, want an error naming SHOP3_WALLET_KEY", err)
+		}
+	})
+}
+
+func TestDeploy_NoChainKeyValue(t *testing.T) {
+	b := loadBase(t)
+	if strings.Contains(strings.ToLower(b.text), anvilKey[2:]) {
+		t.Error("the base carries Anvil's account 3 key")
+	}
+	for _, e := range b.shop(t).Env {
+		if slices.Contains(chainSecretKeys, e.Name) && e.Value != "" {
+			t.Errorf("%s has a literal value; it comes from the Secret", e.Name)
+		}
+	}
+	for _, name := range chainSecretKeys {
+		if _, ok := b.configMap.Data[name]; ok {
+			t.Errorf("%s is in the ConfigMap", name)
+		}
+	}
+}
+
+func TestDeploy_GraceCoversShutdown(t *testing.T) {
+	if got := loadBase(t).deployment.Spec.Template.Spec.TerminationGracePeriodSeconds; got < minGraceSeconds {
+		t.Errorf("terminationGracePeriodSeconds = %d, want at least %d: the shutdown budget is 25 s to drain, 10 s for the reconcilers and 5 s to close up (ADR 0047)", got, minGraceSeconds)
+	}
 }

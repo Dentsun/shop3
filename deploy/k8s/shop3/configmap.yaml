@@ -1,5 +1,6 @@
-# Settings that are not secret. Each REPLACE_ME is a URL the overlay must set; the shop's hosted check refuses it until
-# then. No chain variable is set, so the NFT purchase route is off.
+# Settings that are not secret. Each REPLACE_ME is a value the overlay must set; the shop's hosted check refuses it until
+# then, even with the NFT purchase route off. The chain's RPC URL and wallet key are not here: they are optional keys of
+# Secret shop3-app, and without the RPC URL the route is off.
 apiVersion: v1
 kind: ConfigMap
 metadata:
@@ -15,3 +16,9 @@ data:
   SHOP3_PUBLIC_URL: REPLACE_ME
   SHOP3_ACQUIRER_URL: REPLACE_ME
   SHOP3_ACQUIRER_BROWSER_URL: REPLACE_ME
+  SHOP3_TOKEN_ADDRESS: REPLACE_ME
+  SHOP3_WALLET_ADDRESS: REPLACE_ME
+  SHOP3_NFT_ADDRESS: REPLACE_ME
+  SHOP3_NFT_LIMIT_PER_ADDRESS: "3"
+  SHOP3_NFT_LIMIT_PER_DAY: "50"
+  SHOP3_MAX_GAS_GWEI: "5"
