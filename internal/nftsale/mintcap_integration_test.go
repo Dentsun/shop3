@@ -134,7 +134,10 @@ func TestDeliver_MintMinedAfterItsFailureDoesNotCount(t *testing.T) {
 		return nil
 	}
 	r.chain.OnMint = func(context.Context, int) error {
-		r.chain.OnWalletIdle = func() { r.chain.MarkMinted(paymentID, common.HexToAddress(in.DeliverTo), 1) }
+		r.chain.OnWalletIdle = func() {
+			r.chain.OnWalletIdle = nil
+			r.chain.MarkMinted(paymentID, common.HexToAddress(in.DeliverTo), 1)
+		}
 		return errRPCDown
 	}
 	res, err := r.svc.Purchase(context.Background(), in)

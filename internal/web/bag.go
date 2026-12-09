@@ -412,6 +412,7 @@ func (d Deps) bagPay(w http.ResponseWriter, r *http.Request) {
 	reply, _, err := d.Payments.Pay(r.Context(), d.Keys, pageCaller, "POST /bag/pay", key,
 		orders.CompleteInput{SessionID: *csID, Token: token}, payReply)
 	if errors.Is(err, orders.ErrBusy) {
+		slog.WarnContext(r.Context(), "bag pay answered busy", "error", err)
 		w.Header().Set("Retry-After", "1")
 		d.renderBag(w, r, http.StatusServiceUnavailable, outcome{Notice: "busy"})
 		return

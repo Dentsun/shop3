@@ -11,6 +11,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"slices"
+	"strconv"
 	"strings"
 	"testing"
 
@@ -38,8 +39,25 @@ var placeholderURLs = []string{"SHOP3_PUBLIC_URL", "SHOP3_ACQUIRER_URL", "SHOP3_
 // The ConfigMap's placeholder chain addresses, refused the same way.
 var placeholderAddresses = []string{"SHOP3_TOKEN_ADDRESS", "SHOP3_WALLET_ADDRESS", "SHOP3_NFT_ADDRESS"}
 
-// minGraceSeconds covers the shop's shutdown: 25 s to drain, 10 s for the reconcilers and 5 s to close up (ADR 0047).
-const minGraceSeconds = 40
+// shutdownBudgetSeconds is the sum of the shutdown waits in cmd/shop3/main.go (request drain, reconcilers, telemetry),
+// read from the source so the grace period cannot drift from them (ADR 0047).
+func shutdownBudgetSeconds(t *testing.T) int {
+	t.Helper()
+	src, err := os.ReadFile("../../cmd/shop3/main.go")
+	if err != nil {
+		t.Fatal(err)
+	}
+	total := 0
+	for _, name := range []string{"shutdownTimeout", "reconcilerShutdownWait", "telemetryShutdownTimeout"} {
+		m := regexp.MustCompile(`(?m)^\s*` + name + `\s*=\s*(\d+) \* time\.Second`).FindSubmatch(src)
+		if m == nil {
+			t.Fatalf("cmd/shop3/main.go has no `%s = N * time.Second` constant", name)
+		}
+		n, _ := strconv.Atoi(string(m[1]))
+		total += n
+	}
+	return total
+}
 
 // anvilKey is Anvil's published account 3 key, the shop wallet of the local stack; it must never reach the base.
 const anvilKey = "0x7c852118294e51e653712a81e05800f419141751be58f605c371e15141b007a6" //nolint:gosec // published in Foundry's docs
@@ -439,7 +457,7 @@ func TestDeploy_NoChainKeyValue(t *testing.T) {
 }
 
 func TestDeploy_GraceCoversShutdown(t *testing.T) {
-	if got := loadBase(t).deployment.Spec.Template.Spec.TerminationGracePeriodSeconds; got < minGraceSeconds {
-		t.Errorf("terminationGracePeriodSeconds = %d, want at least %d: the shutdown budget is 25 s to drain, 10 s for the reconcilers and 5 s to close up (ADR 0047)", got, minGraceSeconds)
+	if got, want := loadBase(t).deployment.Spec.Template.Spec.TerminationGracePeriodSeconds, shutdownBudgetSeconds(t); got < want {
+		t.Errorf("terminationGracePeriodSeconds = %d, want at least %d: the sum of the shutdown waits in cmd/shop3/main.go (ADR 0047)", got, want)
 	}
 }

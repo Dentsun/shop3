@@ -620,18 +620,18 @@ func (s *Service) countFailedMint(ctx context.Context, p db.Payment, paymentID [
 	if err != nil || token.Sign() != 0 {
 		return mintErr
 	}
-	status, err := db.New(s.pool).CountFailedMint(ctx, db.CountFailedMintParams{ID: p.ID, Cap: mintAttemptCap, Now: s.clock.Now()})
+	counted, err := db.New(s.pool).CountFailedMint(ctx, db.CountFailedMintParams{ID: p.ID, Cap: mintAttemptCap, Now: s.clock.Now()})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return mintErr // another process moved the payment on
 	}
 	if err != nil {
 		return fmt.Errorf("count failed mint: %w", err)
 	}
-	if status != statusMintFailed {
+	if counted.Status != statusMintFailed {
 		return mintErr
 	}
 	slog.ErrorContext(ctx, "NFT payment settled but its mint failed too often; a person must mint it by hand",
-		"payment_id", p.ID, "attempts", mintAttemptCap, "error", mintErr)
+		"payment_id", p.ID, "attempts", counted.MintAttempts, "error", mintErr)
 	return nil
 }
 

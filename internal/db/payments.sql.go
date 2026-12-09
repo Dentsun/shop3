@@ -16,7 +16,7 @@ set mint_attempts = mint_attempts + 1,
     status = case when mint_attempts + 1 >= $1::integer then 'mint_failed' else status end,
     updated_at = $2
 where id = $3 and status = 'settled'
-returning status
+returning status, mint_attempts
 `
 
 type CountFailedMintParams struct {
@@ -25,13 +25,18 @@ type CountFailedMintParams struct {
 	ID  string
 }
 
+type CountFailedMintRow struct {
+	Status       string
+	MintAttempts int32
+}
+
 // Counts one failed mint; the attempt that reaches the cap ends the payment mint_failed. No row means it was no
 // longer settled.
-func (q *Queries) CountFailedMint(ctx context.Context, arg CountFailedMintParams) (string, error) {
+func (q *Queries) CountFailedMint(ctx context.Context, arg CountFailedMintParams) (CountFailedMintRow, error) {
 	row := q.db.QueryRow(ctx, countFailedMint, arg.Cap, arg.Now, arg.ID)
-	var status string
-	err := row.Scan(&status)
-	return status, err
+	var i CountFailedMintRow
+	err := row.Scan(&i.Status, &i.MintAttempts)
+	return i, err
 }
 
 const countX402PaymentsSince = `-- name: CountX402PaymentsSince :one
