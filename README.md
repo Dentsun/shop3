@@ -153,7 +153,7 @@ sequenceDiagram
 - The shop checks the payment in a fixed order: the header's shape and version, scheme, network, asset, recipient, value, validity window and signature. A failed check records nothing. The last step is the insert that makes (payer, nonce) unique, so a signed payment is accepted once.
 - If settling and minting are not done within 20 seconds, the reply is 202 and the reconciler finishes the sale. A repeat of the same payment returns the stored receipt byte for byte, and nothing is sent to the chain twice.
 - The shop pays gas from its own wallet and sends its transactions one at a time.
-- A gas price above `SHOP3_MAX_GAS_GWEI`, or a shop transaction still in flight, sends nothing: the purchase waits (202) and the reconciler sends once the chain clears. A transaction that never mines pauses NFT sales until a person replaces it at the same nonce; the shop logs it at error level after 10 minutes (ADR 0047).
+- A gas price above `SHOP3_MAX_GAS_GWEI`, or a shop transaction still in flight, sends nothing: the purchase waits (202) and the reconciler sends once the chain clears. The first cap hit of a spike is logged at warn level with the price and the cap; a spike that outlasts the payment's validity window still ends it as expired. A transaction that never mines pauses NFT sales until a person replaces it at the same nonce; the shop logs it at error level after 10 minutes (ADR 0047).
 
 ### Checkout session states
 

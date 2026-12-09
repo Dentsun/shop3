@@ -115,7 +115,7 @@ var (
 	}
 
 	// The same for the require strings of Circle's FiatToken v2.2 (EIP3009, ECRecover and the ERC-20 transfer), which
-	// reverts with Error(string), not custom errors.
+	// reverts with Error(string), not custom errors. FiatToken v2.2 is the version deployed as USDC on Base Sepolia.
 	revertStrings = map[string]string{
 		"FiatTokenV2: authorization is not yet valid": x402.CodeValidAfter,
 		"FiatTokenV2: authorization is expired":       x402.CodeValidBefore,
@@ -147,34 +147,42 @@ func errorID(a abi.ABI, name string) [4]byte {
 // sequencer keeps the nonce read, the signature, the send and the receipt wait together, so two payments never
 // race for a nonce. A second shop process on the same wallet would only waste gas (ADR 0024).
 type EthChain struct {
-	client  *ethclient.Client
-	key     *ecdsa.PrivateKey
-	wallet  common.Address
-	chainID *big.Int
-	token   common.Address
-	nft     common.Address
-	seq     chan struct{}
-	// logRange is the most blocks one eth_getLogs call may span; public nodes refuse wide ranges.
+	client   *ethclient.Client
+	key      *ecdsa.PrivateKey
+	wallet   common.Address
+	chainID  *big.Int
+	token    common.Address
+	nft      common.Address
+	seq      chan struct{}
 	logRange uint64
 	// maxGasPrice is the gas price cap in wei.
 	maxGasPrice *big.Int
 	now         func() time.Time
-	// busySince and busyLogged track a wallet that stays busy; the sequencer guards them.
+	// busySince and busyLogged track a wallet that stays busy; gasLogged marks a gas price spike already logged.
+	// The sequencer guards them. All three live in memory, so a restart starts every timer over.
 	busySince  time.Time
 	busyLogged bool
+	gasLogged  bool
+}
+
+// ChainLimits are the node-facing limits of DialChain, named so the two numbers cannot be swapped at the call site.
+type ChainLimits struct {
+	// LogRange is the most blocks one eth_getLogs call may span; public nodes refuse wide ranges.
+	LogRange uint64
+	// MaxGasGwei is the highest gas price, in whole gwei, the wallet pays.
+	MaxGasGwei uint64
 }
 
 // logLookback is how far back the reconciler looks for a payment's or a mint's log: about five and a half hours on
 // Base Sepolia (ADR 0026).
 const logLookback = 10_000
 
-// DialChain connects to the chain at rpcURL. maxGasGwei caps the gas price the wallet pays. Errors never include the
-// URL, which may carry an API key.
-func DialChain(ctx context.Context, rpcURL string, key *ecdsa.PrivateKey, chainID int64, token, nft common.Address, logRange, maxGasGwei uint64) (*EthChain, error) {
-	if logRange == 0 {
+// DialChain connects to the chain at rpcURL. Errors never include the URL, which may carry an API key.
+func DialChain(ctx context.Context, rpcURL string, key *ecdsa.PrivateKey, chainID int64, token, nft common.Address, limits ChainLimits) (*EthChain, error) {
+	if limits.LogRange == 0 {
 		return nil, errors.New("nftsale: log range must be at least 1")
 	}
-	if maxGasGwei == 0 {
+	if limits.MaxGasGwei == 0 {
 		return nil, errors.New("nftsale: gas cap must be at least 1 gwei")
 	}
 	client, err := ethclient.DialContext(ctx, rpcURL)
@@ -183,8 +191,8 @@ func DialChain(ctx context.Context, rpcURL string, key *ecdsa.PrivateKey, chainI
 	}
 	return &EthChain{
 		client: client, key: key, wallet: crypto.PubkeyToAddress(key.PublicKey), chainID: big.NewInt(chainID),
-		token: token, nft: nft, seq: make(chan struct{}, 1), logRange: logRange,
-		maxGasPrice: new(big.Int).Mul(new(big.Int).SetUint64(maxGasGwei), big.NewInt(gwei)), now: time.Now,
+		token: token, nft: nft, seq: make(chan struct{}, 1), logRange: limits.LogRange,
+		maxGasPrice: new(big.Int).Mul(new(big.Int).SetUint64(limits.MaxGasGwei), big.NewInt(gwei)), now: time.Now,
 	}, nil
 }
 
@@ -428,8 +436,10 @@ func (c *EthChain) send(ctx context.Context, op string, to common.Address, data 
 		return nil, scrub(op, err)
 	}
 	if price.Cmp(c.maxGasPrice) > 0 {
+		c.noteGasAboveCap(ctx, price)
 		return nil, ErrGasAboveCap
 	}
+	c.gasLogged = false
 	tx, err := types.SignTx(types.NewTx(&types.LegacyTx{
 		Nonce: nonce, GasPrice: price, Gas: gas * gasLimitHeadroom / 100, To: &to, Data: data,
 	}), types.LatestSignerForChainID(c.chainID), c.key)
@@ -449,8 +459,20 @@ func (c *EthChain) send(ctx context.Context, op string, to common.Address, data 
 	return receipt, nil
 }
 
+// noteGasAboveCap logs the first cap hit of a spike at warn level; the payments waiting on it can outlast their
+// authorization and expire, so the log is how a person learns why. The caller holds the sequencer.
+func (c *EthChain) noteGasAboveCap(ctx context.Context, price *big.Int) {
+	if c.gasLogged {
+		return
+	}
+	c.gasLogged = true
+	slog.WarnContext(ctx, "gas price above the cap: NFT sales wait for it to fall, and a long spike can let a payment expire",
+		"gas_price_wei", price.String(), "cap_wei", c.maxGasPrice.String())
+}
+
 // noteBusy logs once at error level when the wallet has been busy for stuckAlarm: a transaction that never mines
-// pauses every NFT sale until a person replaces it at its nonce. The caller holds the sequencer.
+// pauses every NFT sale until a person replaces it at its nonce. The timer is in memory: a restart starts it over.
+// The caller holds the sequencer.
 func (c *EthChain) noteBusy(ctx context.Context, pending, mined uint64) {
 	now := c.now()
 	if c.busySince.IsZero() {

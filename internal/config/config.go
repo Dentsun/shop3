@@ -34,7 +34,7 @@ const (
 	defaultLogRange     = 100
 	maxLogRange         = 100_000
 	defaultMaxGasGwei   = 5
-	maxMaxGasGwei       = 10_000
+	gasCapCeilingGwei   = 10_000
 	maxMerchantNameLen  = 100
 	minPageKeyLen       = 32
 	// The development values env.example and Compose carry; a hosted start refuses each (ADR 0040).
@@ -197,8 +197,8 @@ func Load() (Config, error) {
 	cfg.MaxGasGwei = defaultMaxGasGwei
 	if raw := os.Getenv("SHOP3_MAX_GAS_GWEI"); raw != "" {
 		n, err := strconv.ParseUint(raw, 10, 64)
-		if err != nil || n < 1 || n > maxMaxGasGwei {
-			return Config{}, fmt.Errorf("SHOP3_MAX_GAS_GWEI must be whole gwei from 1 to %d, got %q", maxMaxGasGwei, raw)
+		if err != nil || n < 1 || n > gasCapCeilingGwei {
+			return Config{}, fmt.Errorf("SHOP3_MAX_GAS_GWEI must be whole gwei from 1 to %d, got %q", gasCapCeilingGwei, raw)
 		}
 		cfg.MaxGasGwei = n
 	}

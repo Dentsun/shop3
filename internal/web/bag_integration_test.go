@@ -49,7 +49,11 @@ type bagRig struct {
 
 func newBagRig(t *testing.T, acquirerBase string) *bagRig {
 	t.Helper()
-	pool := dbtest.New(t)
+	return newBagRigOn(t, dbtest.New(t), acquirerBase)
+}
+
+func newBagRigOn(t *testing.T, pool *pgxpool.Pool, acquirerBase string) *bagRig {
+	t.Helper()
 	clk := clock.NewFake(time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC))
 	tee, capPrice, stamp := int64(3500), int64(1800), int64(1_000_000)
 	store := catalog.NewStore(pool)
@@ -433,6 +437,27 @@ func TestBagPay_GateWaitAnswers503(t *testing.T) {
 	}
 	for _, release := range held {
 		release()
+	}
+	expectSeeOther(t, g.pay(c, token, key), "/orders/ord_")
+}
+
+func TestBagPay_BusyIntentWriteAnswers503(t *testing.T) {
+	// Two connections: the claim's transaction takes one, and the test holds the other, so the intent write finds none.
+	g := newBagRigOn(t, dbtest.NewWithMaxConns(t, 2), "/mock-acquirer")
+	c, q := g.paidBag()
+	token, key := g.token(mock.CardApproved, q), g.key()
+	held, err := g.pool.Acquire(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := g.pay(c, token, key)
+	held.Release()
+
+	if rec.Code != http.StatusServiceUnavailable || rec.Header().Get("Retry-After") != "1" || !strings.Contains(rec.Body.String(), html.EscapeString(notices["busy"])) {
+		t.Fatalf("%d Retry-After %q: %s", rec.Code, rec.Header().Get("Retry-After"), rec.Body)
+	}
+	if n := g.count(`select count(*) from payments where session_id = $1`, q.CheckoutSessionID); n != 0 {
+		t.Fatalf("a busy answer left %d payments", n)
 	}
 	expectSeeOther(t, g.pay(c, token, key), "/orders/ord_")
 }

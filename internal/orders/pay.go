@@ -23,10 +23,9 @@ func ValidToken(token string) bool {
 }
 
 // Pay is the payment step the complete API route and the Bag page share. It takes a slot at the gate, or returns
-// ErrBusy after waiting gateWait for one, then runs
-// Complete once per (caller, route, key) under the idempotency claim, and reply turns the outcome into the stored
-// reply. The fingerprint is the keyed one of the card handler and the token, so the same key with another token is
-// idempotency.ErrConflict.
+// ErrBusy after waiting gateWait for one, then runs Complete once per (caller, route, key) under the idempotency
+// claim, and reply turns the outcome into the stored reply. The fingerprint is the keyed one of the card handler and
+// the token, so the same key with another token is idempotency.ErrConflict.
 func (s *Service) Pay(ctx context.Context, keys *idempotency.Store, caller, route, key string, in CompleteInput,
 	reply func(Result, error) (idempotency.Reply, error)) (idempotency.Reply, bool, error) {
 	// A slot at the gate first: a payment holds a connection and then waits on the acquirer, which may need another.

@@ -20,7 +20,8 @@ COMPOSE_E2E := $(COMPOSE) -p shop3-e2e
 RACE ?=
 
 # Per test binary. Go's default is 10m, the same as the agent shell's cap, so a hang was cut off before Go could print where it hung.
-TEST_TIMEOUT ?= 5m
+# 8m, not 5m: internal/api's integration tests take about 4.5 minutes alone and passed 5m only on an idle machine.
+TEST_TIMEOUT ?= 8m
 
 .PHONY: help tools gen check-gen lint test test-contracts test-int test-ui test-cross-app up down demo test-e2e smoke-testnet image deploy-check
 

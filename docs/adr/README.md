@@ -36,11 +36,11 @@ Some ADRs name working files that are not in this repository: the design spec, `
 - 0021 Idempotency keys
 - 0022 Checkout session storage and expiry
 - 0023 Complete, the payment intent and the reconciler
-- 0048 A busy pool answers 503 `busy`
 - 0030 The `network-sim` adapter's done-when, and capped reconciler retries
 - 0032 Refunds: the refunding intent, one money call, and how retries are counted
 - 0034 The `network-sim` adapter is the existing HTTP client, and the contract suite gets a live mode
 - 0043 The acquirer contract copy is re-synced with Drizzle and Pour's (amends 0014)
+- 0048 A busy pool answers 503 `busy`
 
 ## Chain and contracts
 
