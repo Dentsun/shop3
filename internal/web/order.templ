@@ -52,6 +52,13 @@ templ orderView(o orderPage) {
 					</address>
 				</section>
 			}
+			if p := o.Payout; p != nil {
+				<section class="payout">
+					<span class="eyebrow">PAID OUT</span>
+					<p>{ p.Line }</p>
+					<code class="muted">{ p.Tx }</code>
+				</section>
+			}
 			<a class="btn-outline" href="/shop">Continue shopping</a>
 		</main>
 	}

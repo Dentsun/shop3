@@ -73,3 +73,37 @@ func TestOrderView_ShowsShipTo(t *testing.T) {
 		t.Error("an order without an address shows a Ship to section")
 	}
 }
+
+func TestOrderView_SettledShowsThePayout(t *testing.T) {
+	items := []byte(`[{"id":"li_1","product_id":"tee-black-m","name":"Black Tee (M)","unit_amount":3500,"quantity":1}]`)
+	minor, tx := int64(9770), "0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060"
+	p, err := newOrderPage(db.GetOrderForPageRow{ID: "ord_9", Kind: "goods", Status: "settled", Items: items, TotalMinor: cents(3500),
+		PayoutDate: "2026-12-05", PayoutMinor: &minor, PayoutTx: &tx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	html := renderString(t, orderView(p))
+	assertContains(t, html,
+		`<span class="done">Paid</span><span class="rule"></span> <span class="done">Shipped</span><span class="rule"></span> <span class="done">Paid out</span>`,
+		`<section class="payout"><span class="eyebrow">PAID OUT</span><p>Paid out $97.70 on 2026-12-05</p><code class="muted">`+tx+`</code>`,
+	)
+	if strings.Contains(html, "hx-trigger") {
+		t.Error("a settled order keeps polling")
+	}
+	if strings.Contains(html, "<a href=\"http") {
+		t.Error("the transfer hash links nowhere: the shop has no explorer URL")
+	}
+
+	// Only a settled order shows a payout: a refunded one keeps its payout columns but is not "paid out".
+	p, err = newOrderPage(db.GetOrderForPageRow{ID: "ord_9", Kind: "goods", Status: "refunded", Items: items, TotalMinor: cents(3500),
+		PayoutDate: "2026-12-05", PayoutMinor: &minor, PayoutTx: &tx})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(renderString(t, orderView(p)), "Paid out") {
+		t.Error("a refunded order shows a payout")
+	}
+	if got := orderStatus("settled"); got.Word != "Settled" || got.Tone != "muted" {
+		t.Errorf("settled in a list: %+v", got)
+	}
+}

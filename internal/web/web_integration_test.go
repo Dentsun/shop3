@@ -142,3 +142,49 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 		}
 	}
 }
+
+// A settled order's page shows the payout it read from its own row, and an unsettled one shows none.
+func TestOrderPage_ShowsThePayoutOfASettledOrder(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.New(t)
+	q := db.New(pool)
+	now := time.Date(2026, 12, 5, 12, 0, 0, 0, time.UTC)
+	const lifecycle, tx = "202612050000042", "0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060"
+	for i, status := range []string{"settled", "shipped"} {
+		id := orderID(i + 1)
+		if err := q.InsertOrder(ctx, db.InsertOrderParams{ID: id, Kind: "goods", CheckoutSessionID: fmt.Sprintf("cs_%d", i), Items: []byte(`[]`), TotalMinor: 3500,
+			LifecycleID: &[]string{fmt.Sprintf("20261205000004%d", i+2)}[0], Now: now}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := pool.Exec(ctx, `update orders set status = 'shipped' where id = $1`, id); err != nil {
+			t.Fatal(err)
+		}
+		if status == "settled" {
+			if _, err := pool.Exec(ctx, `update orders set lifecycle_id = $2 where id = $1`, id, lifecycle); err != nil {
+				t.Fatal(err)
+			}
+			n, err := q.SettleOrders(ctx, db.SettleOrdersParams{PayoutDate: "2026-12-05", PayoutMinor: 9770, PayoutTx: tx, Now: now, LifecycleIds: []string{lifecycle}})
+			if err != nil || n != 1 {
+				t.Fatalf("settle: %d, %v", n, err)
+			}
+		}
+	}
+	h := New(Deps{API: http.NotFoundHandler(), Catalog: catalog.NewStore(pool), DB: pool})
+	get := func(n int) string {
+		rec := httptest.NewRecorder()
+		h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/orders/"+orderID(n), nil))
+		if rec.Code != http.StatusOK {
+			t.Fatalf("GET order %d: %d", n, rec.Code)
+		}
+		return rec.Body.String()
+	}
+	settled, shipped := get(1), get(2)
+	for _, want := range []string{`<span class="done">Paid out</span>`, `<p>Paid out $97.70 on 2026-12-05</p>`, `<code class="muted">` + tx + `</code>`} {
+		if !strings.Contains(settled, want) {
+			t.Errorf("the settled order's page lacks %q", want)
+		}
+	}
+	if strings.Contains(settled, lifecycle) || strings.Contains(shipped, "Paid out") || strings.Contains(shipped, tx) {
+		t.Error("a page shows a lifecycle ID, or a payout for an order that is not settled")
+	}
+}

@@ -19,8 +19,13 @@ type orderPage struct {
 	Total  string
 	Refund string // the amount sent back, with a minus sign, once the order is refunded
 	ShipTo *checkout.Address
+	Payout *payout // set once the acquirer has paid the order out
 	Bag    int
 }
+
+// payout is the acquirer's payout that settled an order: the whole business day's payout, not this order's share, and
+// the transfer that paid it, as text (the shop has no explorer URL to link it to).
+type payout struct{ Line, Tx string }
 
 // orderLine is one line: Name carries the quantity, Product is the bare name the picture's alt text uses.
 type orderLine struct{ Name, Amount, Product, Image string }
@@ -59,6 +64,9 @@ func newOrderPage(o db.GetOrderForPageRow) (orderPage, error) {
 			return orderPage{}, fmt.Errorf("decode order %s ship-to: %w", o.ID, err)
 		}
 	}
+	if o.Status == "settled" && o.PayoutMinor != nil && o.PayoutTx != nil {
+		p.Payout = &payout{Line: "Paid out " + usd(*o.PayoutMinor) + " on " + o.PayoutDate, Tx: *o.PayoutTx}
+	}
 	return p, nil
 }
 
@@ -80,6 +88,8 @@ func (o orderPage) Steps() []step {
 		return []step{{"Paid", true}, {soon, false}}
 	case "shipped", "delivered":
 		return []step{{"Paid", true}, {last, true}}
+	case "settled":
+		return []step{{"Paid", true}, {"Shipped", true}, {"Paid out", true}}
 	}
 	return nil
 }
