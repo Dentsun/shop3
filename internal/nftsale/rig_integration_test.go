@@ -42,11 +42,11 @@ func (f fakeCatalog) Get(_ context.Context, id string) (catalog.Product, error) 
 	return catalog.Product{}, catalog.ErrNotFound
 }
 
-func stampCatalog() fakeCatalog {
+func catCatalog() fakeCatalog {
 	p := price
 	return fakeCatalog{
-		"stamp-01": {ID: "stamp-01", Kind: catalog.KindNFT, Name: "Stamp <One> & Co", Description: "Art.", PriceBase: &p},
-		"stamp-02": {ID: "stamp-02", Kind: catalog.KindNFT, Name: "Stamp Two", Description: "More art.", PriceBase: &p},
+		"cat-01": {ID: "cat-01", Kind: catalog.KindNFT, Name: "Cat <One> & Co", Description: "Art.", PriceBase: &p},
+		"cat-02": {ID: "cat-02", Kind: catalog.KindNFT, Name: "Cat Two", Description: "More art.", PriceBase: &p},
 	}
 }
 
@@ -83,7 +83,7 @@ func newLimitedRig(t *testing.T, budget time.Duration, perPayer, perDay int) *ri
 
 // newService is another process on the same database and chain.
 func (r *rig) newService(budget time.Duration) *nftsale.Service {
-	return nftsale.NewService(r.pool, r.clock, r.chain, stampCatalog(), nftsale.Config{
+	return nftsale.NewService(r.pool, r.clock, r.chain, catCatalog(), nftsale.Config{
 		PublicURL: "https://shop.test", PayTo: terms.PayTo, SettleBudget: budget, LimitPerPayer: r.perPayer, LimitPerDay: r.perDay,
 	})
 }
@@ -113,7 +113,7 @@ func (r *rig) inputFrom(key *ecdsa.PrivateKey, productID string, mutate func(*x4
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	return nftsale.Input{Payment: v, ProductID: productID, Name: "Stamp", Price: price, DeliverTo: v.Payer}
+	return nftsale.Input{Payment: v, ProductID: productID, Name: "Cat", Price: price, DeliverTo: v.Payer}
 }
 
 type paymentRow struct {

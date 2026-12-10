@@ -376,7 +376,7 @@ func TestComplete_ExpiredSessionRefusedUnderLock(t *testing.T) {
 
 func TestComplete_NotReadySessionIs409WithSession(t *testing.T) {
 	sh := newPayShop(t)
-	notReady := sh.newSession(`{"line_items":[{"id":"stamp-01"}]}`)
+	notReady := sh.newSession(`{"line_items":[{"id":"cat-02"}]}`)
 	canceled := sh.newSession(oneTeeBody)
 	sh.decode(sh.do("POST", "/checkout_sessions/"+canceled.ID+"/cancel", "c1", ""), 200)
 	doneID, _ := sh.pay()

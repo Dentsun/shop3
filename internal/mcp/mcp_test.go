@@ -46,8 +46,8 @@ func ptr(v int64) *int64 { return &v }
 
 func sampleCatalog() *fakeCatalog {
 	return &fakeCatalog{products: []catalog.Product{
-		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", PriceMinor: ptr(3500)},
-		{ID: "stamp-01", Kind: catalog.KindNFT, Name: "Stamp 01", PriceBase: ptr(1_000_000)},
+		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", PriceMinor: ptr(3500), Image: "/static/products/tee-black.png"},
+		{ID: "cat-02", Kind: catalog.KindNFT, Name: "Neon Visor Cat", PriceBase: ptr(1_000_000), Image: "/static/products/cat-02.png"},
 	}}
 }
 
@@ -136,13 +136,13 @@ func TestInstructions_SayHowToPayAndNeverToSendSecrets(t *testing.T) {
 	}
 }
 
-func TestSearchProducts_PassesTheFilterAndAddsPurchaseURLToNFTs(t *testing.T) {
+func TestSearchProducts_PassesTheFilterAndAddsImageAndPurchaseURLs(t *testing.T) {
 	cat := sampleCatalog()
-	res := call(t, connect(t, cat), "search_products", map[string]any{"query": "stamp", "kind": "nft", "max_price_base": 5_000_000})
+	res := call(t, connect(t, cat), "search_products", map[string]any{"query": "cat", "kind": "nft", "max_price_base": 5_000_000})
 	if res.IsError {
 		t.Fatal(text(res))
 	}
-	if cat.filter.Query != "stamp" || cat.filter.Kind != "nft" || cat.filter.MaxPriceBase == nil || *cat.filter.MaxPriceBase != 5_000_000 || cat.filter.MaxPriceMinor != nil {
+	if cat.filter.Query != "cat" || cat.filter.Kind != "nft" || cat.filter.MaxPriceBase == nil || *cat.filter.MaxPriceBase != 5_000_000 || cat.filter.MaxPriceMinor != nil {
 		t.Fatalf("filter %+v", cat.filter)
 	}
 	var out struct {
@@ -156,10 +156,10 @@ func TestSearchProducts_PassesTheFilterAndAddsPurchaseURLToNFTs(t *testing.T) {
 		t.Fatalf("products %v", out.Products)
 	}
 	tee, nft := out.Products[0], out.Products[1]
-	if tee["price_minor"] != float64(3500) || tee["currency"] != "usd" || tee["purchase_url"] != nil {
+	if tee["price_minor"] != float64(3500) || tee["currency"] != "usd" || tee["purchase_url"] != nil || tee["image_url"] != publicURL+"/static/products/tee-black.png" {
 		t.Errorf("goods: %v", tee)
 	}
-	if nft["price_base"] != float64(1_000_000) || nft["currency"] != "usdc" || nft["purchase_url"] != publicURL+"/v1/nfts/stamp-01/purchase" {
+	if nft["price_base"] != float64(1_000_000) || nft["currency"] != "usdc" || nft["purchase_url"] != publicURL+"/v1/nfts/cat-02/purchase" || nft["image_url"] != publicURL+"/static/products/cat-02.png" {
 		t.Errorf("nft: %v", nft)
 	}
 }
@@ -175,8 +175,8 @@ func TestSearchProducts_RefusesAContradictoryFilter(t *testing.T) {
 
 func TestGetProduct_ReturnsDetailsOrNotFound(t *testing.T) {
 	cs := connect(t, sampleCatalog())
-	res := call(t, cs, "get_product", map[string]any{"product_id": "stamp-01"})
-	if res.IsError || !strings.Contains(text(res), publicURL+"/v1/nfts/stamp-01/purchase") {
+	res := call(t, cs, "get_product", map[string]any{"product_id": "cat-02"})
+	if res.IsError || !strings.Contains(text(res), publicURL+"/v1/nfts/cat-02/purchase") || !strings.Contains(text(res), `"image_url":"`+publicURL+"/static/products/cat-02.png") {
 		t.Fatalf("got error=%v %q", res.IsError, text(res))
 	}
 	if res := call(t, cs, "get_product", map[string]any{"product_id": "nope"}); !res.IsError || !strings.Contains(text(res), "no such product") {

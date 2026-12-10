@@ -38,7 +38,7 @@ type nftShop struct {
 
 func nftProducts() *fakeCatalog {
 	return &fakeCatalog{products: append(sampleProducts(),
-		catalog.Product{ID: "stamp-02", Kind: catalog.KindNFT, Name: "Stamp Two", Description: "More.", PriceBase: i64(1_000_000)})}
+		catalog.Product{ID: "cat-03", Kind: catalog.KindNFT, Name: "Arcade Cat", Description: "More.", PriceBase: i64(1_000_000)})}
 }
 
 // newNFTShop uses a 4-connection pool, so a request that held a connection across a wait would deadlock the
@@ -213,8 +213,8 @@ func TestPurchase_B3_SamePaymentOtherProductIs409(t *testing.T) {
 	s := newNFTShop(t, 5*time.Second)
 	header := signed(t, nil)
 	purchase(s.router, nftPath, "", header)
-	got := purchase(s.router, "/v1/nfts/stamp-02/purchase", "", header)
-	if got.Code != http.StatusConflict || errorCode(t, got) != "payment_already_used" || strings.Contains(got.Body.String(), "stamp-01") || got.Header().Get(x402.HeaderResponse) != "" {
+	got := purchase(s.router, "/v1/nfts/cat-03/purchase", "", header)
+	if got.Code != http.StatusConflict || errorCode(t, got) != "payment_already_used" || strings.Contains(got.Body.String(), "cat-02") || got.Header().Get(x402.HeaderResponse) != "" {
 		t.Fatalf("got %d %s", got.Code, got.Body)
 	}
 	if s.chain.Tokens() != 1 {
@@ -334,7 +334,7 @@ func TestNFTOrder_GetShowsTokenAndHashes(t *testing.T) {
 		order["settle_tx"] != body["settle_tx"] || order["mint_tx"] != body["mint_tx"] || order["deliver_to"] != body["deliver_to"] || len(items) != 1 {
 		t.Fatalf("order %v", order)
 	}
-	if it, _ := items[0].(map[string]any); it["unit_amount_base"] != float64(1_000_000) || it["product_id"] != "stamp-01" || it["unit_amount_minor"] != nil {
+	if it, _ := items[0].(map[string]any); it["unit_amount_base"] != float64(1_000_000) || it["product_id"] != "cat-02" || it["unit_amount_minor"] != nil {
 		t.Fatalf("item %v", items[0])
 	}
 }
@@ -362,12 +362,12 @@ func TestRefund_NFTOrder_409(t *testing.T) {
 	}
 }
 
-func TestMetadata_ServesTheDrawingFromTheChain(t *testing.T) {
+func TestMetadata_PointsAtTheCatsPictureFromTheChain(t *testing.T) {
 	s := newNFTShop(t, 5*time.Second)
 	body := receipt(t, purchase(s.router, nftPath, "", signed(t, nil)))
 	got := get(s.router, "/v1/nfts/metadata/"+body["token_id"])
 	var m nftsale.Metadata
-	if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &m) != nil || m.Name != "Stamp" || !strings.HasPrefix(m.Image, "data:image/svg+xml;base64,") {
+	if got.Code != http.StatusOK || json.Unmarshal(got.Body.Bytes(), &m) != nil || m.Name != "Neon Visor Cat" || m.Image != "https://shop.test/static/products/cat-02.png" {
 		t.Fatalf("got %d %s", got.Code, got.Body)
 	}
 	for _, id := range []string{"999", "0", "abc", "-1"} {

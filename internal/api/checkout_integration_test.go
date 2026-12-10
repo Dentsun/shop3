@@ -64,7 +64,7 @@ func (sh *shop) seed(teePrice int64) {
 	err := catalog.NewStore(sh.pool).Seed(context.Background(), []catalog.Product{
 		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "tee", Category: "tees", PriceMinor: p(teePrice)},
 		{ID: "cap-red", Kind: catalog.KindGoods, Name: "Red Cap", Description: "cap", Category: "caps", PriceMinor: p(1500)},
-		{ID: "stamp-01", Kind: catalog.KindNFT, Name: "Stamp", Description: "stamp", Category: "stamps", PriceBase: p(1_000_000)},
+		{ID: "cat-02", Kind: catalog.KindNFT, Name: "Neon Visor Cat", Description: "A cat.", Category: "cats", PriceBase: p(1_000_000)},
 	})
 	if err != nil {
 		sh.t.Fatal(err)
@@ -151,7 +151,7 @@ func TestCheckoutSessions(t *testing.T) {
 
 	t.Run("unknown product, NFT and empty list make a not-ready session with a message", func(t *testing.T) {
 		for i, body := range []string{
-			`{"line_items":[{"id":"nope"}]}`, `{"line_items":[{"id":"stamp-01"}]}`, `{"line_items":[]}`, `{}`,
+			`{"line_items":[{"id":"nope"}]}`, `{"line_items":[{"id":"cat-02"}]}`, `{"line_items":[]}`, `{}`,
 		} {
 			s := sh.decode(sh.do("POST", "/checkout_sessions", fmt.Sprintf("nr-%d", i), body), 201)
 			if s.Status != "not_ready_for_payment" || len(s.Messages) != 1 || s.total() != 0 {

@@ -30,7 +30,7 @@ var nftTerms = x402.Terms{
 	PayTo: common.HexToAddress("0x90F79bf6EB2c4f870365E785982E1f101E93b906"), Name: "USDC", Version: "2",
 }
 
-const nftPath = "/v1/nfts/stamp-01/purchase" // sampleProducts prices stamp-01 at 1000000
+const nftPath = "/v1/nfts/cat-02/purchase" // sampleProducts prices cat-02 at 1000000
 
 // fakeSales answers every purchase with one canned result, and remembers what it was asked.
 type fakeSales struct {
@@ -72,12 +72,12 @@ func (f *fakeSales) Repeat(_ context.Context, in nftsale.Input) (nftsale.Result,
 }
 
 func (f *fakeSales) Metadata(context.Context, string) (nftsale.Metadata, error) {
-	return nftsale.Metadata{Name: "Stamp"}, nil
+	return nftsale.Metadata{Name: "Neon Visor Cat"}, nil
 }
 
 var deliveredSale = nftsale.Result{
 	State: nftsale.Delivered, OrderID: "ord_" + strings.Repeat("a", 32), PaymentID: "pay_" + strings.Repeat("b", 32), Status: "delivered",
-	Payer: "0x15d34aaf54267db7d7c367839ab2c6a65a2c6a65", ProductID: "stamp-01", DeliverTo: "0x15d34aaf54267db7d7c367839ab2c6a65a2c6a65",
+	Payer: "0x15d34aaf54267db7d7c367839ab2c6a65a2c6a65", ProductID: "cat-02", DeliverTo: "0x15d34aaf54267db7d7c367839ab2c6a65a2c6a65",
 	TokenID: "7", SettleTx: "0x" + strings.Repeat("c", 64), MintTx: "0x" + strings.Repeat("d", 64), PermalinkURL: "https://shop.test/v1/orders/x",
 }
 
@@ -93,7 +93,7 @@ func nftRouter(rec Sales) http.Handler {
 	return NewRouter(&fakePinger{}, &fakeCatalog{products: sampleProducts()}, nil, nil, nil, nil, nil, NewNFTs(&fakeCatalog{products: sampleProducts()}, v, rec, "https://shop.test"))
 }
 
-// signed is a valid payment for stamp-01 that tests then break one field of.
+// signed is a valid payment for cat-02 that tests then break one field of.
 func signed(t *testing.T, mutate func(*x402test.Payment)) string {
 	t.Helper()
 	p := x402test.Payment{Terms: nftTerms, To: nftTerms.PayTo, Value: 1_000_000, ValidBefore: nftNow.Unix() + 60, Nonce: [32]byte{1}}
@@ -311,7 +311,7 @@ func TestPurchase_ADeliveredSaleIs200WithTheReceipt(t *testing.T) {
 	}
 	payer := strings.ToLower(crypto.PubkeyToAddress(testKey("payer").PublicKey).Hex())
 	in := sales.calls[0]
-	if in.ProductID != "stamp-01" || in.DeliverTo != payer || in.Payment.Payer != payer || in.Payment.Value != 1_000_000 || in.Price != 1_000_000 {
+	if in.ProductID != "cat-02" || in.DeliverTo != payer || in.Payment.Payer != payer || in.Payment.Value != 1_000_000 || in.Price != 1_000_000 || in.Image != "/static/products/cat-02.png" {
 		t.Fatalf("asked %+v", in)
 	}
 }

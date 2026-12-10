@@ -1,192 +1,483 @@
+# The shop catalog, seeded at start-up (ADR 0019). Pictures are cut from the product sheet by scripts/cropsheet
+# (ADR 0049). Goods follow the sheet row by row, then the cats.
 products:
+  - id: hoodie-black
+    kind: goods
+    name: Black Hoodie
+    description: Black pullover hoodie with an embroidered cat crest on the chest.
+    category: hoodies
+    image: /static/products/hoodie-black.png
+    sizes: [S, M, L, XL]
+    price_minor: 5500
+  - id: tee-grey
+    kind: goods
+    name: Grey Tee
+    description: Heather grey tee with a small pixel cat on the chest.
+    category: tees
+    image: /static/products/tee-grey.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: tee-cream
+    kind: goods
+    name: Cream Tee
+    description: Cream tee with a pixel cat waving both paws.
+    category: tees
+    image: /static/products/tee-cream.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
   - id: tee-black-m
     kind: goods
     name: Black Tee (M)
-    description: Plain black cotton tee, medium.
+    description: Black cotton tee with a framed pixel cat print, medium.
     category: tees
+    image: /static/products/tee-black.png
     sizes: [M]
     price_minor: 3500
   - id: tee-black-l
     kind: goods
     name: Black Tee (L)
-    description: Plain black cotton tee, large.
+    description: Black cotton tee with a framed pixel cat print, large.
     category: tees
+    image: /static/products/tee-black.png
     sizes: [L]
     price_minor: 3500
-  - id: tee-white-m
-    kind: goods
-    name: White Tee (M)
-    description: Plain white cotton tee, medium.
-    category: tees
-    sizes: [M]
-    price_minor: 3200
-  - id: tee-grey-l
-    kind: goods
-    name: Grey Tee (L)
-    description: Soft grey cotton tee, large.
-    category: tees
-    sizes: [L]
-    price_minor: 3200
-  - id: tee-navy-s
-    kind: goods
-    name: Navy Tee (S)
-    description: Navy cotton tee with a relaxed fit, small.
-    category: tees
-    sizes: [S]
-    price_minor: 3400
-  - id: tee-green-m
-    kind: goods
-    name: Green Tee (M)
-    description: Forest green cotton tee, medium.
-    category: tees
-    sizes: [M]
-    price_minor: 3600
-  - id: hoodie-black-m
-    kind: goods
-    name: Black Hoodie (M)
-    description: Heavy black fleece hoodie with a front pocket, medium.
-    category: hoodies
-    sizes: [M]
-    price_minor: 5500
-  - id: hoodie-black-l
-    kind: goods
-    name: Black Hoodie (L)
-    description: Heavy black fleece hoodie with a front pocket, large.
-    category: hoodies
-    sizes: [L]
-    price_minor: 5500
-  - id: hoodie-grey-m
-    kind: goods
-    name: Grey Zip Hoodie (M)
-    description: Light grey zip hoodie in brushed cotton, medium.
-    category: hoodies
-    sizes: [M]
-    price_minor: 6000
-  - id: hoodie-navy-l
-    kind: goods
-    name: Navy Hoodie (L)
-    description: Navy pullover hoodie with a drawstring hood, large.
-    category: hoodies
-    sizes: [L]
-    price_minor: 5200
-  - id: hoodie-red-s
-    kind: goods
-    name: Red Hoodie (S)
-    description: Brick red pullover hoodie, small.
-    category: hoodies
-    sizes: [S]
-    price_minor: 4800
   - id: cap-black
     kind: goods
     name: Black Cap
-    description: Black six-panel cotton cap with an adjustable strap.
+    description: Black six-panel cap with a small cat patch on the front.
     category: caps
+    image: /static/products/cap-black.png
     price_minor: 1800
-  - id: cap-navy
+  - id: beanie-forest-green
     kind: goods
-    name: Navy Cap
-    description: Navy baseball cap with a curved brim.
-    category: caps
-    price_minor: 1800
-  - id: cap-khaki
-    kind: goods
-    name: Khaki Cap
-    description: Khaki twill cap with a metal buckle.
-    category: caps
-    price_minor: 2000
-  - id: cap-white
-    kind: goods
-    name: White Cap
-    description: White unstructured cotton cap.
-    category: caps
-    price_minor: 1600
-  - id: beanie-grey
-    kind: goods
-    name: Grey Beanie
-    description: Grey ribbed knit beanie.
-    category: caps
+    name: Forest Green Beanie
+    description: Forest green cuffed beanie with a small cat patch.
+    category: beanies
+    image: /static/products/beanie-forest-green.png
     price_minor: 1500
-  - id: socks-black-3
+  - id: hoodie-forest-green
     kind: goods
-    name: Black Socks (3 pack)
-    description: Three pairs of black cotton crew socks.
-    category: socks
-    price_minor: 1200
-  - id: socks-white-3
+    name: Forest Green Hoodie
+    description: Forest green pullover hoodie with an embroidered cat crest.
+    category: hoodies
+    image: /static/products/hoodie-forest-green.png
+    sizes: [S, M, L, XL]
+    price_minor: 5500
+  - id: beanie-mustard
     kind: goods
-    name: White Socks (3 pack)
-    description: Three pairs of white cotton crew socks.
-    category: socks
-    price_minor: 1200
-  - id: socks-wool-grey
+    name: Mustard Beanie
+    description: Mustard cuffed beanie with a small grey cat patch.
+    category: beanies
+    image: /static/products/beanie-mustard.png
+    price_minor: 1500
+  - id: tee-black-emblem
     kind: goods
-    name: Grey Wool Socks
-    description: One pair of thick grey wool socks.
-    category: socks
-    price_minor: 900
-  - id: socks-ankle-5
+    name: Black Emblem Tee
+    description: Black tee with a gold square cat emblem on the chest.
+    category: tees
+    image: /static/products/tee-black-emblem.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: tee-olive
     kind: goods
-    name: Ankle Socks (5 pack)
-    description: Five pairs of low-cut ankle socks in mixed colours.
-    category: socks
-    price_minor: 500
-  - id: stamp-01
+    name: Olive Tee
+    description: Olive tee with a framed pixel cat print.
+    category: tees
+    image: /static/products/tee-olive.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: tee-cream-paw
+    kind: goods
+    name: Cream Paw Tee
+    description: Cream tee with a small orange paw print on the chest.
+    category: tees
+    image: /static/products/tee-cream-paw.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: tee-navy-patch
+    kind: goods
+    name: Navy Patch Tee
+    description: Navy tee with a square cat patch on the chest.
+    category: tees
+    image: /static/products/tee-navy-patch.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: bucket-hat-black
+    kind: goods
+    name: Black Bucket Hat
+    description: Black bucket hat with a cat patch on the front.
+    category: bucket-hats
+    image: /static/products/bucket-hat-black.png
+    price_minor: 2200
+  - id: long-sleeve-black
+    kind: goods
+    name: Black Long Sleeve
+    description: Black long sleeve tee with a small cat on the chest and printed sleeves.
+    category: long-sleeves
+    image: /static/products/long-sleeve-black.png
+    sizes: [S, M, L, XL]
+    price_minor: 4200
+  - id: bucket-hat-navy
+    kind: goods
+    name: Navy Bucket Hat
+    description: Navy bucket hat with a small cat patch.
+    category: bucket-hats
+    image: /static/products/bucket-hat-navy.png
+    price_minor: 2200
+  - id: long-sleeve-black-flame
+    kind: goods
+    name: Black Flame-Sleeve Long Sleeve
+    description: Black long sleeve tee with orange prints down both sleeves and a cat on the chest.
+    category: long-sleeves
+    image: /static/products/long-sleeve-black-flame.png
+    sizes: [S, M, L, XL]
+    price_minor: 4200
+  - id: zip-hoodie-black
+    kind: goods
+    name: Black Zip Hoodie
+    description: Black zip hoodie with a small cat badge on the chest.
+    category: hoodies
+    image: /static/products/zip-hoodie-black.png
+    sizes: [S, M, L, XL]
+    price_minor: 6000
+  - id: tee-mustard
+    kind: goods
+    name: Mustard Tee
+    description: Mustard tee with a small pixel cat on the chest.
+    category: tees
+    image: /static/products/tee-mustard.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: tee-navy-framed
+    kind: goods
+    name: Navy Framed Tee
+    description: Navy tee with a purple-framed pixel cat print.
+    category: tees
+    image: /static/products/tee-navy-framed.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: tee-grey-paw
+    kind: goods
+    name: Grey Paw Print Tee
+    description: Heather grey tee with a grid of nine pixel paw prints.
+    category: tees
+    image: /static/products/tee-grey-paw.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: cap-cream
+    kind: goods
+    name: Cream Cap
+    description: Cream six-panel cap with a cat patch on the front.
+    category: caps
+    image: /static/products/cap-cream.png
+    price_minor: 2000
+  - id: hoodie-navy
+    kind: goods
+    name: Navy Hoodie
+    description: Navy pullover hoodie with a pixel cat print on the chest.
+    category: hoodies
+    image: /static/products/hoodie-navy.png
+    sizes: [S, M, L, XL]
+    price_minor: 5500
+  - id: work-jacket-tan
+    kind: goods
+    name: Tan Work Jacket
+    description: Tan canvas work jacket with a brown corduroy collar.
+    category: jackets
+    image: /static/products/work-jacket-tan.png
+    sizes: [S, M, L, XL]
+    price_minor: 8500
+  - id: crewneck-black
+    kind: goods
+    name: Black Crewneck
+    description: Black crewneck sweatshirt with a pixel cat crest.
+    category: crewnecks
+    image: /static/products/crewneck-black.png
+    sizes: [S, M, L, XL]
+    price_minor: 4800
+  - id: crewneck-black-pocket
+    kind: goods
+    name: Black Pocket Crewneck
+    description: Black crewneck sweatshirt with a small cat on the chest.
+    category: crewnecks
+    image: /static/products/crewneck-black-pocket.png
+    sizes: [S, M, L, XL]
+    price_minor: 4800
+  - id: tee-orange
+    kind: goods
+    name: Orange Tee
+    description: Burnt orange tee with a pixel cat print.
+    category: tees
+    image: /static/products/tee-orange.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: tee-black-graphic
+    kind: goods
+    name: Black Graphic Tee
+    description: Black tee with a large gold and pink cat graphic.
+    category: tees
+    image: /static/products/tee-black-graphic.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: tee-lavender
+    kind: goods
+    name: Lavender Tee
+    description: Lavender tee with a small pixel cat on the chest.
+    category: tees
+    image: /static/products/tee-lavender.png
+    sizes: [S, M, L, XL]
+    price_minor: 3500
+  - id: bucket-hat-black-logo
+    kind: goods
+    name: Black Logo Bucket Hat
+    description: Black bucket hat with an embroidered cat logo.
+    category: bucket-hats
+    image: /static/products/bucket-hat-black-logo.png
+    price_minor: 2200
+  - id: coach-jacket-black
+    kind: goods
+    name: Black Coach Jacket
+    description: Black snap-front coach jacket with a small chest logo.
+    category: jackets
+    image: /static/products/coach-jacket-black.png
+    sizes: [S, M, L, XL]
+    price_minor: 7500
+  - id: crewneck-grey
+    kind: goods
+    name: Grey Crewneck
+    description: Heather grey crewneck sweatshirt with a pixel cat on the chest.
+    category: crewnecks
+    image: /static/products/crewneck-grey.png
+    sizes: [S, M, L, XL]
+    price_minor: 4800
+  - id: cap-lavender
+    kind: goods
+    name: Lavender Cap
+    description: Lavender cap with a small orange cat patch.
+    category: caps
+    image: /static/products/cap-lavender.png
+    price_minor: 2000
+  - id: cat-01
     kind: nft
-    name: "Shop3 Receipt Stamp #1"
-    description: A plain stamp in warm yellow.
-    category: receipt-stamps
-    price_base: 1000000
-  - id: stamp-02
-    kind: nft
-    name: "Shop3 Receipt Stamp #2"
-    description: A stamp with a green check mark.
-    category: receipt-stamps
-    price_base: 1000000
-  - id: stamp-03
-    kind: nft
-    name: "Shop3 Receipt Stamp #3"
-    description: A stamp with a blue border.
-    category: receipt-stamps
-    price_base: 1500000
-  - id: stamp-04
-    kind: nft
-    name: "Shop3 Receipt Stamp #4"
-    description: A stamp with a red ribbon.
-    category: receipt-stamps
-    price_base: 2000000
-  - id: stamp-05
-    kind: nft
-    name: "Shop3 Receipt Stamp #5"
-    description: A stamp in black and white.
-    category: receipt-stamps
-    price_base: 2500000
-  - id: stamp-06
-    kind: nft
-    name: "Shop3 Receipt Stamp #6"
-    description: A stamp with a purple seal.
-    category: receipt-stamps
+    name: Wizard Cat
+    description: A grey pixel cat in a purple wizard hat holding a glowing staff.
+    category: cats
+    image: /static/products/cat-01.png
     price_base: 3000000
-  - id: stamp-07
+  - id: cat-02
     kind: nft
-    name: "Shop3 Receipt Stamp #7"
-    description: A stamp with an orange sun.
-    category: receipt-stamps
-    price_base: 3500000
-  - id: stamp-08
+    name: Neon Visor Cat
+    description: A grey pixel cat in a neon visor on a synthwave grid.
+    category: cats
+    image: /static/products/cat-02.png
+    price_base: 1000000
+  - id: cat-03
     kind: nft
-    name: "Shop3 Receipt Stamp #8"
-    description: A stamp with a teal wave.
-    category: receipt-stamps
-    price_base: 4000000
-  - id: stamp-09
+    name: Arcade Cat
+    description: An orange pixel cat in a headset at an arcade screen.
+    category: cats
+    image: /static/products/cat-03.png
+    price_base: 1000000
+  - id: cat-04
     kind: nft
-    name: "Shop3 Receipt Stamp #9"
-    description: A stamp with a pink star.
-    category: receipt-stamps
-    price_base: 4500000
-  - id: stamp-10
+    name: Pirate Cat
+    description: An orange pixel cat in a pirate hat and eyepatch.
+    category: cats
+    image: /static/products/cat-04.png
+    price_base: 2000000
+  - id: cat-05
     kind: nft
-    name: "Shop3 Receipt Stamp #10"
-    description: A gold stamp, the last of the set.
-    category: receipt-stamps
-    price_base: 5000000
+    name: Ninja Cat
+    description: A grey pixel cat in a ninja headband before a stone wall.
+    category: cats
+    image: /static/products/cat-05.png
+    price_base: 1000000
+  - id: cat-06
+    kind: nft
+    name: Torchlight Knight Cat
+    description: A grey pixel cat in armour with a sword by a torch-lit brick wall.
+    category: cats
+    image: /static/products/cat-06.png
+    price_base: 1000000
+  - id: cat-07
+    kind: nft
+    name: Plumed Knight Cat
+    description: An orange pixel cat in a plumed knight helmet and red scarf.
+    category: cats
+    image: /static/products/cat-07.png
+    price_base: 1000000
+  - id: cat-08
+    kind: nft
+    name: Red Scarf Cat
+    description: An orange pixel cat in a red scarf under a blue sky.
+    category: cats
+    image: /static/products/cat-08.png
+    price_base: 1000000
+  - id: cat-09
+    kind: nft
+    name: Sword Ranger Cat
+    description: An orange pixel cat with a sword on its back before a stone wall.
+    category: cats
+    image: /static/products/cat-09.png
+    price_base: 1000000
+  - id: cat-10
+    kind: nft
+    name: Golden Helm Cat
+    description: A grey pixel cat in a golden helm in a green valley.
+    category: cats
+    image: /static/products/cat-10.png
+    price_base: 1000000
+  - id: cat-11
+    kind: nft
+    name: Iron Guard Cat
+    description: A grey pixel cat in iron armour before a dark brick wall.
+    category: cats
+    image: /static/products/cat-11.png
+    price_base: 1000000
+  - id: cat-12
+    kind: nft
+    name: Astronaut Cat
+    description: A grey pixel cat in an astronaut helmet among the stars.
+    category: cats
+    image: /static/products/cat-12.png
+    price_base: 2000000
+  - id: cat-13
+    kind: nft
+    name: Comet Robo Cat
+    description: A grey pixel robot cat under a falling comet.
+    category: cats
+    image: /static/products/cat-13.png
+    price_base: 1000000
+  - id: cat-14
+    kind: nft
+    name: Spacewalk Cat
+    description: A grey pixel cat in a space suit and glass helmet.
+    category: cats
+    image: /static/products/cat-14.png
+    price_base: 1000000
+  - id: cat-15
+    kind: nft
+    name: Pastel Cat
+    description: A grey pixel cat on a soft pastel sky.
+    category: cats
+    image: /static/products/cat-15.png
+    price_base: 1000000
+  - id: cat-16
+    kind: nft
+    name: Cyborg Cat
+    description: A grey pixel cyborg cat with a red robot eye.
+    category: cats
+    image: /static/products/cat-16.png
+    price_base: 2000000
+  - id: cat-17
+    kind: nft
+    name: King Cat
+    description: An orange pixel cat in a gold crown and royal robe holding a sceptre.
+    category: cats
+    image: /static/products/cat-17.png
+    price_base: 3000000
+  - id: cat-18
+    kind: nft
+    name: Caped Hero Cat
+    description: An orange pixel cat in a red cape by a sunny forest.
+    category: cats
+    image: /static/products/cat-18.png
+    price_base: 1000000
+  - id: cat-19
+    kind: nft
+    name: Green Cap Adventurer Cat
+    description: An orange pixel cat in a green adventurer cap and tunic.
+    category: cats
+    image: /static/products/cat-19.png
+    price_base: 1000000
+  - id: cat-20
+    kind: nft
+    name: Stargazer Cat
+    description: A grey pixel cat in a space suit under a starry night sky.
+    category: cats
+    image: /static/products/cat-20.png
+    price_base: 1000000
+  - id: cat-21
+    kind: nft
+    name: Hooded Archer Cat
+    description: An orange pixel cat in a green hood between two torches.
+    category: cats
+    image: /static/products/cat-21.png
+    price_base: 1000000
+  - id: cat-22
+    kind: nft
+    name: Rainbow Shades Cat
+    description: A grey pixel cat in rainbow sunglasses on a pastel sky.
+    category: cats
+    image: /static/products/cat-22.png
+    price_base: 1000000
+  - id: cat-23
+    kind: nft
+    name: Katana Cat
+    description: An orange pixel cat with a katana and red scarf on a neon grid.
+    category: cats
+    image: /static/products/cat-23.png
+    price_base: 1000000
+  - id: cat-24
+    kind: nft
+    name: Sunset Bandit Cat
+    description: A grey pixel cat in dark shades and a red bandana at sunset.
+    category: cats
+    image: /static/products/cat-24.png
+    price_base: 1000000
+  - id: cat-25
+    kind: nft
+    name: Meadow Shades Cat
+    description: A grey pixel cat in purple sunglasses in a green meadow.
+    category: cats
+    image: /static/products/cat-25.png
+    price_base: 1000000
+  - id: cat-26
+    kind: nft
+    name: Cool Hoodie Cat
+    description: A grey pixel cat in sunglasses and a dark hoodie.
+    category: cats
+    image: /static/products/cat-26.png
+    price_base: 1000000
+  - id: cat-27
+    kind: nft
+    name: Eyepatch Rebel Cat
+    description: A grey pixel cat in an eyepatch and leather jacket before a city sunset.
+    category: cats
+    image: /static/products/cat-27.png
+    price_base: 1000000
+  - id: cat-28
+    kind: nft
+    name: Synthwave Cat
+    description: A pixel cat in a purple headband on a synthwave grid.
+    category: cats
+    image: /static/products/cat-28.png
+    price_base: 1000000
+  - id: cat-29
+    kind: nft
+    name: Red Bandana Cat
+    description: A grey pixel cat in a red bandana on a neon grid.
+    category: cats
+    image: /static/products/cat-29.png
+    price_base: 1000000
+  - id: cat-30
+    kind: nft
+    name: Fire Cat
+    description: A dark pixel cat with blue eyes surrounded by flames.
+    category: cats
+    image: /static/products/cat-30.png
+    price_base: 3000000
+  - id: cat-31
+    kind: nft
+    name: Trail Jacket Cat
+    description: An orange pixel cat in a brown trail jacket under a blue sky.
+    category: cats
+    image: /static/products/cat-31.png
+    price_base: 1000000
+  - id: cat-32
+    kind: nft
+    name: Spirit Flame Cat
+    description: A pale blue pixel cat wreathed in blue spirit flames.
+    category: cats
+    image: /static/products/cat-32.png
+    price_base: 3000000

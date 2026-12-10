@@ -135,6 +135,7 @@ type Order struct {
 type NFTItem struct {
 	ProductID      string `json:"product_id"`
 	Name           string `json:"name"`
+	Image          string `json:"image,omitempty"` // the picture path on the shop, empty on lines written before pictures
 	Quantity       int    `json:"quantity"`
 	UnitAmountBase int64  `json:"unit_amount_base"` // USDC base units
 }

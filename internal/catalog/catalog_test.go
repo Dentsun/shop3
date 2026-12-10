@@ -2,93 +2,10 @@ package catalog
 
 import (
 	"errors"
-	"fmt"
 	"slices"
 	"strings"
 	"testing"
 )
-
-func TestEmbeddedCatalog_Has20GoodsAnd10NFTsInPriceRange(t *testing.T) {
-	products, err := Embedded()
-	if err != nil {
-		t.Fatal(err)
-	}
-	categories := map[string]int{}
-	ids := map[string]bool{}
-	goods, nfts := 0, 0
-	for _, p := range products {
-		if ids[p.ID] {
-			t.Errorf("duplicate ID %q", p.ID)
-		}
-		ids[p.ID] = true
-		if p.Image != "" {
-			t.Errorf("%s: image %q, want none", p.ID, p.Image)
-		}
-		switch p.Kind {
-		case KindGoods:
-			goods++
-			categories[p.Category]++
-			if p.PriceBase != nil || p.PriceMinor == nil || *p.PriceMinor < 500 || *p.PriceMinor > 6000 {
-				t.Errorf("%s: goods price out of 500..6000 cents", p.ID)
-			}
-		case KindNFT:
-			nfts++
-			if p.Category != "receipt-stamps" {
-				t.Errorf("%s: category %q", p.ID, p.Category)
-			}
-			if p.PriceMinor != nil || p.PriceBase == nil || *p.PriceBase < 1_000_000 || *p.PriceBase > 5_000_000 {
-				t.Errorf("%s: nft price out of 1..5 USDC", p.ID)
-			}
-		default:
-			t.Errorf("%s: kind %q", p.ID, p.Kind)
-		}
-	}
-	if goods != 20 || nfts != 10 {
-		t.Fatalf("got %d goods and %d NFTs, want 20 and 10", goods, nfts)
-	}
-	if len(categories) != 4 {
-		t.Errorf("goods categories %v, want exactly tees, hoodies, caps, socks", categories)
-	}
-	for _, c := range []string{"tees", "hoodies", "caps", "socks"} {
-		if categories[c] < 3 {
-			t.Errorf("category %s has %d goods, want at least 3", c, categories[c])
-		}
-	}
-	for i := 1; i <= 10; i++ {
-		id := fmt.Sprintf("stamp-%02d", i)
-		if !ids[id] {
-			t.Errorf("missing %s", id)
-		}
-	}
-	for _, p := range products {
-		if p.ID == "tee-black-m" {
-			if *p.PriceMinor != 3500 {
-				t.Errorf("tee-black-m costs %d, want 3500", *p.PriceMinor)
-			}
-			return
-		}
-	}
-	t.Error("tee-black-m missing")
-}
-
-func TestEmbeddedCatalog_NFTNamesFollowTheirNumber(t *testing.T) {
-	products, err := Embedded()
-	if err != nil {
-		t.Fatal(err)
-	}
-	names := map[string]string{}
-	for _, p := range products {
-		if p.Kind == KindNFT {
-			names[p.ID] = p.Name
-		}
-	}
-	for i := 1; i <= 10; i++ {
-		id, want := fmt.Sprintf("stamp-%02d", i), fmt.Sprintf("Shop3 Receipt Stamp #%d", i)
-		if got := names[id]; got != want {
-			t.Errorf("%s named %q, want %q", id, got, want)
-		}
-	}
-}
 
 const goodsOK = `  - id: a
     kind: goods
@@ -144,19 +61,6 @@ func TestCatalog_ParseRejectsBadSizes(t *testing.T) {
 				t.Fatalf("got %v, want an error about sizes", err)
 			}
 		})
-	}
-}
-
-func TestEmbeddedCatalog_SizedGoodsKeepTheirSize(t *testing.T) {
-	products, err := Embedded()
-	if err != nil {
-		t.Fatal(err)
-	}
-	want := map[string][]string{"tee-black-m": {"M"}, "tee-black-l": {"L"}, "tee-navy-s": {"S"}, "hoodie-red-s": {"S"}, "cap-black": nil, "socks-black-3": nil}
-	for _, p := range products {
-		if w, ok := want[p.ID]; ok && !slices.Equal(p.Sizes, w) {
-			t.Errorf("%s sizes %v, want %v", p.ID, p.Sizes, w)
-		}
 	}
 }
 

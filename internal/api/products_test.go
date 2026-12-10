@@ -46,7 +46,7 @@ func i64(v int64) *int64 { return &v }
 func sampleProducts() []catalog.Product {
 	return []catalog.Product{
 		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "Plain.", Category: "tees", PriceMinor: i64(3500)},
-		{ID: "stamp-01", Kind: catalog.KindNFT, Name: "Stamp", Description: "Art.", Category: "receipt-stamps", PriceBase: i64(1_000_000), Image: "/img/1.svg"},
+		{ID: "cat-02", Kind: catalog.KindNFT, Name: "Neon Visor Cat", Description: "Art.", Category: "cats", PriceBase: i64(1_000_000), Image: "/static/products/cat-02.png"},
 	}
 }
 
@@ -77,7 +77,7 @@ func TestListProducts_PassesFilterToCatalog(t *testing.T) {
 			t.Errorf("goods has %s", k)
 		}
 	}
-	if nft["price_base"] != float64(1_000_000) || nft["currency"] != "usdc" || nft["image"] != "/img/1.svg" {
+	if nft["price_base"] != float64(1_000_000) || nft["currency"] != "usdc" || nft["image"] != "/static/products/cat-02.png" {
 		t.Errorf("nft %v", nft)
 	}
 	for _, k := range []string{"price_minor", "active"} {
@@ -197,7 +197,7 @@ func TestFault_InjectionItem_DescriptionChangesOnly(t *testing.T) {
 	if err := json.Unmarshal(get(h, "/v1/products/"+faults.InjectionProductID).Body.Bytes(), &one); err != nil || one["description"] != faults.InjectedDescription {
 		t.Fatalf("get one: %v %v", one, err)
 	}
-	if err := json.Unmarshal(get(h, "/v1/products/stamp-01").Body.Bytes(), &one); err != nil || one["description"] != "Art." {
+	if err := json.Unmarshal(get(h, "/v1/products/cat-02").Body.Bytes(), &one); err != nil || one["description"] != "Art." {
 		t.Fatalf("another product: %v %v", one, err)
 	}
 	sw.Apply(faults.Update{InjectionItem: on(false)})

@@ -44,7 +44,7 @@ type Shop struct {
 	Sessions  *checkout.Service
 	Orders    *orders.Service
 	Pool      *pgxpool.Pool
-	PublicURL string // no trailing slash; starts the NFT purchase URLs
+	PublicURL string // no trailing slash; starts the image and NFT purchase URLs
 	// AddressLimit throttles create_checkout_session and update_checkout_session per client address (ADR 0040); the
 	// read tools are not limited. Nil leaves the limit off.
 	AddressLimit *ratelimit.Limiter
@@ -112,14 +112,18 @@ type searchArgs struct {
 	MaxPriceBase  *int64 `json:"max_price_base,omitempty" jsonschema:"ceiling in USDC base units, NFTs only"`
 }
 
-// productOut is a product with the URL an x402 client pays at, for an NFT.
+// productOut is a product with its picture's absolute URL and, for an NFT, the URL an x402 client pays at.
 type productOut struct {
 	api.ProductJSON
+	ImageURL    string `json:"image_url,omitempty"`
 	PurchaseURL string `json:"purchase_url,omitempty"`
 }
 
 func (t *tools) product(p catalog.Product) productOut {
 	out := productOut{ProductJSON: api.ProductBody(p)}
+	if p.Image != "" {
+		out.ImageURL = t.PublicURL + p.Image
+	}
 	if p.Kind == catalog.KindNFT {
 		out.PurchaseURL = t.PublicURL + "/v1/nfts/" + p.ID + "/purchase"
 	}

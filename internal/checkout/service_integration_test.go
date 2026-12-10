@@ -26,7 +26,7 @@ func seed(t *testing.T, pool *pgxpool.Pool, tee int64) {
 	err := catalog.NewStore(pool).Seed(context.Background(), []catalog.Product{
 		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "tee", Category: "tees", PriceMinor: price(tee)},
 		{ID: "cap-red", Kind: catalog.KindGoods, Name: "Red Cap", Description: "cap", Category: "caps", PriceMinor: price(1500)},
-		{ID: "stamp-01", Kind: catalog.KindNFT, Name: "Stamp", Description: "stamp", Category: "stamps", PriceBase: price(1_000_000)},
+		{ID: "cat-02", Kind: catalog.KindNFT, Name: "Neon Visor Cat", Description: "A cat.", Category: "cats", PriceBase: price(1_000_000)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -78,7 +78,7 @@ func TestSessionLifecycle(t *testing.T) {
 	t.Run("an unknown product, an NFT and an empty list make a not-ready session", func(t *testing.T) {
 		for name, in := range map[string][]checkout.ItemInput{
 			"unknown": {{ProductID: "nope", Quantity: 1}},
-			"nft":     {{ProductID: "stamp-01", Quantity: 1}},
+			"nft":     {{ProductID: "cat-02", Quantity: 1}},
 			"empty":   nil,
 		} {
 			s, err := svc.Create(ctx, pool, in)

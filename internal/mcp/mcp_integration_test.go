@@ -246,7 +246,7 @@ func TestUpdateOverMCP_ReplacesItemsAndRESTSeesThem(t *testing.T) {
 
 func TestCreate_AnNFTOrAnEmptyListIsNotReadyForPayment(t *testing.T) {
 	r := newRig(t, dbtest.New(t))
-	for name, in := range map[string][]map[string]any{"nft": items("stamp-01", 1), "empty": nil, "unknown": items("no-such-product", 1)} {
+	for name, in := range map[string][]map[string]any{"nft": items("cat-02", 1), "empty": nil, "unknown": items("no-such-product", 1)} {
 		s := r.tool("create_checkout_session", map[string]any{"items": in})
 		if s["status"] != "not_ready_for_payment" || len(s["messages"].([]any)) == 0 {
 			t.Errorf("%s: %v", name, s)
