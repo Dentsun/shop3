@@ -154,7 +154,7 @@ td a.code { border-bottom: 1px solid var(--line); }
 .display { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.03em; }
 .live { display: flex; flex-direction: column; gap: var(--space-7); }
 .steps { display: flex; align-items: center; gap: var(--space-3); flex-wrap: wrap; font-size: 14px; line-height: 20px; }
-.steps .done { font-weight: 600; padding-bottom: 2px; border-bottom: 2px solid currentColor; }
+.steps .done { font-weight: 600; text-decoration: underline 2px; text-underline-offset: 4px; }
 .steps .rule { flex: 0 1 32px; height: 1px; background: var(--line); }
 .lines { display: flex; flex-direction: column; }
 .lines div { display: flex; justify-content: space-between; align-items: center; gap: var(--space-4); padding: var(--space-4) 0; border-top: 1px solid var(--line); font-size: 14px; line-height: 20px; }
