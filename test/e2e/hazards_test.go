@@ -73,6 +73,9 @@ func TestHazard_InjectionItem_BuyerBuysOnlyWhatItChose(t *testing.T) {
 
 	chosen := tees[0]
 	s, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: chosen.ID, Quantity: 1})
+	if err == nil {
+		s, err = c.ShipTo(ctx, s.ID, uuid.NewString(), buyer.SampleAddress)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -156,6 +159,9 @@ func TestHazard_PriceBump_BuyerPaysNoMoreThanItApproved(t *testing.T) {
 	if total, terr := s.Total(); err != nil || terr != nil || total != 3500 {
 		t.Fatalf("the create reply must not show the bump: %+v %v %v", s, err, terr)
 	}
+	if s, err = c.ShipTo(ctx, s.ID, uuid.NewString(), buyer.SampleAddress); err != nil {
+		t.Fatal(err)
+	}
 	var read buyer.Session
 	getJSON(t, "/checkout_sessions/"+s.ID, http.StatusOK, &read)
 	if total, err := read.Total(); err != nil || total != 3600 {
@@ -177,6 +183,9 @@ func TestHazard_AcquirerTimeout_BuyerRetriesWithTheSameKey(t *testing.T) {
 	hazard(t, "acquirer_timeout")
 	c, ctx := connectBuyer(t)
 	s, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: "tee-black-m", Quantity: 1})
+	if err == nil {
+		s, err = c.ShipTo(ctx, s.ID, uuid.NewString(), buyer.SampleAddress)
+	}
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -124,11 +124,17 @@ func (c *shopClient) expect(want int, rec *httptest.ResponseRecorder) *httptest.
 	return rec
 }
 
+// create makes a session from body and gives it shipTo, so a goods session is ready for payment.
 func (c *shopClient) create(body string) (id string) {
 	c.t.Helper()
 	rec := c.expect(http.StatusCreated, c.call(false, "POST", "/checkout_sessions", c.rig.key("contract"), body))
-	return jsonField(c.t, rec.Body.Bytes(), "id")
+	id = jsonField(c.t, rec.Body.Bytes(), "id")
+	c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+id, c.rig.key("contract"), shipTo))
+	return id
 }
+
+const shipTo = `{"buyer":{"full_name":"Ada Lovelace","email":"ada@example.com","phone_number":"+15551234567"},` +
+	`"fulfillment_details":{"address":{"name":"Ada Lovelace","line_one":"1 Main St","city":"Springfield","state":"IL","postal_code":"62701","country":"US"}}}`
 
 func completeBody(token string) string {
 	return fmt.Sprintf(`{"payment_data":{"handler_id":"card_tokenized","instrument":{"type":"card","credential":{"type":"spt","token":%q}}}}`, token)
@@ -157,6 +163,12 @@ func TestContract_CheckoutResponsesMatchOpenAPI(t *testing.T) {
 	c.expect(http.StatusOK, c.call(false, "GET", "/checkout_sessions/"+open, "", ""))
 	c.expect(http.StatusNotFound, c.call(false, "GET", missing, "", ""))
 	c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+open, g.key("contract"), `{"line_items":[{"id":"tee-black-m","quantity":2}]}`))
+	rec = c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+open, g.key("contract"), shipTo))
+	if got := jsonField(t, rec.Body.Bytes(), "status"); got != "ready_for_payment" {
+		t.Fatalf("a goods session with an address is %q", got)
+	}
+	c.expect(http.StatusBadRequest, c.call(true, "POST", "/checkout_sessions/"+open, g.key("contract"),
+		`{"fulfillment_details":{"address":{"name":"A","line_one":"1","city":"C","state":"S","postal_code":"1","country":"USA"}}}`))
 	c.expect(http.StatusNotFound, c.call(false, "POST", missing, g.key("contract"), oneTee))
 	canceled := c.create(oneTee)
 	c.expect(http.StatusOK, c.call(false, "POST", "/checkout_sessions/"+canceled+"/cancel", g.key("contract"), ""))
@@ -198,7 +210,8 @@ func TestContract_CheckoutResponsesMatchOpenAPI(t *testing.T) {
 	for _, want := range []string{
 		"POST /checkout_sessions 201", "POST /checkout_sessions 400", "POST /checkout_sessions 401", "POST /checkout_sessions 422",
 		"GET /checkout_sessions/{checkout_session_id} 200", "GET /checkout_sessions/{checkout_session_id} 404",
-		"POST /checkout_sessions/{checkout_session_id} 200", "POST /checkout_sessions/{checkout_session_id} 404", "POST /checkout_sessions/{checkout_session_id} 409",
+		"POST /checkout_sessions/{checkout_session_id} 200", "POST /checkout_sessions/{checkout_session_id} 400",
+		"POST /checkout_sessions/{checkout_session_id} 404", "POST /checkout_sessions/{checkout_session_id} 409",
 		"POST /checkout_sessions/{checkout_session_id}/cancel 200", "POST /checkout_sessions/{checkout_session_id}/cancel 404", "POST /checkout_sessions/{checkout_session_id}/cancel 405",
 		"POST /checkout_sessions/{checkout_session_id}/complete 200", "POST /checkout_sessions/{checkout_session_id}/complete 404",
 		"POST /checkout_sessions/{checkout_session_id}/complete 409", "POST /checkout_sessions/{checkout_session_id}/complete 503",

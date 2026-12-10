@@ -87,8 +87,11 @@ func TestBuyer_PaysGoodsAgainstTheRealShop(t *testing.T) {
 		t.Fatalf("%d tees: %v", len(tees), err)
 	}
 	s, err := c.CreateCheckout(ctx, uuid.NewString(), Item{ProductID: tees[0].ID, Quantity: 2})
-	if err != nil {
-		t.Fatal(err)
+	if err != nil || s.Status != "not_ready_for_payment" {
+		t.Fatalf("a goods session without an address: %+v %v", s, err)
+	}
+	if s, err = c.ShipTo(ctx, s.ID, uuid.NewString(), SampleAddress); err != nil || s.Status != "ready_for_payment" {
+		t.Fatalf("after the address: %+v %v", s, err)
 	}
 	total, err := s.Total()
 	if err != nil || total != 2**tees[0].PriceMinor {

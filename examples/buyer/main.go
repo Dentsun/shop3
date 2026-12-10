@@ -82,6 +82,9 @@ func buyGoods(ctx context.Context, c *buyer.Client) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if s, err = c.ShipTo(ctx, s.ID, uuid.NewString(), buyer.SampleAddress); err != nil {
+		return "", err
+	}
 	total, err := s.Total()
 	if err != nil {
 		return "", err

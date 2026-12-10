@@ -50,8 +50,11 @@ func connectBuyer(t *testing.T) (*buyer.Client, context.Context) {
 func TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder(t *testing.T) {
 	c, ctx := connectBuyer(t)
 	s, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: "tee-black-m", Quantity: 1})
-	if err != nil || s.Status != "ready_for_payment" {
-		t.Fatalf("%+v %v", s, err)
+	if err != nil || s.Status != "not_ready_for_payment" {
+		t.Fatalf("a goods session without an address: %+v %v", s, err)
+	}
+	if s, err = c.ShipTo(ctx, s.ID, uuid.NewString(), buyer.SampleAddress); err != nil || s.Status != "ready_for_payment" {
+		t.Fatalf("after the address: %+v %v", s, err)
 	}
 
 	badToken, err := c.Tokenize(ctx, s, cardDeclined)
@@ -220,6 +223,9 @@ func TestB1_SampleBuyerSearchesAndCreatesACheckoutThatReadsBackOverREST(t *testi
 		t.Fatalf("%d tees: %v", len(tees), err)
 	}
 	created, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: "tee-black-m", Quantity: 2})
+	if err == nil {
+		created, err = c.ShipTo(ctx, created.ID, uuid.NewString(), buyer.SampleAddress)
+	}
 	if total, terr := created.Total(); err != nil || terr != nil || created.Status != "ready_for_payment" || total != 7000 {
 		t.Fatalf("%+v %v %v", created, err, terr)
 	}

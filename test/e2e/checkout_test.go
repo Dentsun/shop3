@@ -66,8 +66,8 @@ func postCheckout(t *testing.T, path, key, body string, wantStatus int) (checkou
 func TestE2E_CheckoutSessionLifecycle(t *testing.T) {
 	key := time.Now().Format("20060102150405.000000")
 	s, _ := postCheckout(t, "/checkout_sessions", "e2e-create-"+key, `{"line_items":[{"id":"tee-black-m","quantity":2}]}`, http.StatusCreated)
-	if s.Status != "ready_for_payment" || s.Totals[len(s.Totals)-1].Amount != 7000 {
-		t.Fatalf("%+v", s)
+	if s.Status != "not_ready_for_payment" || s.Totals[len(s.Totals)-1].Amount != 7000 {
+		t.Fatalf("a goods session without an address: %+v", s)
 	}
 	h := s.Capabilities.Payment.Handlers
 	if len(h) != 1 || h[0].ID != "card_tokenized" || h[0].Psp != "mock" || h[0].Config.MerchantID != "SHOP30000000001" {
@@ -77,6 +77,11 @@ func TestE2E_CheckoutSessionLifecycle(t *testing.T) {
 	again, header := postCheckout(t, "/checkout_sessions", "e2e-create-"+key, `{"line_items":[{"id":"tee-black-m","quantity":2}]}`, http.StatusCreated)
 	if again.ID != s.ID || header.Get("Idempotent-Replayed") != "true" {
 		t.Fatalf("replay: %+v %v", again, header)
+	}
+
+	shipTo := `{"fulfillment_details":{"address":{"name":"Ada Lovelace","line_one":"1 Main St","city":"Springfield","state":"IL","postal_code":"62701","country":"US"}}}`
+	if shipped, _ := postCheckout(t, "/checkout_sessions/"+s.ID, "e2e-ship-"+key, shipTo, http.StatusOK); shipped.Status != "ready_for_payment" {
+		t.Fatalf("after the address: %+v", shipped)
 	}
 
 	var read checkoutSession

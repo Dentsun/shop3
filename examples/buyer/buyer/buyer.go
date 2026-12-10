@@ -156,6 +156,30 @@ func (c *Client) CreateCheckout(ctx context.Context, idempotencyKey string, item
 	return s, err
 }
 
+// Address is where goods go, in ACP's fulfillment address shape. Country is a two-letter code.
+type Address struct {
+	Name       string `json:"name"`
+	LineOne    string `json:"line_one"`
+	LineTwo    string `json:"line_two,omitempty"`
+	City       string `json:"city"`
+	State      string `json:"state"`
+	PostalCode string `json:"postal_code"`
+	Country    string `json:"country"`
+}
+
+// SampleAddress is a made-up address for the demo and the tests.
+var SampleAddress = Address{Name: "Ada Lovelace", LineOne: "1 Main St", City: "Springfield", State: "IL", PostalCode: "62701", Country: "US"}
+
+// ShipTo gives a session its fulfillment address over MCP, as ACP's fulfillment_details. The shop holds a session with
+// goods at not_ready_for_payment until it has one.
+func (c *Client) ShipTo(ctx context.Context, sessionID, idempotencyKey string, to Address) (Session, error) {
+	var s Session
+	err := c.call(ctx, "update_checkout_session", map[string]any{
+		"checkout_session_id": sessionID, "fulfillment_details": map[string]any{"address": to}, "idempotency_key": idempotencyKey,
+	}, &s)
+	return s, err
+}
+
 // providerURL maps the provider a session names to where its API is. The buyer knows the mock only.
 func (c *Client) providerURL(psp string) (string, error) {
 	if psp == "mock" {

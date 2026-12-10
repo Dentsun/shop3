@@ -1,6 +1,6 @@
 import { test, expect, Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
-import { addToBag, payWith, watchForCard } from '../support';
+import { addToBag, fillAddress, payWith, watchForCard } from '../support';
 import { ctl, expiryForForm, parseCloseDay, parseFields, recordsOf, writeSecretFile } from './drizzle';
 
 // The cross-app purchase journey: a person signs up at Drizzle, gets a card, buys from Shop3 with it, and the purchase
@@ -110,6 +110,7 @@ test.describe('cross-app: Drizzle card, Shop3 bag, Drizzle hold and settlement',
       await expect(page.locator('.bag-line')).toContainText('Black Tee (L)');
       total = (await page.locator('.bag-sum .sum span').last().innerText()).trim();
       expect(total).toMatch(/^\$\d+\.\d\d$/);
+      await fillAddress(page);
 
       // The issuer can answer 14 (unknown card) until it has seen the new card and its money, which takes a moment: the
       // bag survives a decline, so try again from the same page for a minute.
@@ -131,11 +132,12 @@ test.describe('cross-app: Drizzle card, Shop3 bag, Drizzle hold and settlement',
       shop.seen = true;
     });
 
-    await test.step('5. the order page shows the payment approved', async () => {
+    await test.step('5. the order page shows the payment approved and where it ships', async () => {
       await expect(page).toHaveURL(/\/orders\/ord_[0-9a-f]{32}$/);
       orderId = new URL(page.url()).pathname.split('/').pop()!;
       await expect(page.locator('.steps')).toContainText('Paid');
       await expect(page.locator('.lines .sum')).toContainText(total);
+      await expect(page.locator('.ship-to')).toContainText('Springfield, IL 62701');
     });
 
     await test.step('6. the dashboard shows the hold on the card account', async () => {

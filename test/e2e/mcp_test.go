@@ -68,8 +68,16 @@ func TestB1_MCPClientSearchesAndCreatesACheckoutThatReadsBackOverREST(t *testing
 		"items": []map[string]any{{"product_id": "tee-black-m", "quantity": 2}}, "idempotency_key": uuid.NewString(),
 	})
 	id, _ := created["id"].(string)
-	if created["status"] != "ready_for_payment" || id == "" {
-		t.Fatalf("session: %v", created)
+	if created["status"] != "not_ready_for_payment" || id == "" {
+		t.Fatalf("a goods session without an address: %v", created)
+	}
+	created = structured("update_checkout_session", map[string]any{
+		"checkout_session_id": id, "idempotency_key": uuid.NewString(), "fulfillment_details": map[string]any{"address": map[string]any{
+			"name": "Ada Lovelace", "line_one": "1 Main St", "city": "Springfield", "state": "IL", "postal_code": "62701", "country": "US",
+		}},
+	})
+	if created["status"] != "ready_for_payment" {
+		t.Fatalf("after the address: %v", created)
 	}
 
 	var overREST map[string]any
