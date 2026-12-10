@@ -40,6 +40,18 @@ templ orderView(o orderPage) {
 					}
 				</section>
 			</div>
+			if a := o.ShipTo; a != nil {
+				<section class="ship-to">
+					<span class="eyebrow">SHIP TO</span>
+					<address>
+						{ a.Name }<br/>{ a.LineOne }<br/>
+						if a.LineTwo != "" {
+							{ a.LineTwo }<br/>
+						}
+						{ a.City }, { a.State } { a.PostalCode }<br/>{ a.Country }
+					</address>
+				</section>
+			}
 			<a class="btn-outline" href="/shop">Continue shopping</a>
 		</main>
 	}

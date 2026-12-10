@@ -6,6 +6,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/db"
 )
 
@@ -17,6 +18,7 @@ type orderPage struct {
 	Lines  []orderLine
 	Total  string
 	Refund string // the amount sent back, with a minus sign, once the order is refunded
+	ShipTo *checkout.Address
 	Bag    int
 }
 
@@ -51,6 +53,11 @@ func newOrderPage(o db.GetOrderForPageRow) (orderPage, error) {
 	}
 	if o.Status == "refunded" {
 		p.Refund = minus(p.Total) // refunds are always of the whole total
+	}
+	if o.ShipTo != nil {
+		if err := json.Unmarshal(o.ShipTo, &p.ShipTo); err != nil {
+			return orderPage{}, fmt.Errorf("decode order %s ship-to: %w", o.ID, err)
+		}
 	}
 	return p, nil
 }

@@ -4,11 +4,12 @@ info:
   version: "2026-04-17"
   description: >
     The shop's checkout contract, a subset of the Agentic Commerce Protocol version 2026-04-17.
-    Left out: buyer details, fulfillment, discounts, interventions, affiliate attribution and the feed.
-    Added by the shop: an optional `quantity` on a request item. A request may carry other ACP fields
-    (`buyer`, `capabilities`, `fulfillment_details`); they are ignored. An item's name and price always come
-    from the shop's catalog, never from the request. `complete` takes a one-time payment token, never a card
-    number.
+    Left out: fulfillment options and groups, discounts, interventions, affiliate attribution and the feed.
+    Added by the shop: an optional `quantity` on a request item. An update takes ACP's `buyer` (full name, email,
+    phone) and `fulfillment_details.address`; a session with goods is not ready for payment until it has an address,
+    and neither is echoed in the session. A request may carry other ACP fields; they are ignored. An item's name and
+    price always come from the shop's catalog, never from the request. `complete` takes a one-time payment token,
+    never a card number.
 security:
   - bearerAuth: []
 paths:
@@ -60,8 +61,11 @@ paths:
           $ref: '#/components/responses/ServerError'
     post:
       operationId: updateCheckoutSession
-      summary: Replace a session's items
-      description: Restarts the 15 minutes. A completed, canceled or expired session answers 409.
+      summary: Replace a session's items, or give its buyer and address
+      description: >
+        Send at least one of line_items, buyer and fulfillment_details. line_items replaces the items; buyer and
+        fulfillment_details.address replace the stored ones and leave the items and their prices alone. Restarts
+        the 15 minutes. A completed, canceled or expired session answers 409.
       parameters:
         - $ref: '#/components/parameters/IdempotencyKey'
       requestBody:
@@ -294,13 +298,66 @@ components:
           description: Only usd is sold. Anything else is 400.
     CheckoutSessionUpdateRequest:
       type: object
-      required: [line_items]
       properties:
         line_items:
           type: array
           maxItems: 20
           items:
             $ref: '#/components/schemas/CheckoutItemRequest'
+        buyer:
+          $ref: '#/components/schemas/Buyer'
+        fulfillment_details:
+          $ref: '#/components/schemas/FulfillmentDetails'
+    Buyer:
+      type: object
+      description: ACP's buyer. The shop keeps full_name, email and phone_number; other fields are ignored.
+      required: [email]
+      properties:
+        full_name:
+          type: string
+          maxLength: 100
+        email:
+          type: string
+          description: A bare address such as name@example.com.
+          maxLength: 254
+        phone_number:
+          type: string
+          maxLength: 32
+          example: "+15551234567"
+    FulfillmentDetails:
+      type: object
+      description: ACP's fulfillment details. The shop keeps the address; other fields are ignored.
+      properties:
+        address:
+          $ref: '#/components/schemas/Address'
+    Address:
+      type: object
+      description: Every field is trimmed; none may hold a control character.
+      required: [name, line_one, city, state, postal_code, country]
+      properties:
+        name:
+          type: string
+          maxLength: 100
+        line_one:
+          type: string
+          maxLength: 100
+        line_two:
+          type: string
+          maxLength: 100
+        city:
+          type: string
+          maxLength: 100
+        state:
+          type: string
+          maxLength: 100
+        postal_code:
+          type: string
+          maxLength: 20
+        country:
+          type: string
+          description: ISO 3166-1 alpha-2, any case.
+          pattern: '^[A-Za-z]{2}$'
+          example: US
     CheckoutSession:
       type: object
       required: [id, protocol, capabilities, status, currency, line_items, totals, fulfillment_options, messages, links, created_at, updated_at, expires_at]
@@ -328,7 +385,7 @@ components:
             $ref: '#/components/schemas/Total'
         fulfillment_options:
           type: array
-          description: Always empty. The shop ships nothing to an address.
+          description: Always empty. Shipping is free and has one option.
           items:
             type: object
         messages:

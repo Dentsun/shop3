@@ -377,11 +377,13 @@ func TestComplete_ExpiredSessionRefusedUnderLock(t *testing.T) {
 func TestComplete_NotReadySessionIs409WithSession(t *testing.T) {
 	sh := newPayShop(t)
 	notReady := sh.newSession(`{"line_items":[{"id":"cat-02"}]}`)
+	noAddress := sh.decode(sh.do("POST", "/checkout_sessions", "no-address", oneTeeBody), 201)
 	canceled := sh.newSession(oneTeeBody)
 	sh.decode(sh.do("POST", "/checkout_sessions/"+canceled.ID+"/cancel", "c1", ""), 200)
 	doneID, _ := sh.pay()
 	for name, c := range map[string]struct{ id, want string }{
-		"not ready": {notReady.ID, "not_ready_for_payment"}, "canceled": {canceled.ID, "canceled"}, "completed": {doneID, "completed"},
+		"not ready": {notReady.ID, "not_ready_for_payment"}, "no address": {noAddress.ID, "not_ready_for_payment"},
+		"canceled": {canceled.ID, "canceled"}, "completed": {doneID, "completed"},
 	} {
 		t.Run(name, func(t *testing.T) {
 			got := sh.decode(sh.complete(sh.router, c.id, "nr-"+name, sh.token(cardApproved, c.id, 3500)), 409)
@@ -496,6 +498,7 @@ func TestComplete_P4_TokenAndKeysNeverLogged(t *testing.T) {
 	var tokens []string
 	pay := func(card, key string, status int) {
 		s := sh.decode(sh.callAllowing5xx(sh.router, "POST", "/checkout_sessions", "mk-"+key, oneTeeBody, auth...), 201)
+		sh.decode(sh.callAllowing5xx(sh.router, "POST", "/checkout_sessions/"+s.ID, "ship-"+key, testShipTo, auth...), 200)
 		tok := sh.token(card, s.ID, 3500)
 		tokens = append(tokens, tok)
 		if rec := sh.complete(sh.router, s.ID, key, tok, auth...); rec.Code != status {
@@ -854,5 +857,17 @@ func lockWaiters(t *testing.T, pool *pgxpool.Pool) func(want int) {
 			}
 		}
 		t.Fatalf("never saw %d statements waiting on a lock", want)
+	}
+}
+
+func TestComplete_OrderKeepsBuyerAndShipTo(t *testing.T) {
+	sh := newPayShop(t)
+	_, orderID := sh.pay()
+	var email, city string
+	if err := sh.pool.QueryRow(context.Background(), `select buyer->>'email', ship_to->>'city' from orders where id = $1`, orderID).Scan(&email, &city); err != nil {
+		t.Fatal(err)
+	}
+	if email != "ada@example.com" || city != "Springfield" {
+		t.Fatalf("order buyer %q, ship-to city %q", email, city)
 	}
 }

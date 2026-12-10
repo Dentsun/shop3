@@ -131,7 +131,7 @@ func TestCheckoutSessions(t *testing.T) {
 	t.Run("create, read, update, cancel", func(t *testing.T) {
 		rec := sh.do("POST", "/checkout_sessions", "flow-1", oneTee)
 		s := sh.decode(rec, 201)
-		if s.Status != "ready_for_payment" || s.total() != 7000 || s.LineItems[0].Quantity != 2 || !strings.HasPrefix(s.ID, "cs_") {
+		if s.Status != "not_ready_for_payment" || s.total() != 7000 || s.LineItems[0].Quantity != 2 || !strings.HasPrefix(s.ID, "cs_") {
 			t.Fatalf("%+v", s)
 		}
 		if rec.Header().Get("Idempotent-Replayed") != "" || rec.Header().Get("Idempotency-Key") != "flow-1" {
@@ -286,7 +286,7 @@ func TestCheckoutIdempotency(t *testing.T) {
 	t.Run("a replay after the session changed still returns the stored reply", func(t *testing.T) {
 		s := sh.decode(sh.do("POST", "/checkout_sessions", "stale-1", oneTee), 201)
 		sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID+"/cancel", "stale-2", ""), 200)
-		if again := sh.decode(sh.do("POST", "/checkout_sessions", "stale-1", oneTee), 201); again.Status != "ready_for_payment" {
+		if again := sh.decode(sh.do("POST", "/checkout_sessions", "stale-1", oneTee), 201); again.Status != "not_ready_for_payment" {
 			t.Fatalf("%+v", again)
 		}
 	})
@@ -419,4 +419,118 @@ func TestCheckoutAuth(t *testing.T) {
 			t.Fatalf("an API key is stored in the idempotency table: %d %v", raw, err)
 		}
 	})
+}
+
+func TestCheckoutShipTo(t *testing.T) {
+	sh := newShop(t)
+	create := func(key, body string) session { return sh.decode(sh.do("POST", "/checkout_sessions", key, body), 201) }
+
+	t.Run("a goods session is ready once it has an address, and the session does not echo it", func(t *testing.T) {
+		s := create("st-1", oneTee)
+		if s.Status != "not_ready_for_payment" || len(s.Messages) != 1 || s.Messages[0].Code != "missing" || s.Messages[0].Param != "$.fulfillment_details.address" {
+			t.Fatalf("before: %+v", s)
+		}
+		buyerOnly := sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID, "st-2", `{"buyer":{"email":"ada@example.com"}}`), 200)
+		if buyerOnly.Status != "not_ready_for_payment" {
+			t.Fatalf("a buyer alone made it ready: %+v", buyerOnly)
+		}
+		rec := sh.do("POST", "/checkout_sessions/"+s.ID, "st-3", testShipTo)
+		got := sh.decode(rec, 200)
+		if got.Status != "ready_for_payment" || len(got.Messages) != 0 || got.total() != 7000 {
+			t.Fatalf("after: %+v", got)
+		}
+		for _, private := range []string{"Springfield", "ada@example.com", "fulfillment_details", "buyer"} {
+			if strings.Contains(rec.Body.String(), private) {
+				t.Errorf("the session echoes %q: %s", private, rec.Body)
+			}
+		}
+		if again := sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID, "st-4", `{"line_items":[{"id":"cap-red"}]}`), 200); again.Status != "ready_for_payment" {
+			t.Fatalf("an item change lost the address: %+v", again)
+		}
+	})
+
+	t.Run("an NFT-only session needs no address and stays not ready", func(t *testing.T) {
+		s := create("st-nft", `{"line_items":[{"id":"cat-02"}]}`)
+		got := sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID, "st-nft-2", testShipTo), 200)
+		if got.Status != "not_ready_for_payment" || len(got.Messages) != 1 || got.Messages[0].Code != "unsupported" {
+			t.Fatalf("%+v", got)
+		}
+	})
+
+	t.Run("a bad or empty update is 400 at its field and stores nothing", func(t *testing.T) {
+		s := create("st-bad", oneTee)
+		addr := func(edit string) string {
+			return `{"fulfillment_details":{"address":{"name":"Ada","line_one":"1 Main St","city":"Springfield","state":"IL","postal_code":"62701",` + edit + `}}}`
+		}
+		before := sh.count("idempotency")
+		for i, tc := range []struct{ body, param string }{
+			{addr(`"country":"USA"`), "$.fulfillment_details.address.country"},
+			{addr(`"country":"US","line_one":""`), "$.fulfillment_details.address.line_one"},
+			{addr(`"country":"US","city":"` + strings.Repeat("x", 101) + `"`), "$.fulfillment_details.address.city"},
+			{`{"buyer":{"email":"not an email"}}`, "$.buyer.email"},
+			{`{}`, "$"},
+			{`{"fulfillment_details":{}}`, "$"},
+		} {
+			rec := sh.do("POST", "/checkout_sessions/"+s.ID, fmt.Sprintf("st-bad-%d", i), tc.body)
+			if rec.Code != 400 || !strings.Contains(rec.Body.String(), `"param":"`+tc.param+`"`) {
+				t.Errorf("%s: %d %s", tc.body, rec.Code, rec.Body)
+			}
+		}
+		if sh.count("idempotency") != before {
+			t.Fatal("a refused update was stored")
+		}
+	})
+
+	t.Run("the same key twice applies the address once and replays the first reply", func(t *testing.T) {
+		s := create("st-dup", oneTee)
+		first := sh.do("POST", "/checkout_sessions/"+s.ID, "st-dup-1", testShipTo)
+		second := sh.do("POST", "/checkout_sessions/"+s.ID, "st-dup-1", testShipTo)
+		if first.Code != 200 || second.Body.String() != first.Body.String() || second.Header().Get("Idempotent-Replayed") != "true" {
+			t.Fatalf("first %d %s second %d %s", first.Code, first.Body, second.Code, second.Body)
+		}
+		if v := sh.version(s.ID); v != 2 {
+			t.Fatalf("version %d, want 2", v)
+		}
+		if rec := sh.do("POST", "/checkout_sessions/"+s.ID, "st-dup-1", `{"buyer":{"email":"bob@example.com"}}`); rec.Code != 422 {
+			t.Fatalf("the key with another body: %d %s", rec.Code, rec.Body)
+		}
+	})
+
+	t.Run("twenty concurrent address updates with one key apply once", func(t *testing.T) {
+		s := create("st-conc", oneTee)
+		recs := make([]*httptest.ResponseRecorder, 20)
+		dbtest.Concurrently(20, func(i int) { recs[i] = sh.do("POST", "/checkout_sessions/"+s.ID, "st-conc-1", testShipTo) })
+		for i, rec := range recs {
+			if rec.Code != 200 || rec.Body.String() != recs[0].Body.String() {
+				t.Fatalf("request %d: %d %s", i, rec.Code, rec.Body)
+			}
+		}
+		if v := sh.version(s.ID); v != 2 {
+			t.Fatalf("version %d, want 2", v)
+		}
+	})
+
+	t.Run("twenty concurrent address updates with their own keys all apply, one after another", func(t *testing.T) {
+		s := create("st-many", oneTee)
+		codes := make([]int, 20)
+		dbtest.Concurrently(20, func(i int) {
+			codes[i] = sh.do("POST", "/checkout_sessions/"+s.ID, fmt.Sprintf("st-many-%d", i), testShipTo).Code
+		})
+		for _, c := range codes {
+			if c != 200 {
+				t.Fatalf("codes %v", codes)
+			}
+		}
+		if v := sh.version(s.ID); v != 21 {
+			t.Fatalf("version %d, want 21", v)
+		}
+	})
+}
+
+func (sh *shop) version(id string) (v int) {
+	sh.t.Helper()
+	if err := sh.pool.QueryRow(context.Background(), `select version from checkout_sessions where id = $1`, id).Scan(&v); err != nil {
+		sh.t.Fatal(err)
+	}
+	return v
 }

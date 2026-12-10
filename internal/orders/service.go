@@ -307,11 +307,19 @@ func (s *Service) approve(ctx context.Context, tx pgx.Tx, sess checkout.Session,
 	if err != nil {
 		return Result{}, err
 	}
+	buyer, err := jsonOrNull(sess.Buyer)
+	if err != nil {
+		return Result{}, err
+	}
+	shipTo, err := jsonOrNull(sess.ShipTo)
+	if err != nil {
+		return Result{}, err
+	}
 	now := s.clock.Now()
 	q := db.New(tx)
 	if err := q.InsertOrder(ctx, db.InsertOrderParams{
 		ID: orderID, Kind: kindGoods, CheckoutSessionID: sess.ID, Items: items, TotalMinor: sess.TotalMinor,
-		LifecycleID: &res.LifecycleID, ApprovalCode: &res.ApprovalCode, Now: now,
+		LifecycleID: &res.LifecycleID, ApprovalCode: &res.ApprovalCode, Buyer: buyer, ShipTo: shipTo, Now: now,
 	}); err != nil {
 		return Result{}, fmt.Errorf("insert order: %w", err)
 	}
@@ -537,6 +545,14 @@ func fromRow(row db.Order, err error) (Order, error) {
 		return Order{}, fmt.Errorf("decode order items: %w", err)
 	}
 	return o, nil
+}
+
+// jsonOrNull encodes v, or gives nil (SQL null, not JSON null) when v is a nil pointer.
+func jsonOrNull[T any](v *T) ([]byte, error) {
+	if v == nil {
+		return nil, nil
+	}
+	return json.Marshal(v)
 }
 
 func deref(s *string) string {

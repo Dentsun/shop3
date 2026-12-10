@@ -192,6 +192,31 @@ func (e TotalType) Valid() bool {
 	}
 }
 
+// Address Every field is trimmed; none may hold a control character.
+type Address struct {
+	City string `json:"city"`
+
+	// Country ISO 3166-1 alpha-2, any case.
+	//
+	// Example: US
+	Country    string  `json:"country"`
+	LineOne    string  `json:"line_one"`
+	LineTwo    *string `json:"line_two,omitempty"`
+	Name       string  `json:"name"`
+	PostalCode string  `json:"postal_code"`
+	State      string  `json:"state"`
+}
+
+// Buyer ACP's buyer. The shop keeps full_name, email and phone_number; other fields are ignored.
+type Buyer struct {
+	// Email A bare address such as name@example.com.
+	Email    string  `json:"email"`
+	FullName *string `json:"full_name,omitempty"`
+
+	// PhoneNumber Example: +15551234567
+	PhoneNumber *string `json:"phone_number,omitempty"`
+}
+
 // Capabilities defines model for Capabilities.
 type Capabilities struct {
 	Payment struct {
@@ -217,7 +242,7 @@ type CheckoutSession struct {
 	// ExpiresAt 15 minutes after the last change.
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// FulfillmentOptions Always empty. The shop ships nothing to an address.
+	// FulfillmentOptions Always empty. Shipping is free and has one option.
 	FulfillmentOptions []map[string]any `json:"fulfillment_options"`
 
 	// Id Example: cs_0193a5d2c3e07b4f8a1d2e3f4a5b6c7d
@@ -263,7 +288,12 @@ type CheckoutSessionCreateRequest struct {
 
 // CheckoutSessionUpdateRequest defines model for CheckoutSessionUpdateRequest.
 type CheckoutSessionUpdateRequest struct {
-	LineItems []CheckoutItemRequest `json:"line_items"`
+	// Buyer ACP's buyer. The shop keeps full_name, email and phone_number; other fields are ignored.
+	Buyer *Buyer `json:"buyer,omitempty"`
+
+	// FulfillmentDetails ACP's fulfillment details. The shop keeps the address; other fields are ignored.
+	FulfillmentDetails *FulfillmentDetails    `json:"fulfillment_details,omitempty"`
+	LineItems          *[]CheckoutItemRequest `json:"line_items,omitempty"`
 }
 
 // CheckoutSessionWithOrder defines model for CheckoutSessionWithOrder.
@@ -277,7 +307,7 @@ type CheckoutSessionWithOrder struct {
 	// ExpiresAt 15 minutes after the last change.
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// FulfillmentOptions Always empty. The shop ships nothing to an address.
+	// FulfillmentOptions Always empty. Shipping is free and has one option.
 	FulfillmentOptions []map[string]any `json:"fulfillment_options"`
 
 	// Id Example: cs_0193a5d2c3e07b4f8a1d2e3f4a5b6c7d
@@ -308,7 +338,7 @@ type CompletedCheckoutSession struct {
 	// ExpiresAt 15 minutes after the last change.
 	ExpiresAt time.Time `json:"expires_at"`
 
-	// FulfillmentOptions Always empty. The shop ships nothing to an address.
+	// FulfillmentOptions Always empty. Shipping is free and has one option.
 	FulfillmentOptions []map[string]any `json:"fulfillment_options"`
 
 	// Id Example: cs_0193a5d2c3e07b4f8a1d2e3f4a5b6c7d
@@ -340,6 +370,12 @@ type Error struct {
 
 // ErrorType defines model for Error.Type.
 type ErrorType string
+
+// FulfillmentDetails ACP's fulfillment details. The shop keeps the address; other fields are ignored.
+type FulfillmentDetails struct {
+	// Address Every field is trimmed; none may hold a control character.
+	Address *Address `json:"address,omitempty"`
+}
 
 // Item defines model for Item.
 type Item struct {
@@ -540,7 +576,7 @@ type ServerInterface interface {
 	// GetCheckoutSession Read a checkout session
 	// (GET /checkout_sessions/{checkout_session_id})
 	GetCheckoutSession(w http.ResponseWriter, r *http.Request, checkoutSessionId CheckoutSessionID, params GetCheckoutSessionParams)
-	// UpdateCheckoutSession Replace a session's items
+	// UpdateCheckoutSession Replace a session's items, or give its buyer and address
 	// (POST /checkout_sessions/{checkout_session_id})
 	UpdateCheckoutSession(w http.ResponseWriter, r *http.Request, checkoutSessionId CheckoutSessionID, params UpdateCheckoutSessionParams)
 	// CancelCheckoutSession Cancel a session
@@ -566,7 +602,7 @@ func (_ Unimplemented) GetCheckoutSession(w http.ResponseWriter, r *http.Request
 	w.WriteHeader(http.StatusNotImplemented)
 }
 
-// UpdateCheckoutSession Replace a session's items
+// UpdateCheckoutSession Replace a session's items, or give its buyer and address
 // (POST /checkout_sessions/{checkout_session_id})
 func (_ Unimplemented) UpdateCheckoutSession(w http.ResponseWriter, r *http.Request, checkoutSessionId CheckoutSessionID, params UpdateCheckoutSessionParams) {
 	w.WriteHeader(http.StatusNotImplemented)

@@ -87,18 +87,34 @@ func (c *Checkout) UpdateCheckoutSession(w http.ResponseWriter, r *http.Request,
 	if !ok {
 		return
 	}
+	// Decoded straight into the checkout types: their JSON names are ACP's, as openapi.yaml lists them.
 	var req struct {
-		LineItems *[]CheckoutItemRequest `json:"line_items"`
+		LineItems          *[]CheckoutItemRequest `json:"line_items"`
+		Buyer              *checkout.Buyer        `json:"buyer"`
+		FulfillmentDetails *struct {
+			Address *checkout.Address `json:"address"`
+		} `json:"fulfillment_details"`
 	}
 	if !decode(w, body, &req) {
 		return
 	}
-	if req.LineItems == nil {
-		writeACPError(w, http.StatusBadRequest, invalidRequest("invalid_request", "line_items is required", "$.line_items"))
+	var addr *checkout.Address
+	if req.FulfillmentDetails != nil {
+		addr = req.FulfillmentDetails.Address
+	}
+	if req.LineItems == nil && req.Buyer == nil && addr == nil {
+		writeACPError(w, http.StatusBadRequest, invalidRequest("invalid_request", "send line_items, buyer or fulfillment_details.address", "$"))
 		return
 	}
 	c.mutate(w, r, p.IdempotencyKey, body, func(tx pgx.Tx) (idempotency.Reply, error) {
-		s, err := c.sessions.Update(r.Context(), tx, id, inputs(*req.LineItems))
+		var s checkout.Session
+		var err error
+		if req.Buyer != nil || addr != nil {
+			s, err = c.sessions.SetShipTo(r.Context(), tx, id, req.Buyer, addr)
+		}
+		if err == nil && req.LineItems != nil {
+			s, err = c.sessions.Update(r.Context(), tx, id, inputs(*req.LineItems))
+		}
 		return sessionReply(http.StatusOK, s, err)
 	})
 }

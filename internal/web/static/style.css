@@ -155,6 +155,8 @@ td a.code { border-bottom: 1px solid var(--line); }
 .lines .sum { border-top-color: var(--ink); font-weight: 600; }
 .lines img { width: 40px; height: 40px; object-fit: contain; background: var(--well); }
 .lines img + span { flex: 1; }
+.ship-to { display: flex; flex-direction: column; gap: var(--space-3); }
+.ship-to address { font-style: normal; font-size: 14px; line-height: 20px; }
 /* Bag */
 .btn { display: flex; align-items: center; justify-content: center; width: 100%; height: 56px; border: 1px solid var(--accent); background: var(--accent); color: var(--accent-ink); font: 500 14px/20px var(--font-sans); cursor: pointer; }
 .btn:disabled { opacity: 0.5; cursor: not-allowed; }

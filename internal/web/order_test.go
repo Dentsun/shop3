@@ -54,3 +54,22 @@ func TestOrderView_StatusLineMoneyOutAndPolling(t *testing.T) {
 	}
 	assertContains(t, renderString(t, orderView(nft)), "Delivery soon", `<img class="pixel" src="/static/products/cat-03.png" alt="Arcade Cat"><span>Arcade Cat × 1</span><span>1.50 USDC</span>`)
 }
+
+func TestOrderView_ShowsShipTo(t *testing.T) {
+	items := []byte(`[{"id":"li_1","product_id":"tee-black-m","name":"Black Tee (M)","unit_amount":3500,"quantity":1}]`)
+	shipTo := []byte(`{"name":"Ada Lovelace","line_one":"1 Main St","line_two":"Apt <2>","city":"Springfield","state":"IL","postal_code":"62701","country":"US"}`)
+	p, err := newOrderPage(db.GetOrderForPageRow{ID: "ord_9", Kind: "goods", Status: "paid", Items: items, TotalMinor: cents(3500), ShipTo: shipTo})
+	if err != nil {
+		t.Fatal(err)
+	}
+	assertContains(t, renderString(t, orderView(p)),
+		`<section class="ship-to"><span class="eyebrow">SHIP TO</span><address>Ada Lovelace<br>1 Main St<br>Apt &lt;2&gt;<br>Springfield, IL 62701<br>US</address></section>`)
+
+	p, err = newOrderPage(db.GetOrderForPageRow{ID: "ord_9", Kind: "goods", Status: "paid", Items: items, TotalMinor: cents(3500)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(renderString(t, orderView(p)), "SHIP TO") {
+		t.Error("an order without an address shows a Ship to section")
+	}
+}
