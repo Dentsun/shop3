@@ -121,16 +121,16 @@ func TestBuyer_PaysGoodsAgainstTheRealShop(t *testing.T) {
 
 func TestBuyer_BuysAnNFTAgainstTheRealShop(t *testing.T) {
 	c, ctx := liveShop(t), context.Background()
-	stamps, err := c.Search(ctx, SearchArgs{Query: "stamp", Kind: "nft"})
-	if err != nil || len(stamps) < 2 {
-		t.Fatalf("%d stamps: %v", len(stamps), err)
+	cats, err := c.Search(ctx, SearchArgs{Query: "cat", Kind: "nft"})
+	if err != nil || len(cats) < 2 {
+		t.Fatalf("%d cats: %v", len(cats), err)
 	}
 	// The same payment for a differently priced NFT fails the value check (402), so the 409 needs an equal price.
-	i := slices.IndexFunc(stamps[1:], func(p Product) bool { return *p.PriceBase == *stamps[0].PriceBase }) + 1
+	i := slices.IndexFunc(cats[1:], func(p Product) bool { return *p.PriceBase == *cats[0].PriceBase }) + 1
 	if i == 0 {
 		t.Fatal("no second NFT at the first one's price")
 	}
-	offer, err := c.Quote(ctx, stamps[0])
+	offer, err := c.Quote(ctx, cats[0])
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -142,7 +142,7 @@ func TestBuyer_BuysAnNFTAgainstTheRealShop(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	reply, err := c.Purchase(ctx, stamps[0].ID, "", payment)
+	reply, err := c.Purchase(ctx, cats[0].ID, "", payment)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -150,11 +150,11 @@ func TestBuyer_BuysAnNFTAgainstTheRealShop(t *testing.T) {
 	if err != nil || !strings.EqualFold(r.DeliverTo, w.Address().Hex()) {
 		t.Fatalf("%+v %v", r, err)
 	}
-	again, err := c.Purchase(ctx, stamps[0].ID, "", payment)
+	again, err := c.Purchase(ctx, cats[0].ID, "", payment)
 	if err != nil || again.Status != http.StatusOK || string(again.Body) != string(reply.Body) {
 		t.Fatalf("repeat: %+v %v", again, err)
 	}
-	if other, err := c.Purchase(ctx, stamps[i].ID, "", payment); err != nil || other.Status != http.StatusConflict {
+	if other, err := c.Purchase(ctx, cats[i].ID, "", payment); err != nil || other.Status != http.StatusConflict {
 		t.Fatalf("another product: %+v %v", other, err)
 	}
 }

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,8 +54,15 @@ func TestB1_MCPClientSearchesAndCreatesACheckoutThatReadsBackOverREST(t *testing
 		return out
 	}
 
-	if found := structured("search_products", map[string]any{"query": "tee", "kind": "goods", "max_price_minor": 3500}); len(found["products"].([]any)) == 0 {
+	found := structured("search_products", map[string]any{"query": "tee", "kind": "goods", "max_price_minor": 3500})
+	products, _ := found["products"].([]any)
+	if len(products) == 0 {
 		t.Fatalf("search found nothing: %v", found)
+	}
+	for _, p := range products {
+		if url, _ := p.(map[string]any)["image_url"].(string); !strings.HasPrefix(url, "http") || !strings.Contains(url, "/static/products/") {
+			t.Errorf("product without an absolute image_url: %v", p)
+		}
 	}
 	created := structured("create_checkout_session", map[string]any{
 		"items": []map[string]any{{"product_id": "tee-black-m", "quantity": 2}}, "idempotency_key": uuid.NewString(),

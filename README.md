@@ -137,7 +137,7 @@ sequenceDiagram
     participant Shop as shop3
     participant Chain as EVM chain
 
-    Buyer->>Shop: POST /v1/nfts/stamp-01/purchase with no payment
+    Buyer->>Shop: POST /v1/nfts/cat-02/purchase with no payment
     Shop-->>Buyer: 402 with PAYMENT-REQUIRED offer, or 409 sold_out_today at the daily cap
     Note over Buyer: signs an EIP-3009 authorization for the price to the shop wallet
     Buyer->>Shop: POST purchase with PAYMENT-SIGNATURE
@@ -194,9 +194,9 @@ Shop3's side of this picture: it charges cards through Drizzle's simulated netwo
 
 ### Catalog
 
-The catalog is 20 clothing goods, priced in USD cents (`price_minor`), and 10 NFTs, priced in USDC base units (`price_base`; USDC has six decimals). It lives in [`internal/catalog/catalog.yaml`](internal/catalog/catalog.yaml), is compiled into the binary and is loaded on every start. New products are added, changed ones are updated, and products dropped from the file become inactive, never deleted. Never reuse a product ID for a different product. An invalid or empty file stops the start.
+The catalog is 33 goods (tees, long sleeves, crewnecks, hoodies, jackets, caps, bucket hats and beanies), priced in USD cents (`price_minor`), and 32 pixel-art cat NFTs, `cat-01` to `cat-32`, priced in USDC base units (`price_base`; USDC has six decimals). Every product has a picture, `image` (`/static/products/<id>.png`), served by the pages under `img-src 'self'`; the pictures were cut from one product sheet by [`scripts/cropsheet`](scripts/cropsheet/main.go), which re-cuts a sharper sheet of the same layout without code changes (ADR 0049). It lives in [`internal/catalog/catalog.yaml`](internal/catalog/catalog.yaml), is compiled into the binary and is loaded on every start. New products are added, changed ones are updated, and products dropped from the file become inactive, never deleted. Never reuse a product ID for a different product. An invalid or empty file stops the start.
 
-A goods product may list `sizes` (1 to 10 entries of 1 to 8 characters, no repeats; never on an NFT). Each clothing size is still its own product with its own ID, so `tee-black-m` lists `M`. The product page groups products whose names match once their size is taken off. A name is never read for a size.
+A goods product may list `sizes` (1 to 10 entries of 1 to 8 characters, no repeats; never on an NFT). The Black Tee is sold per size, as `tee-black-m` (`M`) and `tee-black-l` (`L`), and the product page groups products whose names match once their size is taken off. Other clothing is one product listing `S`, `M`, `L` and `XL`: a line item holds only a product and a quantity, so the size a buyer wants is not recorded yet (ADR 0049). A name is never read for a size.
 
 | Endpoint | Returns |
 | --- | --- |
@@ -280,7 +280,7 @@ Any MCP client can use the shop at `/mcp` (Streamable HTTP, no login; ADR 0015).
 
 | Tool | Input | Returns |
 | --- | --- | --- |
-| `search_products` | optional `query`, `kind` (`goods` or `nft`), `max_price_minor` (goods) or `max_price_base` (NFTs); never both prices | `{"products":[...]}` as `GET /v1/products` returns them. An NFT carries `purchase_url` |
+| `search_products` | optional `query`, `kind` (`goods` or `nft`), `max_price_minor` (goods) or `max_price_base` (NFTs); never both prices | `{"products":[...]}` as `GET /v1/products` returns them, each with an absolute `image_url` built from `SHOP3_PUBLIC_URL`. An NFT carries `purchase_url` |
 | `get_product` | `product_id` | One product |
 | `create_checkout_session` | `items` (`product_id`, optional `quantity`), optional `idempotency_key` (a random UUID) | The session, in the same ACP body as REST |
 | `update_checkout_session` | `checkout_session_id`, `items`, optional `idempotency_key` | The updated session |
@@ -300,7 +300,7 @@ When the chain is configured (`SHOP3_CHAIN_RPC_URL`) it also has an `x402` block
 
 ### The pages and the bag
 
-The shop serves pages in a shared design system (ADR 0036): `GET /` is the front page; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from. The pages are built with `templ`, and their generated `internal/web/*_templ.go` files are committed (`make gen` rebuilds them). htmx 2.0.11, the design tokens and the Inter and JetBrains Mono fonts are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADRs 0029 and 0036). The pages show no token, key, payer or delivery data.
+The shop serves pages in a shared design system (ADR 0036): `GET /` is the front page; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from. The pages are built with `templ`, and their generated `internal/web/*_templ.go` files are committed (`make gen` rebuilds them). htmx 2.0.11, the design tokens, the product pictures and the Inter and JetBrains Mono fonts are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADRs 0029 and 0036). The pages show no token, key, payer or delivery data.
 
 A visitor's bag is the open checkout session of their page session (ADR 0037), so the catalog sets every price and total, as for any checkout. The page session is a row of `page_sessions` and a cookie, `shop3_page`, holding the session's ID and an HMAC of it keyed with `SHOP3_PAGE_KEY`: `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when `SHOP3_PUBLIC_URL` is https. There is no login.
 
@@ -367,7 +367,7 @@ Without `SHOP3_ACQUIRER_CONTRACT_URL` those tests skip, so `make test-int` passe
 Each NFT's `purchase_url` is `POST /v1/nfts/{id}/purchase`, protected by x402 version 2 with the `exact` scheme. It takes no `Idempotency-Key`: a signed payment is its own key. An optional body `{"deliver_to": "0x..."}` names who receives the NFT; by default it is the payer.
 
 ```sh
-curl -i -X POST http://127.0.0.1:8082/v1/nfts/stamp-01/purchase
+curl -i -X POST http://127.0.0.1:8082/v1/nfts/cat-02/purchase
 # HTTP/1.1 402 Payment Required
 # PAYMENT-REQUIRED: <base64 JSON: x402Version 2, resource, accepts[scheme exact, network eip155:31337, asset, amount, payTo, extra {name, version}]>
 ```
@@ -388,7 +388,7 @@ The limits are counted over the recorded payments, inside the transaction that r
 
 A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open. It asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is not sent, and is failed only once the chain's own clock is past `validBefore`, because an earlier transaction may still mine. A used authorization counts as paid only if the transaction that used it moved the full price to the shop. A failed mint counts toward the cap of 10 only when the NFT contract shows no token for the payment and the shop wallet has nothing in flight; a wait never counts. The tenth ends the payment `mint_failed` with one error-level log line naming the payment. One shop process runs per wallet: a second would only waste gas. A payment whose step fails (an RPC error, say) is skipped by the reconciler for 5 seconds, then 10, doubling to at most 5 minutes; a success ends the wait, a payment waiting on the chain does not start one, and a repeat request still tries at once. The wait is kept in memory, so a restart tries again at once (ADR 0047).
 
-`GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`). The product comes from the chain (`productOf`); a valid answer is cached in process, up to 4096 tokens, so a repeat request makes no RPC call. An unminted token and an RPC error are not cached, and the catalog name is read live. The cache does not survive a restart, which is fine for one replica. The image is an SVG of the stamp number and name inlined as a `data:` URI. An unknown or malformed token is 404.
+`GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`). The product comes from the chain (`productOf`); a valid answer is cached in process, up to 4096 tokens, so a repeat request makes no RPC call. An unminted token and an RPC error are not cached, and the catalog name is read live. The cache does not survive a restart, which is fine for one replica. The `image` is the cat's picture on the shop, `SHOP3_PUBLIC_URL` plus its catalog path; a product the catalog no longer lists, or one without a picture, gets an SVG of its number inlined as a `data:` URI. An unknown or malformed token is 404.
 
 ### Test hazards
 

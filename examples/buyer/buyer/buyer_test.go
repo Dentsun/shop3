@@ -29,7 +29,7 @@ func terms(payTo string) x402.Terms {
 	return x402.Terms{ChainID: 31337, Asset: common.HexToAddress(assetAddr), PayTo: common.HexToAddress(payTo), Name: "USDC", Version: "2"}
 }
 
-// fakeShop serves the descriptor and a 402 for stamp-01 that pays offerPayTo the offered amount.
+// fakeShop serves the descriptor and a 402 for cat-02 that pays offerPayTo the offered amount.
 func fakeShop(t *testing.T, offerPayTo string, offerAmount int64) *Client {
 	t.Helper()
 	return fakeShopWindow(t, offerPayTo, offerAmount, x402.MaxTimeoutSeconds)
@@ -42,8 +42,8 @@ func fakeShopWindow(t *testing.T, offerPayTo string, offerAmount int64, timeout 
 	mux.HandleFunc("GET /v1/merchant", func(w http.ResponseWriter, _ *http.Request) {
 		_ = json.NewEncoder(w).Encode(map[string]any{"x402": map[string]any{"network": "eip155:31337", "asset": assetAddr, "pay_to": shopAddr}})
 	})
-	mux.HandleFunc("POST /v1/nfts/stamp-01/purchase", func(w http.ResponseWriter, _ *http.Request) {
-		required := terms(offerPayTo).Required("http://shop/v1/nfts/stamp-01/purchase", "stamp", offerAmount, "")
+	mux.HandleFunc("POST /v1/nfts/cat-02/purchase", func(w http.ResponseWriter, _ *http.Request) {
+		required := terms(offerPayTo).Required("http://shop/v1/nfts/cat-02/purchase", "Neon Visor Cat", offerAmount, "")
 		required.Accepts[0].MaxTimeoutSeconds = timeout
 		h, err := x402.EncodeRequired(required)
 		if err != nil {
@@ -57,10 +57,10 @@ func fakeShopWindow(t *testing.T, offerPayTo string, offerAmount int64, timeout 
 	return &Client{URL: srv.URL, HTTP: srv.Client()}
 }
 
-func stamp() Product { p := price; return Product{ID: "stamp-01", Kind: "nft", PriceBase: &p} }
+func neonVisorCat() Product { p := price; return Product{ID: "cat-02", Kind: "nft", PriceBase: &p} }
 
 func TestQuote_AcceptsTheShopsOwnOffer(t *testing.T) {
-	o, err := fakeShop(t, shopAddr, price).Quote(context.Background(), stamp())
+	o, err := fakeShop(t, shopAddr, price).Quote(context.Background(), neonVisorCat())
 	if err != nil || o.Amount != "1000000" || o.Extra.Name != "USDC" {
 		t.Fatalf("%+v %v", o, err)
 	}
@@ -71,7 +71,7 @@ func TestQuote_RefusesAnOfferThatPaysSomeoneElseOrOvercharges(t *testing.T) {
 		"another payee":  fakeShop(t, thiefAddr, price),
 		"a higher price": fakeShop(t, shopAddr, price+1),
 	} {
-		if _, err := c.Quote(context.Background(), stamp()); err == nil {
+		if _, err := c.Quote(context.Background(), neonVisorCat()); err == nil {
 			t.Errorf("%s: the buyer would have signed", name)
 		}
 	}
@@ -79,11 +79,11 @@ func TestQuote_RefusesAnOfferThatPaysSomeoneElseOrOvercharges(t *testing.T) {
 
 func TestQuote_RefusesAnAbsurdSigningWindow(t *testing.T) {
 	for _, window := range []int{0, -1, 601, 1 << 40} {
-		if _, err := fakeShopWindow(t, shopAddr, price, window).Quote(context.Background(), stamp()); err == nil {
+		if _, err := fakeShopWindow(t, shopAddr, price, window).Quote(context.Background(), neonVisorCat()); err == nil {
 			t.Errorf("a %d second window: the buyer would have signed", window)
 		}
 	}
-	if _, err := fakeShopWindow(t, shopAddr, price, 600).Quote(context.Background(), stamp()); err != nil {
+	if _, err := fakeShopWindow(t, shopAddr, price, 600).Quote(context.Background(), neonVisorCat()); err != nil {
 		t.Errorf("a 600 second window: %v", err)
 	}
 }
@@ -91,7 +91,7 @@ func TestQuote_RefusesAnAbsurdSigningWindow(t *testing.T) {
 // The shop's verifier is written separately from the buyer's signer, so this is the cross-check of the EIP-712 encoding.
 func TestSign_TheShopsVerifierAcceptsTheBuyersPayment(t *testing.T) {
 	c := fakeShop(t, shopAddr, price)
-	offer, err := c.Quote(context.Background(), stamp())
+	offer, err := c.Quote(context.Background(), neonVisorCat())
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -172,7 +172,7 @@ func TestPurchaseUntilDone_ResendsTheSamePaymentWhileTheShopAnswers202(t *testin
 	}))
 	defer srv.Close()
 	c := &Client{URL: srv.URL, HTTP: srv.Client()}
-	r, err := c.PurchaseUntilDone(context.Background(), "stamp-01", "", "signed", time.Millisecond)
+	r, err := c.PurchaseUntilDone(context.Background(), "cat-02", "", "signed", time.Millisecond)
 	if err != nil || r.Status != http.StatusOK || calls.Load() != 3 {
 		t.Fatalf("%+v after %d calls: %v", r, calls.Load(), err)
 	}
@@ -190,7 +190,7 @@ func TestPurchaseUntilDone_GivesUpWhenTheContextEnds(t *testing.T) {
 	defer srv.Close()
 	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
 	defer cancel()
-	if _, err := (&Client{URL: srv.URL, HTTP: srv.Client()}).PurchaseUntilDone(ctx, "stamp-01", "", "signed", time.Millisecond); err == nil {
+	if _, err := (&Client{URL: srv.URL, HTTP: srv.Client()}).PurchaseUntilDone(ctx, "cat-02", "", "signed", time.Millisecond); err == nil {
 		t.Fatal("no error after the context ended")
 	}
 }

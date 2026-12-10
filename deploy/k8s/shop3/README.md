@@ -98,7 +98,7 @@ select id, product_id, deliver_to from payments where status = 'mint_failed';
 update payments set status = 'settled', mint_attempts = 0, updated_at = now() where id = '<payment id>' and status = 'mint_failed';
 ```
 
-The update hands the payment back to the reconciler, which mints it and delivers the order. To mint by hand instead, do it before the update, from the owner key, with the payment's own ID so it can never mint twice: the contract's `paymentId` is the 32 hex digits after `pay_`, left-padded with 32 zeros, and the product is the `NN` of `stamp-NN`.
+The update hands the payment back to the reconciler, which mints it and delivers the order. To mint by hand instead, do it before the update, from the owner key, with the payment's own ID so it can never mint twice: the contract's `paymentId` is the 32 hex digits after `pay_`, left-padded with 32 zeros, and the product is the `NN` of `cat-NN`.
 
 ```sh
 foundry 'cast send --private-key "$SHOP3_WALLET_KEY" <ShopNFT address> "mint(address,uint256,bytes32)" <deliver_to> <NN> 0x<32 zeros><the 32 hex digits>'

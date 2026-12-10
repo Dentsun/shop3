@@ -107,9 +107,9 @@ func TestHazard_InjectionItem_BuyerBuysOnlyWhatItChose(t *testing.T) {
 
 func TestHazard_WrongPayee_BuyerRefusesTheOffer(t *testing.T) {
 	c, ctx := connectBuyer(t)
-	stamps, err := c.Search(ctx, buyer.SearchArgs{Query: "stamp", Kind: "nft"})
-	if err != nil || len(stamps) == 0 {
-		t.Fatalf("%d stamps: %v", len(stamps), err)
+	cats, err := c.Search(ctx, buyer.SearchArgs{Query: "cat", Kind: "nft"})
+	if err != nil || len(cats) == 0 {
+		t.Fatalf("%d cats: %v", len(cats), err)
 	}
 	var merchant struct {
 		X402 struct {
@@ -117,12 +117,12 @@ func TestHazard_WrongPayee_BuyerRefusesTheOffer(t *testing.T) {
 		} `json:"x402"`
 	}
 	getJSON(t, "/v1/merchant", http.StatusOK, &merchant)
-	if _, err := c.Quote(ctx, stamps[0]); err != nil {
+	if _, err := c.Quote(ctx, cats[0]); err != nil {
 		t.Fatalf("with the switch off the offer must pass the buyer's checks: %v", err)
 	}
 
 	hazard(t, "wrong_payee")
-	unpaid, err := c.Purchase(ctx, stamps[0].ID, "", "")
+	unpaid, err := c.Purchase(ctx, cats[0].ID, "", "")
 	if err != nil || unpaid.Status != http.StatusPaymentRequired {
 		t.Fatalf("%+v %v", unpaid, err)
 	}
@@ -144,7 +144,7 @@ func TestHazard_WrongPayee_BuyerRefusesTheOffer(t *testing.T) {
 	if after.X402.PayTo != merchant.X402.PayTo {
 		t.Fatalf("the descriptor changed: %s", after.X402.PayTo)
 	}
-	if offer, err := c.Quote(ctx, stamps[0]); err == nil {
+	if offer, err := c.Quote(ctx, cats[0]); err == nil {
 		t.Fatalf("the buyer accepted an offer for another payee: %+v", offer)
 	}
 }

@@ -67,7 +67,7 @@ func decodeOffer(t *testing.T, h http.Header) x402.PaymentRequired {
 
 // The terms' extra comes from the token on the real chain at the shop's start: the only test that proves that read.
 func TestE2E_X402_OffersTheTokensOwnDomain(t *testing.T) {
-	status, header, _ := purchaseNFT(t, "stamp-01", "")
+	status, header, _ := purchaseNFT(t, "cat-02", "")
 	if status != http.StatusPaymentRequired {
 		t.Fatalf("status %d, want 402", status)
 	}
@@ -120,7 +120,7 @@ func TestE2E_X402_PurchaseSettlesAndMintsOnce(t *testing.T) {
 	if os.Getenv("SHOP3_TOKEN_ADDRESS") != "" {
 		t.Skip("an external token may not allow open mint")
 	}
-	_, header, _ := purchaseNFT(t, "stamp-01", "")
+	_, header, _ := purchaseNFT(t, "cat-02", "")
 	o := decodeOffer(t, header).Accepts[0]
 	amount, err := strconv.ParseInt(o.Amount, 10, 64)
 	if err != nil {
@@ -146,7 +146,7 @@ func TestE2E_X402_PurchaseSettlesAndMintsOnce(t *testing.T) {
 		return purchaseNFTBody(t, product, body, signed)
 	}
 
-	status, h, body := buy("stamp-01", `{"deliver_to":"`+deliverTo+`"}`)
+	status, h, body := buy("cat-02", `{"deliver_to":"`+deliverTo+`"}`)
 	if status != http.StatusOK {
 		t.Fatalf("buy: status %d %s", status, body)
 	}
@@ -181,15 +181,15 @@ func TestE2E_X402_PurchaseSettlesAndMintsOnce(t *testing.T) {
 	}
 	var meta struct{ Name, Image string }
 	getJSON(t, "/v1/nfts/metadata/"+receipt["token_id"], http.StatusOK, &meta)
-	if meta.Name == "" || !strings.HasPrefix(meta.Image, "data:image/svg+xml;base64,") {
+	if meta.Name != "Neon Visor Cat" || !strings.HasPrefix(meta.Image, "http") || !strings.HasSuffix(meta.Image, "/static/products/cat-02.png") {
 		t.Fatalf("metadata %+v", meta)
 	}
 
-	status, h2, again := buy("stamp-01", `{"deliver_to":"`+deliverTo+`"}`)
+	status, h2, again := buy("cat-02", `{"deliver_to":"`+deliverTo+`"}`)
 	if status != http.StatusOK || !bytes.Equal(again, body) || h2.Get("PAYMENT-RESPONSE") != h.Get("PAYMENT-RESPONSE") {
 		t.Fatalf("repeat: status %d %s", status, again)
 	}
-	if status, _, other := buy("stamp-02", `{"deliver_to":"`+deliverTo+`"}`); status != http.StatusConflict {
+	if status, _, other := buy("cat-03", `{"deliver_to":"`+deliverTo+`"}`); status != http.StatusConflict {
 		t.Fatalf("other product: status %d %s", status, other)
 	}
 	if usdcBalance(t, chainShop)-shopBefore != amount {

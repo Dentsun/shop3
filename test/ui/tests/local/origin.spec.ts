@@ -13,7 +13,7 @@ test.describe("ui: a page makes no request off the shop's origin", () => {
     });
     page.on('pageerror', (e) => problems.push(e.message));
 
-    for (const path of ['/', '/shop', '/shop?kind=nfts', '/products/tee-black-m', '/products/stamp-01', `/orders/${orderId}`]) {
+    for (const path of ['/', '/shop', '/shop?kind=nfts', '/products/tee-black-m', '/products/cat-02', `/orders/${orderId}`]) {
       const res = await page.goto(path);
       expect(res!.status(), path).toBe(200);
       expect(res!.headers()['content-security-policy'], path).toContain("default-src 'none'");

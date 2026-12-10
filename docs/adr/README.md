@@ -1,6 +1,6 @@
 # Architecture decisions
 
-Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Two are partly superseded, and each says which parts: 0006 by 0046 (its trigger) and 0029 by 0036 and 0037. Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo.
+Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Five are partly superseded, and each says which parts: 0006 by 0046 (its trigger), 0029 by 0036 and 0037, and 0016, 0019 and 0024 by 0049 (the `stamp-NN` slug and the catalog's contents). Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo.
 
 Some ADRs name working files that are not in this repository: the design spec, `docs/plan.md`, `docs/deps.md`, `docs/environment.md`, `docs/decisions-pending.md` and `CLAUDE.md`. They are local files (ADRs 0002 and 0003), and each ADR stands without them.
 
@@ -56,6 +56,7 @@ Some ADRs name working files that are not in this repository: the design spec, `
 
 - 0029 The page: templ and htmx, bare bones, polling every 2 seconds (partly superseded by 0036 and 0037)
 - 0036 The shared design system and the new front end (supersedes the front-page parts of 0029)
+- 0049 The catalog and its product pictures come from one product sheet (replaces the catalog of 0019 and the `stamp-NN` slug of 0016 and 0024)
 
 ## Bag and browser payment
 
