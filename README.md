@@ -87,6 +87,7 @@ Acceptance scenario B5, with Drizzle's stack up and the shop on `network-sim` ([
 5. The order page shows paid, and Drizzle's dashboard shows one hold for that amount.
 6. Once the order is shipped, run `drizzlectl close-day` on Drizzle's side. The day ends settled, the dashboard shows one purchase instead of the hold, and a second `close-day` posts nothing for it.
 
+7. A little later the order page reads "Paid out" with the payout's amount, date and transfer hash: network-sim pays the shop's wallet once the closed day's money is ten blocks deep, and the shop's reconciler sees it (ADR 0051). Drizzle must run network-sim with payouts on, which its local Compose does; see [Against network-sim](#against-network-sim).
 ### What the demo cannot show
 
 - Real money, real cards or a mainnet. Everything is test cards, a simulated network, the built-in mock and a local or test chain.
@@ -124,13 +125,17 @@ sequenceDiagram
     Shop->>Acq: captures, keyed by order ID
     Acq-->>Shop: captured
     Note over Shop: order shipped
+    Note over Acq: Drizzle closes the day, then pays the shop's wallet
+    Shop->>Acq: GET payouts, from the shipped orders' dates
+    Acq-->>Shop: confirmed payouts with capture lifecycle IDs and the transfer hash
+    Note over Shop: orders settled once, with the payout's date, amount and hash
 ```
 
 - A session copies each product's name and price from the catalog when it is written. A later catalog change never alters an open session or a past order (P5).
 - A session with goods stays `not_ready_for_payment` until it has a fulfillment address (ADR 0050). The order copies the buyer and the address, and the order page shows "Ship to".
 - The acquirer issues the payment token to the payer, for one session and one merchant, up to a maximum amount, for a short time. The shop's own API never accepts a card number.
 - Completing a session takes the session's row lock, writes the payment intent first, then authorizes under the key `<session ID>:<attempt>` (ADR 0007). A decline raises the attempt, so the next token gets a new key. An acquirer that does not answer gets a 503 and nothing is stored; the same `Idempotency-Key` retries it.
-- A reconciler runs every 5 seconds. It finishes card payments left pending and ships paid orders once their delay has passed. Shipping captures the authorization, keyed by the order ID.
+- A reconciler runs every 5 seconds. It finishes card payments left pending and ships paid orders once their delay has passed. Shipping captures the authorization, keyed by the order ID. It also asks the acquirer for its payouts while a shipped order waits, and marks an order `settled` once a confirmed payout lists its capture (ADR 0051).
 
 ### An NFT purchase over x402
 
@@ -277,9 +282,9 @@ A 503 can leave a payment pending at the acquirer. The reconciler asks again und
 
 | Endpoint | Does |
 | --- | --- |
-| `GET /v1/orders/{id}` | A goods order: `id`, `kind`, `checkout_session_id`, `status` (`paid`, then `shipped`; `refunding`, then `refunded`; or `capture_failed` or `refund_failed` when the acquirer kept refusing), `currency`, `items` (`product_id`, `name`, `quantity`, `unit_amount_minor`), `total_minor`, `created_at`, `shipped_at`. An NFT order has `kind: "nft"`, `status` (`paid`, then `delivered`, or `canceled`), `total_base`, `deliver_to`, `token_id` (a decimal string once minted), `settle_tx`, `mint_tx` and items with `unit_amount_base`. 404 for an unknown or malformed ID |
-| `POST /v1/orders/{id}/ship` | Ships a paid goods order now: sends the capture to the acquirer, keyed by the order ID. Needs `Authorization: Bearer <SHOP3_ADMIN_KEY>` and an `Idempotency-Key`. A shipped order comes back unchanged; any other state, or an NFT order, is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays paid |
-| `POST /v1/orders/{id}/refund` | Gives the money back for a paid or shipped goods order. A paid order's authorization is reversed; a shipped order is refunded its full `total_minor`. Both are keyed by the order ID, and the order is `refunding` until the acquirer answers, then `refunded`. Same admin key and `Idempotency-Key`. A refunded order comes back unchanged; an NFT order or any other state is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays `refunding` |
+| `GET /v1/orders/{id}` | A goods order: `id`, `kind`, `checkout_session_id`, `status` (`paid`, then `shipped`, then `settled` once the acquirer has paid it out (ADR 0051); `refunding`, then `refunded`; or `capture_failed` or `refund_failed` when the acquirer kept refusing), `currency`, `items` (`product_id`, `name`, `quantity`, `unit_amount_minor`), `total_minor`, `created_at`, `shipped_at`. An NFT order has `kind: "nft"`, `status` (`paid`, then `delivered`, or `canceled`), `total_base`, `deliver_to`, `token_id` (a decimal string once minted), `settle_tx`, `mint_tx` and items with `unit_amount_base`. 404 for an unknown or malformed ID |
+| `POST /v1/orders/{id}/ship` | Ships a paid goods order now: sends the capture to the acquirer, keyed by the order ID. Needs `Authorization: Bearer <SHOP3_ADMIN_KEY>` and an `Idempotency-Key`. A shipped or settled order comes back unchanged; any other state, or an NFT order, is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays paid |
+| `POST /v1/orders/{id}/refund` | Gives the money back for a paid, shipped or settled goods order. A paid order's authorization is reversed; a shipped or settled order is refunded its full `total_minor`. Both are keyed by the order ID, and the order is `refunding` until the acquirer answers, then `refunded`. Same admin key and `Idempotency-Key`. A refunded order comes back unchanged; an NFT order or any other state is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays `refunding` |
 
 A paid goods order ships by itself after `SHOP3_SHIP_DELAY` seconds (10 by default). The reconciler also sends a `refunding` order's refund again under the same key. A capture or refund that fails 10 times ends `capture_failed` or `refund_failed`, is logged once and is never tried again (ADRs 0030 and 0032). Order links are `SHOP3_PUBLIC_URL` plus `/v1/orders/<id>`.
 
@@ -358,6 +363,8 @@ SHOP3_ACQUIRER=network-sim SHOP3_ACQUIRER_URL=http://127.0.0.1:8091 go run ./cmd
 ```
 
 A `503` or a lost reply from `network-sim` is `acquirer_unavailable`: nothing is stored under the key, and the reconciler resends the same request under the same key. A refusal such as `422 token_rejected` or `404 not_found` is the acquirer's answer and is not retried.
+
+**Payouts (ADR 0051).** `network-sim` pays each merchant one USDC transfer per settled business day and lists them at `GET /v1/acquirer/payouts`. While a shipped order waits, the reconciler asks for the payouts over the orders' business dates; a `confirmed` payout (the transfer ten blocks deep) marks the orders whose capture lifecycle IDs it lists `settled`, once, and the order page shows "Paid out <amount> on <date>" with the transfer hash. The amount is the whole day's payout. The shop sets nothing for this: the payout goes to the shop's own wallet (`SHOP3_WALLET_ADDRESS`). Drizzle's side is set by `DRIZZLE_NETWORK_SIM_MERCHANT_PAYOUTS` (`SHOP30000000001=0x...`, default the shop's development wallet) and `DRIZZLE_NETWORK_SIM_SETTLEMENT_KEY` (empty turns payouts off). The shop's own Compose does not start `network-sim`, so set them in Drizzle's stack; a testnet shop with another `SHOP3_WALLET_ADDRESS` must put that address in the variable. A `network-sim` without the route (404) or with payouts off leaves orders `shipped`, and the shop stays healthy. The built-in mock pays nobody.
 
 The live check runs the acquirer contract suite and one card checkout against a running Drizzle stack (ADR 0030; acceptance S3-1). In the `drizzle-and-pour` repository, start the services, make a funded card, then run the integration tests here:
 
@@ -522,7 +529,7 @@ CI (ADR 0046) runs on pull requests into `dev` and `main`, and on manual dispatc
 - The browser is the Chromium that Playwright 1.65.2 expects. A run never downloads one, so if the build is missing, install it once by hand. CI installs the pinned Chromium (ADR 0042).
 - `SHOP3_UI_ADMIN_KEY` overrides the stack's development admin key, which the order test uses to ship an order.
 
-**The cross-app journey.** The `cross-app` project in `test/ui/tests/cross-app` is the one check that uses Drizzle as well: it signs up on the dashboard, issues a card, funds it and tops up treasury, pays for a tee from the Bag page with that card, then follows the purchase through the dashboard and a day close. A second test checks that no request from the Bag page to the shop carried the card number, and that the card did reach the tokenizer, so the check could see it. It is acceptance scenario B5, and it skips itself unless `SHOP3_CROSS_APP=1`. Run it with `make test-cross-app`, with the shop started on `network-sim` (`SHOP3_ACQUIRER_URL` and `SHOP3_ACQUIRER_BROWSER_URL` set, the browser's origin in network-sim's CORS list). The journey's variables:
+**The cross-app journey.** The `cross-app` project in `test/ui/tests/cross-app` is the one check that uses Drizzle as well: it signs up on the dashboard, issues a card, funds it and tops up treasury, pays for a tee from the Bag page with that card, then follows the purchase through the dashboard and a day close, and last waits (up to three minutes) for the order page to read "Paid out" with the payout's date and transfer hash. That needs Drizzle's network-sim with payouts on (its local Compose sets them) and the shop on `network-sim`. A second test checks that no request from the Bag page to the shop carried the card number, and that the card did reach the tokenizer, so the check could see it. It is acceptance scenario B5, and it skips itself unless `SHOP3_CROSS_APP=1`. Run it with `make test-cross-app`, with the shop started on `network-sim` (`SHOP3_ACQUIRER_URL` and `SHOP3_ACQUIRER_BROWSER_URL` set, the browser's origin in network-sim's CORS list). The journey's variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |
