@@ -24,6 +24,8 @@ type CheckoutSession struct {
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
 	PriceBumped     bool
+	Buyer           []byte
+	ShipTo          []byte
 }
 
 type Idempotency struct {
@@ -78,6 +80,8 @@ type Order struct {
 	DeliverTo         *string
 	TokenID           *int64
 	AcquirerFailures  int32
+	Buyer             []byte
+	ShipTo            []byte
 }
 
 type PageSession struct {

@@ -1,6 +1,6 @@
 -- name: InsertOrder :exec
-insert into orders (id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, created_at, updated_at)
-values (@id, @kind, @checkout_session_id::text, @items, @total_minor::bigint, 'paid', @lifecycle_id, @approval_code, @now, @now);
+insert into orders (id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, buyer, ship_to, created_at, updated_at)
+values (@id, @kind, @checkout_session_id::text, @items, @total_minor::bigint, 'paid', @lifecycle_id, @approval_code, @buyer, @ship_to, @now, @now);
 
 -- name: InsertNFTOrder :exec
 insert into orders (id, kind, items, total_base, status, deliver_to, created_at, updated_at)
@@ -48,5 +48,6 @@ update orders set status = 'delivered', token_id = @token_id, updated_at = @now 
 select id, kind, status, total_minor, total_base, created_at from orders order by created_at desc, id desc limit @max_rows::int;
 
 -- name: GetOrderForPage :one
--- Explicit columns, as above: the order page must never be able to read deliver_to, the session or the card fields.
-select id, kind, status, items, total_minor, total_base from orders where id = @id;
+-- Explicit columns, as above: the order page must never be able to read deliver_to, the session, the card fields or the
+-- buyer's contact details; it shows only where the parcel goes.
+select id, kind, status, items, total_minor, total_base, ship_to from orders where id = @id;

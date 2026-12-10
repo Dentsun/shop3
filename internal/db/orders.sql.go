@@ -76,7 +76,7 @@ func (q *Queries) DeliverNFTOrder(ctx context.Context, arg DeliverNFTOrderParams
 }
 
 const getOrder = `-- name: GetOrder :one
-select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures from orders where id = $1
+select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures, buyer, ship_to from orders where id = $1
 `
 
 func (q *Queries) GetOrder(ctx context.Context, id string) (Order, error) {
@@ -99,12 +99,14 @@ func (q *Queries) GetOrder(ctx context.Context, id string) (Order, error) {
 		&i.DeliverTo,
 		&i.TokenID,
 		&i.AcquirerFailures,
+		&i.Buyer,
+		&i.ShipTo,
 	)
 	return i, err
 }
 
 const getOrderForPage = `-- name: GetOrderForPage :one
-select id, kind, status, items, total_minor, total_base from orders where id = $1
+select id, kind, status, items, total_minor, total_base, ship_to from orders where id = $1
 `
 
 type GetOrderForPageRow struct {
@@ -114,9 +116,11 @@ type GetOrderForPageRow struct {
 	Items      []byte
 	TotalMinor *int64
 	TotalBase  *int64
+	ShipTo     []byte
 }
 
-// Explicit columns, as above: the order page must never be able to read deliver_to, the session or the card fields.
+// Explicit columns, as above: the order page must never be able to read deliver_to, the session, the card fields or the
+// buyer's contact details; it shows only where the parcel goes.
 func (q *Queries) GetOrderForPage(ctx context.Context, id string) (GetOrderForPageRow, error) {
 	row := q.db.QueryRow(ctx, getOrderForPage, id)
 	var i GetOrderForPageRow
@@ -127,6 +131,7 @@ func (q *Queries) GetOrderForPage(ctx context.Context, id string) (GetOrderForPa
 		&i.Items,
 		&i.TotalMinor,
 		&i.TotalBase,
+		&i.ShipTo,
 	)
 	return i, err
 }
@@ -156,8 +161,8 @@ func (q *Queries) InsertNFTOrder(ctx context.Context, arg InsertNFTOrderParams) 
 }
 
 const insertOrder = `-- name: InsertOrder :exec
-insert into orders (id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, created_at, updated_at)
-values ($1, $2, $3::text, $4, $5::bigint, 'paid', $6, $7, $8, $8)
+insert into orders (id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, buyer, ship_to, created_at, updated_at)
+values ($1, $2, $3::text, $4, $5::bigint, 'paid', $6, $7, $8, $9, $10, $10)
 `
 
 type InsertOrderParams struct {
@@ -168,6 +173,8 @@ type InsertOrderParams struct {
 	TotalMinor        int64
 	LifecycleID       *string
 	ApprovalCode      *string
+	Buyer             []byte
+	ShipTo            []byte
 	Now               time.Time
 }
 
@@ -180,6 +187,8 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 		arg.TotalMinor,
 		arg.LifecycleID,
 		arg.ApprovalCode,
+		arg.Buyer,
+		arg.ShipTo,
 		arg.Now,
 	)
 	return err
@@ -275,7 +284,7 @@ func (q *Queries) ListRefundingOrders(ctx context.Context) ([]string, error) {
 }
 
 const lockOrder = `-- name: LockOrder :one
-select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures from orders where id = $1 for update
+select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures, buyer, ship_to from orders where id = $1 for update
 `
 
 func (q *Queries) LockOrder(ctx context.Context, id string) (Order, error) {
@@ -298,6 +307,8 @@ func (q *Queries) LockOrder(ctx context.Context, id string) (Order, error) {
 		&i.DeliverTo,
 		&i.TokenID,
 		&i.AcquirerFailures,
+		&i.Buyer,
+		&i.ShipTo,
 	)
 	return i, err
 }
