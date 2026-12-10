@@ -66,6 +66,7 @@ var (
 	ErrBusy = errors.New("shop busy")
 
 	orderIDPattern = regexp.MustCompile(`^ord_[0-9a-f]{32}$`)
+	txHashPattern  = regexp.MustCompile(`^0x[0-9a-f]{64}$`) // the contract's tx_hash, and the orders table's payout_tx check
 )
 
 // ValidOrderID reports whether id has the shape of an order ID.

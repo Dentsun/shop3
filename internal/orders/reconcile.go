@@ -204,10 +204,14 @@ func (s *Service) reconcilePayouts(ctx context.Context) error {
 	return errors.Join(errs...)
 }
 
-// settleByPayout marks the shipped orders a confirmed payout lists as settled, in one statement. A payout that is not confirmed,
-// is not in dollars or lacks its amount, hash or date does not settle anything: the status says whether the money moved.
+// settleByPayout marks the shipped orders a confirmed payout lists as settled, in one statement. A payout that is not
+// confirmed, is not in dollars or has no amount, no well-formed hash or no valid date settles nothing and is no error: the
+// status says whether the money moved, and a bad value would only fail again every pass.
 func (s *Service) settleByPayout(ctx context.Context, p acquirer.Payout) error {
-	if p.Status != acquirer.PayoutConfirmed || p.Currency != currency || p.PayoutMinor <= 0 || p.TxHash == "" || len(p.CaptureLifecycleIDs) == 0 {
+	if p.Status != acquirer.PayoutConfirmed || p.Currency != currency || p.PayoutMinor <= 0 || !txHashPattern.MatchString(p.TxHash) || len(p.CaptureLifecycleIDs) == 0 {
+		return nil
+	}
+	if _, err := time.Parse(time.DateOnly, p.BusinessDate); err != nil {
 		return nil
 	}
 	n, err := db.New(s.pool).SettleOrders(ctx, db.SettleOrdersParams{

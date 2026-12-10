@@ -163,17 +163,36 @@ func TestReconcile_ARepeatedPollSettlesNothingTwice(t *testing.T) {
 	}
 }
 
-func TestReconcile_AnUnknownLifecycleAndOtherOrdersArePassedOver(t *testing.T) {
+func TestReconcile_AnUnknownLifecycleSettlesNothing(t *testing.T) {
+	r := newPayoutRig(t)
+	shipped := r.order("shipped", "202612050000001", "2026-12-05")
+	r.acq.payouts = []acquirer.Payout{confirmed("2026-12-05", 1, txOne, "202612059999999", "")}
+	r.reconcile()
+	r.wantUnchanged(shipped, "shipped")
+}
+
+// A payout lists only the merchant's own captures, so another merchant's lifecycle ID reaches this shop only as an ID it
+// has no order for, or as the ID of an order that is not shipped here: neither settles.
+func TestReconcile_AnotherMerchantsLifecycleDoesNotSettleAnOrderThatIsNotShipped(t *testing.T) {
 	r := newPayoutRig(t)
 	shipped := r.order("shipped", "202612050000001", "2026-12-05")
 	paid := r.order("paid", "202612050000002", "")
 	refunded := r.order("refunded", "202612050000004", "2026-12-05")
-	// The last one is a lifecycle of another merchant's order: this shop has no such order.
-	r.acq.payouts = []acquirer.Payout{confirmed("2026-12-05", 1, txOne, "202612059999999", "202612050000002", "202612050000004", "")}
+	r.acq.payouts = []acquirer.Payout{confirmed("2026-12-05", 1, txOne, "202612059999999", "202612050000002", "202612050000004")}
 	r.reconcile()
 	for id, status := range map[string]string{shipped: "shipped", paid: "paid", refunded: "refunded"} {
 		r.wantUnchanged(id, status)
 	}
+}
+
+func TestReconcile_AMalformedPayoutIsSkippedWithoutAnError(t *testing.T) {
+	r := newPayoutRig(t)
+	id := r.order("shipped", "202612050000001", "2026-12-05")
+	badDate := confirmed("yesterday", 3300, txOne, "202612050000001")
+	badHash := confirmed("2026-12-05", 3300, "0xnothex", "202612050000001")
+	r.acq.payouts = []acquirer.Payout{badDate, badHash}
+	r.reconcile() // fails the test on an error
+	r.wantUnchanged(id, "shipped")
 }
 
 func TestReconcile_OnlyAConfirmedUsdPayoutSettles(t *testing.T) {
