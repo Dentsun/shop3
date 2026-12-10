@@ -30,10 +30,11 @@ func productRows(ps []catalog.Product) []productRow {
 	return rows
 }
 
-// orderRow is one line of the recent-orders table. It holds only what the page may show: no payer, delivery or card data.
+// orderRow is one line of the recent-orders table. It holds only what the page may show: no order ID (its page shows the address),
+// payer, delivery or card data.
 type orderRow struct {
-	ID, Kind, Total, Created string
-	Status                   status
+	Kind, Total, Created string
+	Status               status
 }
 
 // status is an order status as the pages print it: a plain word, toned only when it is an exception.
@@ -124,7 +125,7 @@ func newHomePage(ps []catalog.Product, orders []db.ListRecentOrdersRow) homePage
 	words = append(words, "PAID BY CARD", "PAID IN USDC")
 	h.Ticker = strings.Repeat(strings.Join(words, " / ")+" / ", 9)
 	for i, o := range orders {
-		h.Orders[i] = orderRow{ID: o.ID, Kind: o.Kind, Status: orderStatus(o.Status), Total: total(o.TotalMinor, o.TotalBase), Created: o.CreatedAt.UTC().Format("2006-01-02 15:04:05")}
+		h.Orders[i] = orderRow{Kind: o.Kind, Status: orderStatus(o.Status), Total: total(o.TotalMinor, o.TotalBase), Created: o.CreatedAt.UTC().Format("2006-01-02 15:04:05")}
 	}
 	return h
 }

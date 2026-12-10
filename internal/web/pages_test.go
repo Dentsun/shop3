@@ -128,11 +128,16 @@ func TestHomeView_DoorsReceiptMotionAndOrders(t *testing.T) {
 		// the live order list keeps its 2-second poll on `/`
 		`id="orders" class="wrap panel" hx-get="/" hx-select="#orders" hx-swap="outerHTML" hx-trigger="every 2s"`,
 		`<div class="band"><span class="chip">`, "<h2>Recent orders</h2>",
-		`<a class="code" href="/orders/ord_1">ord_1</a>`,
 		// status is a plain word: quiet when settled, named in colour only as an exception
 		`<td class="muted">Shipped</td>`, `<td class="warn">Refunding</td>`, `<td class="neg">Capture failed</td>`,
 		"1.50 USDC", "2026-12-06 17:04:00",
 	)
+	// anonymous: an order's page shows its buyer's address, so the front page never names or links an order (ADR 0053)
+	for _, id := range []string{"ord_1", "ord_2", "ord_3", "/orders/"} {
+		if strings.Contains(body, id) {
+			t.Errorf("front page shows %q", id)
+		}
+	}
 	for _, pill := range []string{"pill", "badge", "dot"} {
 		if strings.Contains(body, pill) {
 			t.Errorf("status drawn as a %s", pill)

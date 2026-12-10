@@ -22,15 +22,16 @@ test.describe('ui: front page lists the catalog and the recent orders', () => {
 
     // Made after the page loaded: the order can only appear through the panel's own 2-second refresh.
     await page.evaluate(() => { (window as any).stayedOnPage = true; });
+    const rows = page.locator('#orders tbody tr');
+    const top = (await rows.count()) ? await rows.first().innerText() : '';
     const id = await buyGoods(request);
-    const row = page.locator('#orders tr', { has: page.locator('a.code', { hasText: id }) });
-    await expect(row).toBeVisible({ timeout: 10_000 });
-    await expect(row).toContainText('Goods');
-    await expect(row).toContainText('$70.00');
+    // The list is anonymous (ADR 0053): the new order is the new top row, and no row names or links an order.
+    await expect.poll(async () => (await rows.count()) > 0 && (await rows.first().innerText()) !== top, { timeout: 10_000 }).toBe(true);
+    await expect(rows.first()).toContainText('Goods');
+    await expect(rows.first()).toContainText('$70.00');
+    await expect(page.locator('#orders')).not.toContainText(id);
+    await expect(page.locator('#orders a')).toHaveCount(0);
     expect(await page.evaluate(() => (window as any).stayedOnPage)).toBe(true);
-
-    await row.locator('a.code').click();
-    await expect(page).toHaveURL(`/orders/${id}`);
   });
 
   test('the top bar links to the bag', async ({ page }) => {

@@ -65,20 +65,25 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 		t.Fatalf("GET /: %d %s", rec.Code, rec.Header().Get("Content-Type"))
 	}
 	for _, want := range []string{
-		orderID(100), orderID(25), orderID(7), "Paid", "1.50 USDC", // newest first: the NFT order, then 25 down to 7
-		`hx-trigger="every 2s"`,
+		"Paid", "1.50 USDC", `hx-trigger="every 2s"`,
 	} {
 		if !strings.Contains(body, want) {
 			t.Errorf("page lacks %q", want)
 		}
 	}
-	if strings.Contains(body, orderID(6)) {
+	// The list is anonymous (ADR 0053): rows are told apart by their creation times, newest first.
+	if strings.Contains(body, "ord_") || strings.Contains(body, "/orders/") {
+		t.Error("front page names or links an order")
+	}
+	if strings.Contains(body, "2026-12-05 12:00:06") {
 		t.Error("page lists a 21st order")
 	}
-	if n := strings.Count(body, `href="/orders/ord_`); n != 20 {
+	orders := body[strings.Index(body, `id="orders"`):]
+	if n := strings.Count(orders, "<tr>") - 1; n != 20 { // minus the header row
 		t.Errorf("page lists %d orders, want 20", n)
 	}
-	if strings.Index(body, orderID(100)) > strings.Index(body, orderID(25)) || strings.Index(body, orderID(25)) > strings.Index(body, orderID(7)) {
+	nft, o25, o7 := strings.Index(body, "2026-12-05 13:00:00"), strings.Index(body, "2026-12-05 12:00:25"), strings.Index(body, "2026-12-05 12:00:07")
+	if nft < 0 || o25 < 0 || o7 < 0 || nft > o25 || o25 > o7 {
 		t.Error("orders are not newest first")
 	}
 	// The order page reads its own explicit columns, so it can show no more than the list does.
