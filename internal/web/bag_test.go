@@ -100,11 +100,11 @@ func bagFixture() bagPage {
 	return newBagPage(checkout.Session{
 		ID: "cs_0123456789abcdef0123456789abcdef", Status: checkout.ReadyForPayment, Currency: "usd", MerchantID: "SHOP30000000001",
 		Items: []checkout.Item{
-			{ID: "li_1", ProductID: "tee-black-m", Name: "Black Tee (M)", UnitAmount: 3500, Quantity: 2},
+			{ID: "li_1", ProductID: "tee-black-m", Name: "Black Tee (M)", Image: "/static/products/tee-black.png", UnitAmount: 3500, Quantity: 2},
 			{ID: "li_2", ProductID: "cap-black", Name: "Black Cap", UnitAmount: 1800, Quantity: 1},
 		},
 		TotalMinor: 8800,
-	}, fixture(), "/mock-acquirer")
+	}, "/mock-acquirer")
 }
 
 var (
@@ -116,7 +116,7 @@ var (
 func TestBagPage_CardInputsHaveNoName(t *testing.T) {
 	body := renderString(t, bagView(bagFixture()))
 	assertFrame(t, body)
-	assertContains(t, body, "Black Tee (M)", "Quantity 2", "$88.00", "Pay $88.00", `data-acquirer-base="/mock-acquirer"`,
+	assertContains(t, body, `<div class="art-goods"><img src="/static/products/tee-black.png" alt="Black Tee (M)"></div>`, "Black Tee (M)", "Quantity 2", "$88.00", "Pay $88.00", `data-acquirer-base="/mock-acquirer"`,
 		`data-session="cs_0123456789abcdef0123456789abcdef"`, `data-merchant="SHOP30000000001"`, `data-amount-minor="8800"`,
 		`data-currency="USD"`, "Paying by card needs JavaScript. Turn it on to pay.", `<script src="/static/bag.js" defer></script>`)
 	forms := formPattern.FindAllStringIndex(body, -1)
@@ -149,6 +149,30 @@ func TestBagPage_CardInputsHaveNoName(t *testing.T) {
 	slices.Sort(names)
 	if !slices.Equal(names, []string{"key", "token"}) {
 		t.Fatalf("the pay form's named fields are %v, want key and token", names)
+	}
+}
+
+func TestBagPage_AddressFormNamesOnlyTheAddressFields(t *testing.T) {
+	b := bagFixture()
+	b.Ship = checkout.Address{Name: "Ada <Lovelace>", LineOne: "1 Main St", City: "Springfield", State: "IL", PostalCode: "62701", Country: "US"}
+	body := renderString(t, bagView(b))
+	var ship string
+	for _, f := range formPattern.FindAllString(body, -1) {
+		if strings.Contains(f, `action="/bag/address"`) {
+			ship = f
+		}
+	}
+	var names []string
+	for _, m := range namePattern.FindAllStringSubmatch(ship, -1) {
+		names = append(names, m[1])
+	}
+	slices.Sort(names)
+	if want := []string{"city", "country", "key", "line_one", "line_two", "name", "postal_code", "state"}; !slices.Equal(names, want) {
+		t.Fatalf("the address form's named fields are %v, want %v", names, want)
+	}
+	assertContains(t, ship, `name="name" value="Ada &lt;Lovelace&gt;"`, `autocomplete="address-line1"`, `name="country" value="US"`)
+	if empty := renderString(t, bagView(newBagPage(checkout.Session{}, ""))); strings.Contains(empty, "/bag/address") {
+		t.Error("an empty bag shows the address form")
 	}
 }
 
@@ -233,6 +257,7 @@ func TestBagRoutes_ExactPaths(t *testing.T) {
 		httptest.NewRequest(http.MethodPost, "/bagx", nil),
 		httptest.NewRequest(http.MethodGet, "/bag/other", nil),
 		httptest.NewRequest(http.MethodPost, "/bag/quote", nil),
+		httptest.NewRequest(http.MethodGet, "/bag/address", nil),
 		httptest.NewRequest(http.MethodGet, "/mock-acquirer/v1/acquirer/payment_tokens", nil),
 	} {
 		rec := httptest.NewRecorder()

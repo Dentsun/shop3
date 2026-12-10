@@ -6,6 +6,7 @@ import (
 
 	"github.com/a-h/templ"
 
+	"github.com/Dentsun/shop3/internal/checkout"
 	"github.com/Dentsun/shop3/internal/db"
 )
 
@@ -17,14 +18,22 @@ type orderPage struct {
 	Lines  []orderLine
 	Total  string
 	Refund string // the amount sent back, with a minus sign, once the order is refunded
+	ShipTo *checkout.Address
+	Payout *payout // set once the acquirer has paid the order out
 	Bag    int
 }
 
-type orderLine struct{ Name, Amount string }
+// payout is the acquirer's payout that settled an order: the whole business day's payout, not this order's share, and
+// the transfer that paid it, as text (the shop has no explorer URL to link it to).
+type payout struct{ Line, Tx string }
+
+// orderLine is one line: Name carries the quantity, Product is the bare name the picture's alt text uses.
+type orderLine struct{ Name, Amount, Product, Image string }
 
 // pageItem reads either kind of stored order line: goods carry unit_amount in cents, NFTs unit_amount_base.
 type pageItem struct {
 	Name           string `json:"name"`
+	Image          string `json:"image"`
 	Quantity       int    `json:"quantity"`
 	UnitAmount     *int64 `json:"unit_amount"`
 	UnitAmountBase *int64 `json:"unit_amount_base"`
@@ -45,10 +54,18 @@ func newOrderPage(o db.GetOrderForPageRow) (orderPage, error) {
 		case it.UnitAmountBase != nil:
 			amount = usdc(*it.UnitAmountBase * q)
 		}
-		p.Lines = append(p.Lines, orderLine{Name: fmt.Sprintf("%s × %d", it.Name, it.Quantity), Amount: amount})
+		p.Lines = append(p.Lines, orderLine{Name: fmt.Sprintf("%s × %d", it.Name, it.Quantity), Amount: amount, Product: it.Name, Image: it.Image})
 	}
 	if o.Status == "refunded" {
 		p.Refund = minus(p.Total) // refunds are always of the whole total
+	}
+	if o.ShipTo != nil {
+		if err := json.Unmarshal(o.ShipTo, &p.ShipTo); err != nil {
+			return orderPage{}, fmt.Errorf("decode order %s ship-to: %w", o.ID, err)
+		}
+	}
+	if o.Status == "settled" && o.PayoutMinor != nil && o.PayoutTx != nil {
+		p.Payout = &payout{Line: "Paid out " + usd(*o.PayoutMinor) + " on " + o.PayoutDate, Tx: *o.PayoutTx}
 	}
 	return p, nil
 }
@@ -71,6 +88,8 @@ func (o orderPage) Steps() []step {
 		return []step{{"Paid", true}, {soon, false}}
 	case "shipped", "delivered":
 		return []step{{"Paid", true}, {last, true}}
+	case "settled":
+		return []step{{"Paid", true}, {"Shipped", true}, {"Paid out", true}}
 	}
 	return nil
 }

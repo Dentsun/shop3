@@ -108,7 +108,7 @@ func (n *NFTs) input(v x402.Verified, p catalog.Product, deliverTo string) nftsa
 	if deliverTo == "" {
 		deliverTo = v.Payer
 	}
-	return nftsale.Input{Payment: v, ProductID: p.ID, Name: p.Name, Price: *p.PriceBase, DeliverTo: deliverTo}
+	return nftsale.Input{Payment: v, ProductID: p.ID, Name: p.Name, Image: p.Image, Price: *p.PriceBase, DeliverTo: deliverTo}
 }
 
 // answerRepeat serves a payment whose window has closed, which only a payment the shop accepted earlier can still

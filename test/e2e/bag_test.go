@@ -57,6 +57,12 @@ func TestP4_LogScan_CoversBagFlow(t *testing.T) {
 	track("the Bag page's cookie", cookie.Value)
 	track("a page-session ID", pageID)
 
+	addressed, _, _ := send(http.MethodPost, "/bag/address", url.Values{"name": {"Ada Lovelace"}, "line_one": {"1 Main St"}, "city": {"Springfield"},
+		"state": {"IL"}, "postal_code": {"62701"}, "country": {"US"}, "key": {"e2e-bag-address-" + run}}, cookie)
+	if addressed != http.StatusSeeOther {
+		t.Fatalf("address: %d", addressed)
+	}
+
 	quoted, _, raw := send(http.MethodGet, "/bag/quote", nil, cookie)
 	var q struct {
 		MerchantID        string `json:"merchant_id"`

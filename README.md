@@ -71,8 +71,8 @@ Acceptance scenario B4 in a browser. About five minutes, with Docker, Go, Make a
 1. `make up`, then open `http://localhost:8082`. The front page lists the newest orders, none yet, and refreshes every two seconds.
 2. Open the shop and sort the goods low to high, then open a product, such as a Black Tee. Each size is its own product.
 3. Add it to the bag, add a second product such as the Black Cap, then remove one. The bag shows its lines and a total set by the catalog.
-4. On the Bag page, type the test card `4000000000000002` with any future expiry and press Pay. The card goes from the browser to the shop's mock acquirer; the shop gets only the token.
-5. The order page shows it paid, and about 10 seconds later shipped (`SHOP3_SHIP_DELAY`).
+4. Fill in the Bag page's "Ship to" address and save it; the card form shows once the bag has one. Then type the test card `4000000000000002` with any future expiry and press Pay. The card goes from the browser to the shop's mock acquirer; the shop gets only the token.
+5. The order page shows it paid and where it ships, and about 10 seconds later shipped (`SHOP3_SHIP_DELAY`).
 6. Fill the bag again and pay with `4000000000000010`. The bag stays, with a sentence about the decline, and another card can be tried from the same page.
 7. `make test-ui` replays this in a real browser, including a check that no request from the Bag page to the shop carries the card. `make down` ends the stack.
 
@@ -87,6 +87,7 @@ Acceptance scenario B5, with Drizzle's stack up and the shop on `network-sim` ([
 5. The order page shows paid, and Drizzle's dashboard shows one hold for that amount.
 6. Once the order is shipped, run `drizzlectl close-day` on Drizzle's side. The day ends settled, the dashboard shows one purchase instead of the hold, and a second `close-day` posts nothing for it.
 
+7. A little later the order page reads "Paid out" with the payout's amount, date and transfer hash: network-sim pays the shop's wallet once the closed day's money is ten blocks deep, and the shop's reconciler sees it (ADR 0051). Drizzle must run network-sim with payouts on, which its local Compose does; see [Against network-sim](#against-network-sim).
 ### What the demo cannot show
 
 - Real money, real cards or a mainnet. Everything is test cards, a simulated network, the built-in mock and a local or test chain.
@@ -104,7 +105,9 @@ sequenceDiagram
     participant Acq as Acquirer
 
     Agent->>Shop: POST /checkout_sessions with Idempotency-Key
-    Shop-->>Agent: 201 session, prices copied from the catalog
+    Shop-->>Agent: 201 session, prices copied from the catalog, not_ready_for_payment
+    Agent->>Shop: POST /checkout_sessions/ID with buyer and fulfillment_details
+    Shop-->>Agent: 200 session, ready_for_payment
     Agent->>Acq: payment_tokens, card and session total
     Acq-->>Agent: one-time token
     Agent->>Shop: POST /checkout_sessions/ID/complete with token
@@ -122,12 +125,17 @@ sequenceDiagram
     Shop->>Acq: captures, keyed by order ID
     Acq-->>Shop: captured
     Note over Shop: order shipped
+    Note over Acq: Drizzle closes the day, then pays the shop's wallet
+    Shop->>Acq: GET payouts, from the shipped orders' dates
+    Acq-->>Shop: confirmed payouts with capture lifecycle IDs and the transfer hash
+    Note over Shop: orders settled once, with the payout's date, amount and hash
 ```
 
 - A session copies each product's name and price from the catalog when it is written. A later catalog change never alters an open session or a past order (P5).
+- A session with goods stays `not_ready_for_payment` until it has a fulfillment address (ADR 0050). The order copies the buyer and the address, and the order page shows "Ship to".
 - The acquirer issues the payment token to the payer, for one session and one merchant, up to a maximum amount, for a short time. The shop's own API never accepts a card number.
 - Completing a session takes the session's row lock, writes the payment intent first, then authorizes under the key `<session ID>:<attempt>` (ADR 0007). A decline raises the attempt, so the next token gets a new key. An acquirer that does not answer gets a 503 and nothing is stored; the same `Idempotency-Key` retries it.
-- A reconciler runs every 5 seconds. It finishes card payments left pending and ships paid orders once their delay has passed. Shipping captures the authorization, keyed by the order ID.
+- A reconciler runs every 5 seconds. It finishes card payments left pending and ships paid orders once their delay has passed. Shipping captures the authorization, keyed by the order ID. It also asks the acquirer for its payouts while a shipped order waits, and marks an order `settled` once a confirmed payout lists its capture (ADR 0051).
 
 ### An NFT purchase over x402
 
@@ -137,7 +145,7 @@ sequenceDiagram
     participant Shop as shop3
     participant Chain as EVM chain
 
-    Buyer->>Shop: POST /v1/nfts/stamp-01/purchase with no payment
+    Buyer->>Shop: POST /v1/nfts/cat-02/purchase with no payment
     Shop-->>Buyer: 402 with PAYMENT-REQUIRED offer, or 409 sold_out_today at the daily cap
     Note over Buyer: signs an EIP-3009 authorization for the price to the shop wallet
     Buyer->>Shop: POST purchase with PAYMENT-SIGNATURE
@@ -159,16 +167,15 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ready_for_payment: items sellable
-    [*] --> not_ready_for_payment: items not sellable
-    not_ready_for_payment --> ready_for_payment: update makes items sellable
-    ready_for_payment --> not_ready_for_payment: update makes items not sellable
+    [*] --> not_ready_for_payment: create
+    not_ready_for_payment --> ready_for_payment: update leaves goods, all sellable, and an address
+    ready_for_payment --> not_ready_for_payment: update leaves an item not sellable, or no goods
     ready_for_payment --> completed: approved
     ready_for_payment --> canceled: cancel, or 15 minutes after the last change
     not_ready_for_payment --> canceled: cancel, or 15 minutes after the last change
 ```
 
-A session that is open and 15 minutes past its last change reads `canceled`. The row is not rewritten: the read decides it.
+A new session is never ready: a session of goods needs an address first, and one without goods (empty, NFTs, unknown products) can never be paid. An address is kept through later item changes. A session that is open and 15 minutes past its last change reads `canceled`. The row is not rewritten: the read decides it.
 
 ## Part of a three-repo project
 
@@ -194,9 +201,9 @@ Shop3's side of this picture: it charges cards through Drizzle's simulated netwo
 
 ### Catalog
 
-The catalog is 20 clothing goods, priced in USD cents (`price_minor`), and 10 NFTs, priced in USDC base units (`price_base`; USDC has six decimals). It lives in [`internal/catalog/catalog.yaml`](internal/catalog/catalog.yaml), is compiled into the binary and is loaded on every start. New products are added, changed ones are updated, and products dropped from the file become inactive, never deleted. Never reuse a product ID for a different product. An invalid or empty file stops the start.
+The catalog is 33 goods (tees, long sleeves, crewnecks, hoodies, jackets, caps, bucket hats and beanies), priced in USD cents (`price_minor`), and 32 pixel-art cat NFTs, `cat-01` to `cat-32`, priced in USDC base units (`price_base`; USDC has six decimals). Every product has a picture, `image` (`/static/products/<id>.png`), served by the pages under `img-src 'self'`; the pictures were cut from one product sheet by [`scripts/cropsheet`](scripts/cropsheet/main.go), which re-cuts a sharper sheet of the same layout without code changes (ADR 0049). It lives in [`internal/catalog/catalog.yaml`](internal/catalog/catalog.yaml), is compiled into the binary and is loaded on every start. New products are added, changed ones are updated, and products dropped from the file become inactive, never deleted. Never reuse a product ID for a different product. An invalid or empty file stops the start.
 
-A goods product may list `sizes` (1 to 10 entries of 1 to 8 characters, no repeats; never on an NFT). Each clothing size is still its own product with its own ID, so `tee-black-m` lists `M`. The product page groups products whose names match once their size is taken off. A name is never read for a size.
+A goods product may list `sizes` (1 to 10 entries of 1 to 8 characters, no repeats; never on an NFT). The Black Tee is sold per size, as `tee-black-m` (`M`) and `tee-black-l` (`L`), and the product page groups products whose names match once their size is taken off. Other clothing is one product listing `S`, `M`, `L` and `XL`: a line item holds only a product and a quantity, so the size a buyer wants is not recorded yet (ADR 0049). A name is never read for a size.
 
 | Endpoint | Returns |
 | --- | --- |
@@ -227,11 +234,18 @@ Goods are bought through checkout sessions shaped after the [Agentic Commerce Pr
 | --- | --- |
 | `POST /checkout_sessions` | Creates a session from `line_items: [{id, quantity?}]`. 201 |
 | `GET /checkout_sessions/{id}` | Reads it |
-| `POST /checkout_sessions/{id}` | Replaces its items and restarts the 15 minutes. 409 once it is completed, canceled or expired |
+| `POST /checkout_sessions/{id}` | Replaces its items (`line_items`), or stores the buyer (`buyer`) and the address (`fulfillment_details.address`) without re-pricing, or both, and restarts the 15 minutes. 409 once it is completed, canceled or expired |
 | `POST /checkout_sessions/{id}/cancel` | Cancels it. Canceling a canceled session is 200; a completed one is 405 |
 | `POST /checkout_sessions/{id}/complete` | Pays it with a one-time payment token and makes the order. See [paying and orders](#paying-and-orders) |
 
-Every request needs `API-Version: 2026-04-17`. Every `POST` needs an `Idempotency-Key` of 1 to 255 characters (ADR 0021): the same key with the same body replays the first reply, marked `Idempotent-Replayed: true`, even when copies arrive together; the same key with another body is 422. `Authorization: Bearer <key>` is required only when `SHOP3_API_KEYS` is set. An unknown product, an NFT or an empty list makes a `not_ready_for_payment` session (still 201) with a message that says why.
+Every request needs `API-Version: 2026-04-17`. Every `POST` needs an `Idempotency-Key` of 1 to 255 characters (ADR 0021): the same key with the same body replays the first reply, marked `Idempotent-Replayed: true`, even when copies arrive together; the same key with another body is 422. `Authorization: Bearer <key>` is required only when `SHOP3_API_KEYS` is set. An unknown product, an NFT or an empty list makes a `not_ready_for_payment` session (still 201) with a message that says why, and so does a session of goods without an address (a `missing` message at `$.fulfillment_details.address`).
+
+```sh
+curl -X POST http://127.0.0.1:8082/checkout_sessions/cs_...   -H 'API-Version: 2026-04-17' -H 'Idempotency-Key: demo-2'   -d '{"buyer":{"full_name":"Ada Lovelace","email":"ada@example.com","phone_number":"+15551234567"},
+       "fulfillment_details":{"address":{"name":"Ada Lovelace","line_one":"1 Main St","city":"Springfield","state":"IL","postal_code":"62701","country":"US"}}}'
+```
+
+The buyer keeps `full_name`, `email` (required in a buyer) and `phone_number`; REST ignores other buyer and fulfillment fields, and the MCP tool's schema lists only these. The address needs `name`, `line_one`, `city`, `state`, `postal_code` and a two-letter `country`; `line_two` is optional. Fields are trimmed, hold no control character, and are at most 100 characters (postal code 20, phone 32, email 254). A bad field is 400 `invalid_request` with its `param`. The session never repeats the buyer or the address back, so a model reading it over MCP does not see them.
 
 ```sh
 curl -X POST http://127.0.0.1:8082/checkout_sessions \
@@ -239,7 +253,7 @@ curl -X POST http://127.0.0.1:8082/checkout_sessions \
   -d '{"line_items":[{"id":"tee-black-m","quantity":2}]}'
 ```
 
-ACP parts the shop leaves out: buyer and fulfillment details, options and groups, discounts, affiliate attribution, interventions and authentication, marketing consent, quotes, `presentment_currency`, `continue_url`, webhooks and the product feed. `links` is always present and empty, as ACP requires; `continue_url` is left out. The shop adds one thing: an optional `quantity` on a request item. It answers 201 with a message for an unknown product where ACP's example answers 400, and 200 for a second cancel where ACP says 405.
+ACP parts the shop leaves out: the buyer's other fields, fulfillment options and groups, discounts, affiliate attribution, interventions and authentication, marketing consent, quotes, `presentment_currency`, `continue_url`, webhooks and the product feed. `links` is always present and empty, as ACP requires; `continue_url` is left out. The shop adds one thing: an optional `quantity` on a request item. It answers 201 with a message for an unknown product where ACP's example answers 400, and 200 for a second cancel where ACP says 405.
 
 Two error shapes:
 
@@ -268,9 +282,9 @@ A 503 can leave a payment pending at the acquirer. The reconciler asks again und
 
 | Endpoint | Does |
 | --- | --- |
-| `GET /v1/orders/{id}` | A goods order: `id`, `kind`, `checkout_session_id`, `status` (`paid`, then `shipped`; `refunding`, then `refunded`; or `capture_failed` or `refund_failed` when the acquirer kept refusing), `currency`, `items` (`product_id`, `name`, `quantity`, `unit_amount_minor`), `total_minor`, `created_at`, `shipped_at`. An NFT order has `kind: "nft"`, `status` (`paid`, then `delivered`, or `canceled`), `total_base`, `deliver_to`, `token_id` (a decimal string once minted), `settle_tx`, `mint_tx` and items with `unit_amount_base`. 404 for an unknown or malformed ID |
-| `POST /v1/orders/{id}/ship` | Ships a paid goods order now: sends the capture to the acquirer, keyed by the order ID. Needs `Authorization: Bearer <SHOP3_ADMIN_KEY>` and an `Idempotency-Key`. A shipped order comes back unchanged; any other state, or an NFT order, is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays paid |
-| `POST /v1/orders/{id}/refund` | Gives the money back for a paid or shipped goods order. A paid order's authorization is reversed; a shipped order is refunded its full `total_minor`. Both are keyed by the order ID, and the order is `refunding` until the acquirer answers, then `refunded`. Same admin key and `Idempotency-Key`. A refunded order comes back unchanged; an NFT order or any other state is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays `refunding` |
+| `GET /v1/orders/{id}` | A goods order: `id`, `kind`, `checkout_session_id`, `status` (`paid`, then `shipped`, then `settled` once the acquirer has paid it out (ADR 0051); `refunding`, then `refunded`; or `capture_failed` or `refund_failed` when the acquirer kept refusing), `currency`, `items` (`product_id`, `name`, `quantity`, `unit_amount_minor`), `total_minor`, `created_at`, `shipped_at`. An NFT order has `kind: "nft"`, `status` (`paid`, then `delivered`, or `canceled`), `total_base`, `deliver_to`, `token_id` (a decimal string once minted), `settle_tx`, `mint_tx` and items with `unit_amount_base`. 404 for an unknown or malformed ID |
+| `POST /v1/orders/{id}/ship` | Ships a paid goods order now: sends the capture to the acquirer, keyed by the order ID. Needs `Authorization: Bearer <SHOP3_ADMIN_KEY>` and an `Idempotency-Key`. A shipped or settled order comes back unchanged; any other state, or an NFT order, is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays paid |
+| `POST /v1/orders/{id}/refund` | Gives the money back for a paid, shipped or settled goods order. A paid order's authorization is reversed; a shipped or settled order is refunded its full `total_minor`. Both are keyed by the order ID, and the order is `refunding` until the acquirer answers, then `refunded`. Same admin key and `Idempotency-Key`. A refunded order comes back unchanged; an NFT order or any other state is 409 `wrong_state`; an unreachable acquirer is 503 and the order stays `refunding` |
 
 A paid goods order ships by itself after `SHOP3_SHIP_DELAY` seconds (10 by default). The reconciler also sends a `refunding` order's refund again under the same key. A capture or refund that fails 10 times ends `capture_failed` or `refund_failed`, is logged once and is never tried again (ADRs 0030 and 0032). Order links are `SHOP3_PUBLIC_URL` plus `/v1/orders/<id>`.
 
@@ -280,14 +294,14 @@ Any MCP client can use the shop at `/mcp` (Streamable HTTP, no login; ADR 0015).
 
 | Tool | Input | Returns |
 | --- | --- | --- |
-| `search_products` | optional `query`, `kind` (`goods` or `nft`), `max_price_minor` (goods) or `max_price_base` (NFTs); never both prices | `{"products":[...]}` as `GET /v1/products` returns them. An NFT carries `purchase_url` |
+| `search_products` | optional `query`, `kind` (`goods` or `nft`), `max_price_minor` (goods) or `max_price_base` (NFTs); never both prices | `{"products":[...]}` as `GET /v1/products` returns them, each with an absolute `image_url` built from `SHOP3_PUBLIC_URL`. An NFT carries `purchase_url` |
 | `get_product` | `product_id` | One product |
 | `create_checkout_session` | `items` (`product_id`, optional `quantity`), optional `idempotency_key` (a random UUID) | The session, in the same ACP body as REST |
-| `update_checkout_session` | `checkout_session_id`, `items`, optional `idempotency_key` | The updated session |
+| `update_checkout_session` | `checkout_session_id`, and one or more of `items`, `buyer` and `fulfillment_details.address` (as on REST), optional `idempotency_key` | The updated session |
 | `get_checkout_session` | `checkout_session_id` | The session |
 | `get_order` | `order_id` | The order, as `GET /v1/orders/{id}` returns it |
 
-Paying is not a tool, so a card number, a payment token or a signed payment never passes through a model. The server's instructions tell a client to hand the session ID to its payment tool, which completes the session over REST, and to buy an NFT by calling its `purchase_url` with an x402 client. A session made over MCP can be read and completed over REST, and the other way round. A call with the same `idempotency_key` and items runs once. Errors a caller can fix come back as tool errors in plain words.
+Paying is not a tool, so a card number, a payment token or a signed payment never passes through a model. The server's instructions tell a client to hand the session ID to its payment tool, which completes the session over REST, and to buy an NFT by calling its `purchase_url` with an x402 client. A session made over MCP can be read and completed over REST, and the other way round. A call with the same `idempotency_key` and arguments runs once. Errors a caller can fix come back as tool errors in plain words.
 
 `GET /v1/merchant` is public and says who the shop is, so a payer can check it before paying:
 
@@ -300,16 +314,17 @@ When the chain is configured (`SHOP3_CHAIN_RPC_URL`) it also has an `x402` block
 
 ### The pages and the bag
 
-The shop serves pages in a shared design system (ADR 0036): `GET /` is the front page; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from. The pages are built with `templ`, and their generated `internal/web/*_templ.go` files are committed (`make gen` rebuilds them). htmx 2.0.11, the design tokens and the Inter and JetBrains Mono fonts are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADRs 0029 and 0036). The pages show no token, key, payer or delivery data.
+The shop serves pages in a shared design system (ADRs 0036, 0052): `GET /` is the front page; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from. The pages are built with `templ`, and their generated `internal/web/*_templ.go` files are committed (`make gen` rebuilds them). htmx 2.0.11, the design tokens, the product pictures and the Inter and JetBrains Mono fonts are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADRs 0029 and 0036). The pages show no token, key, payer, wallet or buyer contact data; an order's page shows only where its goods ship.
 
 A visitor's bag is the open checkout session of their page session (ADR 0037), so the catalog sets every price and total, as for any checkout. The page session is a row of `page_sessions` and a cookie, `shop3_page`, holding the session's ID and an HMAC of it keyed with `SHOP3_PAGE_KEY`: `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when `SHOP3_PUBLIC_URL` is https. There is no login.
 
 | Route | Does |
 | --- | --- |
-| `GET /bag` | The bag: its lines, total and the card form. A bag left 15 minutes without a change is cleared, and the page says so |
-| `GET /bag/quote` | JSON bounds for the card token: `merchant_id`, `checkout_session_id`, `amount_minor`, `currency` and `expires_at` (four minutes ahead). `409 not_ready` for an empty bag |
+| `GET /bag` | The bag: its lines, total, the "Ship to" address form and, once the bag has an address, the card form. A bag left 15 minutes without a change is cleared, and the page says so |
+| `GET /bag/quote` | JSON bounds for the card token: `merchant_id`, `checkout_session_id`, `amount_minor`, `currency` and `expires_at` (four minutes ahead). `409 not_ready` for an empty bag or one without an address |
 | `POST /bag` | Form `product_id`, `key`: one more of a goods product. 303 to `/bag` |
 | `POST /bag/remove` | Form `product_id`, `key`: drops that product's line. 303 to `/bag` |
+| `POST /bag/address` | Form `name`, `line_one`, `line_two`, `city`, `state`, `postal_code`, `country`, `key`: the bag's address, checked as on the API. 303 to `/bag`; a bad field shows the bag again with a 400, a sentence and the typed values |
 | `POST /bag/pay` | Form `token`, `key`: the same payment step as the complete API route. Approved: 303 to the order. Declined or refused: the bag again with a sentence, still open for another card |
 
 Every `POST` carries a hidden `key`, made at each render, and runs once per key (ADR 0021). A test checks that the Bag page's card inputs have no name and that its POST routes refuse card fields (acceptance P3). `http.CrossOriginProtection` refuses a cross-site `POST` with 403, and the cookie's `SameSite=Strict` keeps it off cross-site requests. Any form field outside the route's own is a 400, so no shop route takes a card field.
@@ -349,6 +364,8 @@ SHOP3_ACQUIRER=network-sim SHOP3_ACQUIRER_URL=http://127.0.0.1:8091 go run ./cmd
 
 A `503` or a lost reply from `network-sim` is `acquirer_unavailable`: nothing is stored under the key, and the reconciler resends the same request under the same key. A refusal such as `422 token_rejected` or `404 not_found` is the acquirer's answer and is not retried.
 
+**Payouts (ADR 0051).** `network-sim` pays each merchant one USDC transfer per settled business day and lists them at `GET /v1/acquirer/payouts`. While a shipped order waits, the reconciler asks for the payouts over the orders' business dates; a `confirmed` payout (the transfer ten blocks deep) marks the orders whose capture lifecycle IDs it lists `settled`, once, and the order page shows "Paid out <amount> on <date>" with the transfer hash. The amount is the whole day's payout. The shop sets nothing for this: the payout goes to the shop's own wallet (`SHOP3_WALLET_ADDRESS`). Drizzle's side is set by `DRIZZLE_NETWORK_SIM_MERCHANT_PAYOUTS` (`SHOP30000000001=0x...`, default the shop's development wallet) and `DRIZZLE_NETWORK_SIM_SETTLEMENT_KEY` (empty turns payouts off). The shop's own Compose does not start `network-sim`, so set them in Drizzle's stack; a testnet shop with another `SHOP3_WALLET_ADDRESS` must put that address in the variable. A `network-sim` without the route (404) or with payouts off leaves orders `shipped`, and the shop stays healthy. The built-in mock pays nobody.
+
 The live check runs the acquirer contract suite and one card checkout against a running Drizzle stack (ADR 0030; acceptance S3-1). In the `drizzle-and-pour` repository, start the services, make a funded card, then run the integration tests here:
 
 ```sh
@@ -367,7 +384,7 @@ Without `SHOP3_ACQUIRER_CONTRACT_URL` those tests skip, so `make test-int` passe
 Each NFT's `purchase_url` is `POST /v1/nfts/{id}/purchase`, protected by x402 version 2 with the `exact` scheme. It takes no `Idempotency-Key`: a signed payment is its own key. An optional body `{"deliver_to": "0x..."}` names who receives the NFT; by default it is the payer.
 
 ```sh
-curl -i -X POST http://127.0.0.1:8082/v1/nfts/stamp-01/purchase
+curl -i -X POST http://127.0.0.1:8082/v1/nfts/cat-02/purchase
 # HTTP/1.1 402 Payment Required
 # PAYMENT-REQUIRED: <base64 JSON: x402Version 2, resource, accepts[scheme exact, network eip155:31337, asset, amount, payTo, extra {name, version}]>
 ```
@@ -388,7 +405,7 @@ The limits are counted over the recorded payments, inside the transaction that r
 
 A reconciler (at start and every 5 seconds) finishes what a crash or a 202 left open. It asks the token whether the authorization was used and the NFT contract whether the payment minted, so neither step can run twice. A payment still unsettled within 15 seconds of its `validBefore` is not sent, and is failed only once the chain's own clock is past `validBefore`, because an earlier transaction may still mine. A used authorization counts as paid only if the transaction that used it moved the full price to the shop. A failed mint counts toward the cap of 10 only when the NFT contract shows no token for the payment and the shop wallet has nothing in flight; a wait never counts. The tenth ends the payment `mint_failed` with one error-level log line naming the payment. One shop process runs per wallet: a second would only waste gas. A payment whose step fails (an RPC error, say) is skipped by the reconciler for 5 seconds, then 10, doubling to at most 5 minutes; a success ends the wait, a payment waiting on the chain does not start one, and a repeat request still tries at once. The wait is kept in memory, so a restart tries again at once (ADR 0047).
 
-`GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`). The product comes from the chain (`productOf`); a valid answer is cached in process, up to 4096 tokens, so a repeat request makes no RPC call. An unminted token and an RPC error are not cached, and the catalog name is read live. The cache does not survive a restart, which is fine for one replica. The image is an SVG of the stamp number and name inlined as a `data:` URI. An unknown or malformed token is 404.
+`GET /v1/nfts/metadata/{tokenId}` serves ERC-721 metadata (`name`, `description`, `image`). The product comes from the chain (`productOf`); a valid answer is cached in process, up to 4096 tokens, so a repeat request makes no RPC call. An unminted token and an RPC error are not cached, and the catalog name is read live. The cache does not survive a restart, which is fine for one replica. The `image` is the cat's picture on the shop, `SHOP3_PUBLIC_URL` plus its catalog path; a product the catalog no longer lists, or one without a picture, gets an SVG of its number inlined as a `data:` URI. An unknown or malformed token is 404.
 
 ### Test hazards
 
@@ -512,7 +529,7 @@ CI (ADR 0046) runs on pull requests into `dev` and `main`, and on manual dispatc
 - The browser is the Chromium that Playwright 1.65.2 expects. A run never downloads one, so if the build is missing, install it once by hand. CI installs the pinned Chromium (ADR 0042).
 - `SHOP3_UI_ADMIN_KEY` overrides the stack's development admin key, which the order test uses to ship an order.
 
-**The cross-app journey.** The `cross-app` project in `test/ui/tests/cross-app` is the one check that uses Drizzle as well: it signs up on the dashboard, issues a card, funds it and tops up treasury, pays for a tee from the Bag page with that card, then follows the purchase through the dashboard and a day close. A second test checks that no request from the Bag page to the shop carried the card number, and that the card did reach the tokenizer, so the check could see it. It is acceptance scenario B5, and it skips itself unless `SHOP3_CROSS_APP=1`. Run it with `make test-cross-app`, with the shop started on `network-sim` (`SHOP3_ACQUIRER_URL` and `SHOP3_ACQUIRER_BROWSER_URL` set, the browser's origin in network-sim's CORS list). The journey's variables:
+**The cross-app journey.** The `cross-app` project in `test/ui/tests/cross-app` is the one check that uses Drizzle as well: it signs up on the dashboard, issues a card, funds it and tops up treasury, pays for a tee from the Bag page with that card, then follows the purchase through the dashboard and a day close, and last waits (up to three minutes) for the order page to read "Paid out" with the payout's date and transfer hash. That needs Drizzle's network-sim with payouts on and the shop on `network-sim`. Drizzle's local Compose turns them on: `DRIZZLE_NETWORK_SIM_SETTLEMENT_KEY` (the Anvil development key; empty turns payouts off) and `DRIZZLE_NETWORK_SIM_MERCHANT_PAYOUTS` (`SHOP30000000001=` the shop's `SHOP3_WALLET_ADDRESS`), described under [Against network-sim](#against-network-sim). A second test checks that no request from the Bag page to the shop carried the card number, and that the card did reach the tokenizer, so the check could see it. It is acceptance scenario B5, and it skips itself unless `SHOP3_CROSS_APP=1`. Run it with `make test-cross-app`, with the shop started on `network-sim` (`SHOP3_ACQUIRER_URL` and `SHOP3_ACQUIRER_BROWSER_URL` set, the browser's origin in network-sim's CORS list). The journey's variables:
 
 | Variable | Default | Meaning |
 | --- | --- | --- |

@@ -25,7 +25,7 @@ Not included: `receiveWithAuthorization`, `cancelAuthorization`, `permit`, contr
 | --- | --- |
 | `mint(to, productId, paymentId)` | Owner only. Mints the next token to `to`, returns its ID, and refuses a `paymentId` it has seen with `PaymentAlreadyMinted`. Uses `_mint`: a delivery contract cannot block the order |
 | `tokenOfPayment(paymentId)` | The token the payment bought; `0` when none (IDs start at 1) |
-| `productOf(tokenId)` | The catalog product the token was sold as. The catalog slug `stamp-NN` maps to the number `NN` |
+| `productOf(tokenId)` | The catalog product the token was sold as. The catalog slug `cat-NN` maps to the number `NN` |
 | `tokenURI(tokenId)` | The base URI given at deploy, then the token ID: `<SHOP3_PUBLIC_URL>/v1/nfts/metadata/<tokenId>` |
 | event `Minted(tokenId, paymentId, to, productId)` | `tokenId`, `paymentId` and `to` are indexed |
 

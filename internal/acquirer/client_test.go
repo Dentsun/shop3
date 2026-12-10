@@ -194,3 +194,55 @@ func TestInProcess_ServesTheHandlerWithTheRequestContext(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+func TestClient_PayoutsIsAKeylessGetOfTheDateRange(t *testing.T) {
+	var got *http.Request
+	c := newClient(t, func(w http.ResponseWriter, r *http.Request) {
+		got = r
+		reply(200, `{"payouts":[{"business_date":"2026-12-05","status":"confirmed","currency":"USD","captures_minor":10000,"refunds_minor":0,
+			"interchange_minor":180,"fee_minor":50,"payout_minor":9770,"payout_address":"0x90F79bf6EB2c4f870365E785982E1f101E93b906",
+			"tx_hash":"0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060","capture_lifecycle_ids":["202612050000042"],"refund_lifecycle_ids":[]}]}`)(w, r)
+	})
+	from, to := time.Date(2026, 12, 1, 0, 0, 0, 0, time.UTC), time.Date(2026, 12, 7, 0, 0, 0, 0, time.UTC)
+	out, err := c.Payouts(context.Background(), from, to)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.Method != http.MethodGet || got.URL.Path != "/v1/acquirer/payouts" || got.URL.RawQuery != "from=2026-12-01&to=2026-12-07" {
+		t.Fatalf("%s %s?%s", got.Method, got.URL.Path, got.URL.RawQuery)
+	}
+	if got.Header.Get("Authorization") != "Bearer "+testKey || got.Header.Get("Idempotency-Key") != "" {
+		t.Fatalf("a read carries the key and no Idempotency-Key: %v", got.Header)
+	}
+	want := Payout{BusinessDate: "2026-12-05", Status: PayoutConfirmed, Currency: "USD", PayoutMinor: 9770,
+		TxHash: "0x5c504ed432cb51138bcf09aa5e8a410dd4a1e204ef84bfed1be16dfba1b22060", CaptureLifecycleIDs: []string{"202612050000042"}}
+	if len(out) != 1 || out[0].BusinessDate != want.BusinessDate || out[0].Status != want.Status || out[0].Currency != want.Currency ||
+		out[0].PayoutMinor != want.PayoutMinor || out[0].TxHash != want.TxHash || len(out[0].CaptureLifecycleIDs) != 1 || out[0].CaptureLifecycleIDs[0] != "202612050000042" {
+		t.Fatalf("%+v", out)
+	}
+}
+
+func TestClient_PayoutsOnAnOlderAcquirerIsErrNoPayouts(t *testing.T) {
+	for name, h := range map[string]http.HandlerFunc{
+		"a bare 404":         http.NotFound,
+		"the contract's 404": reply(404, `{"error":"not_found","message":"no such operation"}`),
+	} {
+		t.Run(name, func(t *testing.T) {
+			_, err := newClient(t, h).Payouts(context.Background(), time.Now(), time.Now())
+			if !errors.Is(err, ErrNoPayouts) {
+				t.Fatalf("%v", err)
+			}
+		})
+	}
+}
+
+func TestClient_PayoutsRefusalsAndOutagesKeepTheirCodes(t *testing.T) {
+	_, err := newClient(t, reply(401, `{"error":"unauthorized","message":"x"}`)).Payouts(context.Background(), time.Now(), time.Now())
+	if !IsCode(err, CodeUnauthorized) {
+		t.Fatalf("%v", err)
+	}
+	_, err = newClient(t, reply(503, `{"error":"acquirer_unavailable","message":"x"}`)).Payouts(context.Background(), time.Now(), time.Now())
+	if !IsCode(err, CodeUnavailable) {
+		t.Fatalf("%v", err)
+	}
+}

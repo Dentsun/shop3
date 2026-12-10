@@ -66,12 +66,12 @@ var (
 	// errNotSettled means a conditional update found the payment in another status.
 	errNotSettled = errors.New("payment is not settled")
 
-	productSlug = regexp.MustCompile(`^stamp-([0-9]{2})$`)
+	productSlug = regexp.MustCompile(`^cat-([0-9]{2})$`)
 )
 
 // Config is what the service takes from the shop's settings.
 type Config struct {
-	// PublicURL starts every order permalink. No trailing slash.
+	// PublicURL starts every order permalink and token image. No trailing slash.
 	PublicURL string
 	// PayTo is the shop wallet the authorizations pay; it signs the transactions too.
 	PayTo common.Address
@@ -95,8 +95,8 @@ type Service struct {
 	inflight map[string]struct{} // payments this process is advancing
 	backoff  map[string]retry    // open payments the reconciler skips until their retry time
 
-	stampsMu sync.Mutex
-	stamps   map[string]uint64 // token ID to product number, for tokens the chain has answered for
+	tokensMu sync.Mutex
+	tokens   map[string]uint64 // token ID to product number, for tokens the chain has answered for
 }
 
 // retry is when the reconciler may next try a payment, and the wait that led there.
@@ -115,7 +115,7 @@ func NewService(pool *pgxpool.Pool, clk clock.Clock, chain Chain, products Catal
 	if cfg.SettleBudget <= 0 {
 		cfg.SettleBudget = DefaultSettleBudget
 	}
-	return &Service{pool: pool, clock: clk, chain: chain, products: products, cfg: cfg, inflight: map[string]struct{}{}, backoff: map[string]retry{}, stamps: map[string]uint64{}}
+	return &Service{pool: pool, clock: clk, chain: chain, products: products, cfg: cfg, inflight: map[string]struct{}{}, backoff: map[string]retry{}, tokens: map[string]uint64{}}
 }
 
 // State is how far a sale has got.
@@ -156,6 +156,7 @@ type Input struct {
 	Payment   x402.Verified
 	ProductID string
 	Name      string
+	Image     string // the picture path, copied into the order line
 	Price     int64
 	DeliverTo string
 }
@@ -213,7 +214,7 @@ func (s *Service) record(ctx context.Context, in Input) (id string, created bool
 	if err != nil {
 		return "", false, err
 	}
-	items, err := json.Marshal([]orders.NFTItem{{ProductID: in.ProductID, Name: in.Name, Quantity: 1, UnitAmountBase: in.Price}})
+	items, err := json.Marshal([]orders.NFTItem{{ProductID: in.ProductID, Name: in.Name, Image: in.Image, Quantity: 1, UnitAmountBase: in.Price}})
 	if err != nil {
 		return "", false, err
 	}
@@ -755,11 +756,11 @@ func chainPaymentID(id string) ([32]byte, error) {
 	return out, nil
 }
 
-// productNumber is NN of the catalog slug stamp-NN, the productId ShopNFT records (ADR 0016).
+// productNumber is NN of the catalog slug cat-NN, the productId ShopNFT records (ADR 0016).
 func productNumber(slug string) (uint64, error) {
 	m := productSlug.FindStringSubmatch(slug)
 	if m == nil {
-		return 0, fmt.Errorf("product %q is not a stamp-NN slug", slug)
+		return 0, fmt.Errorf("product %q is not a cat-NN slug", slug)
 	}
 	n, _ := strconv.ParseUint(m[1], 10, 64)
 	return n, nil

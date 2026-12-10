@@ -51,11 +51,25 @@ templ backNav(label, href string) {
 	<a class="back" href={ templ.URL(href) }>{ label }</a>
 }
 
-// art is a product's tile: a labelled placeholder for goods (4:5) and a stamp colour for NFTs (1:1) until photos exist.
+// art is a product's tile: its picture on a well, 4:5 for goods and 1:1 for NFTs.
 templ art(p productRow) {
 	if p.NFT {
-		<div class="art-nft"><span class={ "stamp", stampClass(p.Stamp) }></span></div>
+		<div class="art-nft">
+			@picture(p.Image, p.Name, true)
+		</div>
 	} else {
-		<div class="art-goods"><span class="eyebrow">{ p.Label() }</span></div>
+		<div class="art-goods">
+			@picture(p.Image, p.Name, false)
+		</div>
+	}
+}
+
+// picture is a product picture with its name as the alt text, or nothing for a line written before pictures existed.
+// pixel draws a cat's pixel art without smoothing.
+templ picture(src, name string, pixel bool) {
+	if src != "" && pixel {
+		<img class="pixel" src={ src } alt={ name }/>
+	} else if src != "" {
+		<img src={ src } alt={ name }/>
 	}
 }

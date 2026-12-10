@@ -6,6 +6,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"time"
 )
 
 // Acquirer charges tokens the payer got from the payment provider. Amounts are minor units (cents) and
@@ -22,7 +23,27 @@ type Acquirer interface {
 	Capture(ctx context.Context, lifecycleID string, amountMinor int64, final bool, key string) (CaptureResult, error)
 	// Refund returns captured money.
 	Refund(ctx context.Context, lifecycleID string, amountMinor int64, key string) (RefundResult, error)
+	// Payouts lists the payouts of the shop's merchant with a business date from from to to, both included, at most 31
+	// days. It only reads. An acquirer without the route is ErrNoPayouts.
+	Payouts(ctx context.Context, from, to time.Time) ([]Payout, error)
 }
+
+// Payout is one payout of a business day: what the acquirer paid the merchant for the day's captures. PayoutMinor
+// is the whole day's payout, not one order's share. Only a PayoutConfirmed payout carries a final TxHash.
+type Payout struct {
+	BusinessDate        string // YYYY-MM-DD
+	Status              string
+	Currency            string
+	PayoutMinor         int64
+	TxHash              string
+	CaptureLifecycleIDs []string
+}
+
+// PayoutConfirmed is the Payout status of a transfer ten blocks deep; the other statuses mean not yet or never paid.
+const PayoutConfirmed = "confirmed"
+
+// ErrNoPayouts means the acquirer has no payout route (an older network-sim answers 404), so the shop has none to see.
+var ErrNoPayouts = errors.New("acquirer: no payout route")
 
 // AuthRequest asks to charge Token for AmountMinor.
 type AuthRequest struct {

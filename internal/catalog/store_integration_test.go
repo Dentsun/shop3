@@ -22,17 +22,17 @@ func goods(id, name, desc, category string, minor int64) catalog.Product {
 }
 
 func nft(id, name string, base int64) catalog.Product {
-	return catalog.Product{ID: id, Kind: catalog.KindNFT, Name: name, Description: "A plain stamp.", Category: "receipt-stamps", PriceBase: &base}
+	return catalog.Product{ID: id, Kind: catalog.KindNFT, Name: name, Description: "A pixel cat.", Category: "cats", PriceBase: &base}
 }
 
 func fixture() []catalog.Product {
 	return []catalog.Product{
 		goods("tee-black-m", "Black Tee (M)", "Plain black cotton tee, medium.", "tees", 3500),
-		goods("tee-white-m", "White Tee (M)", "Plain white cotton tee, medium.", "tees", 3000),
+		goods("tee-cream-m", "Cream Tee (M)", "Plain cream cotton tee, medium.", "tees", 3000),
 		goods("cap-red", "Red Cap", "Red cap, 100% cotton, soft_touch.", "caps", 1500),
 		goods("hoodie-grey", "Grey Hoodie (L)", "Warm hoodie.", "hoodies", 5500),
-		nft("stamp-01", "Shop3 Receipt Stamp #1", 1_000_000),
-		nft("stamp-02", "Shop3 Receipt Stamp #2", 2_000_000),
+		nft("cat-02", "Neon Visor Cat", 1_000_000),
+		nft("cat-04", "Pirate Cat", 2_000_000),
 	}
 }
 
@@ -83,8 +83,8 @@ func TestSeed_Integration_ReseedingChangesNothing(t *testing.T) {
 		t.Fatal(err)
 	}
 	after := snapshot(t, pool)
-	if len(after) != 30 {
-		t.Fatalf("%d rows, want 30", len(after))
+	if len(after) != 65 {
+		t.Fatalf("%d rows, want 65", len(after))
 	}
 	if !reflect.DeepEqual(before, after) {
 		t.Fatal("reseeding rewrote a row (xmin or a column changed)")
@@ -130,8 +130,8 @@ func TestSeed_Integration_ConcurrentSeedsMakeOneCatalog(t *testing.T) {
 	if err := pool.QueryRow(ctx, `select count(*), count(*) filter (where active) from products`).Scan(&total, &active); err != nil {
 		t.Fatal(err)
 	}
-	if total != 30 || active != 30 {
-		t.Fatalf("%d rows, %d active, want 30 and 30", total, active)
+	if total != 65 || active != 65 {
+		t.Fatalf("%d rows, %d active, want 65 and 65", total, active)
 	}
 }
 
@@ -182,7 +182,7 @@ func TestStore_SizesRoundTrip(t *testing.T) {
 	store := catalog.NewStore(pool)
 	tee := goods("tee", "Tee", "d", "tees", 100)
 	tee.Sizes = []string{"S", "M", "L"}
-	if err := store.Seed(ctx, []catalog.Product{tee, goods("cap", "Cap", "d", "caps", 100), nft("stamp-01", "Stamp", 1_000_000)}); err != nil {
+	if err := store.Seed(ctx, []catalog.Product{tee, goods("cap", "Cap", "d", "caps", 100), nft("cat-02", "Neon Visor Cat", 1_000_000)}); err != nil {
 		t.Fatal(err)
 	}
 	sizesOf := func(id string) []string {
@@ -195,7 +195,7 @@ func TestStore_SizesRoundTrip(t *testing.T) {
 	if got := sizesOf("tee"); !slices.Equal(got, tee.Sizes) {
 		t.Errorf("Get(tee) sizes %v, want %v in order", got, tee.Sizes)
 	}
-	if len(sizesOf("cap")) != 0 || len(sizesOf("stamp-01")) != 0 {
+	if len(sizesOf("cap")) != 0 || len(sizesOf("cat-02")) != 0 {
 		t.Error("a product listed without sizes came back with some")
 	}
 	found, err := store.Search(ctx, catalog.Filter{Query: "tee"})
@@ -205,14 +205,14 @@ func TestStore_SizesRoundTrip(t *testing.T) {
 
 	// A sizes-only edit rewrites the row; the same list again does not.
 	before := snapshot(t, pool)
-	if err := store.Seed(ctx, []catalog.Product{tee, goods("cap", "Cap", "d", "caps", 100), nft("stamp-01", "Stamp", 1_000_000)}); err != nil {
+	if err := store.Seed(ctx, []catalog.Product{tee, goods("cap", "Cap", "d", "caps", 100), nft("cat-02", "Neon Visor Cat", 1_000_000)}); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(before, snapshot(t, pool)) {
 		t.Error("reseeding the same sizes rewrote a row")
 	}
 	tee.Sizes = []string{"M", "L"}
-	if err := store.Seed(ctx, []catalog.Product{tee, goods("cap", "Cap", "d", "caps", 100), nft("stamp-01", "Stamp", 1_000_000)}); err != nil {
+	if err := store.Seed(ctx, []catalog.Product{tee, goods("cap", "Cap", "d", "caps", 100), nft("cat-02", "Neon Visor Cat", 1_000_000)}); err != nil {
 		t.Fatal(err)
 	}
 	if got := sizesOf("tee"); !slices.Equal(got, tee.Sizes) {
@@ -220,7 +220,7 @@ func TestStore_SizesRoundTrip(t *testing.T) {
 	}
 
 	// The table refuses what Parse refuses, for a seed that skipped Parse.
-	bad := nft("stamp-02", "Stamp 2", 1_000_000)
+	bad := nft("cat-03", "Arcade Cat", 1_000_000)
 	bad.Sizes = []string{"M"}
 	if err := store.Seed(ctx, []catalog.Product{bad}); err == nil {
 		t.Error("an NFT with sizes was stored")
@@ -253,27 +253,27 @@ func TestSearch_Integration_Filters(t *testing.T) {
 		t.Fatal(err)
 	}
 	n := func(v int64) *int64 { return &v }
-	allGoods := []string{"tee-black-m", "hoodie-grey", "cap-red", "tee-white-m"}
+	allGoods := []string{"tee-black-m", "tee-cream-m", "hoodie-grey", "cap-red"}
 	cases := []struct {
 		name string
 		f    catalog.Filter
 		want []string
 	}{
-		{"no filter lists goods before NFTs, by name", catalog.Filter{}, append(append([]string{}, allGoods...), "stamp-01", "stamp-02")},
+		{"no filter lists goods before NFTs, by name", catalog.Filter{}, append(append([]string{}, allGoods...), "cat-02", "cat-04")},
 		{"kind goods", catalog.Filter{Kind: catalog.KindGoods}, allGoods},
-		{"kind nft", catalog.Filter{Kind: catalog.KindNFT}, []string{"stamp-01", "stamp-02"}},
-		{"max cents equal to a price includes it, never an NFT", catalog.Filter{MaxPriceMinor: n(3500)}, []string{"tee-black-m", "cap-red", "tee-white-m"}},
-		{"one cent less excludes it", catalog.Filter{MaxPriceMinor: n(3499)}, []string{"cap-red", "tee-white-m"}},
-		{"max base equal to a price includes it, never goods", catalog.Filter{MaxPriceBase: n(2_000_000)}, []string{"stamp-01", "stamp-02"}},
-		{"one base unit less excludes it", catalog.Filter{MaxPriceBase: n(1_999_999)}, []string{"stamp-01"}},
-		{"query is case-insensitive", catalog.Filter{Query: "TEE"}, []string{"tee-black-m", "tee-white-m"}},
+		{"kind nft", catalog.Filter{Kind: catalog.KindNFT}, []string{"cat-02", "cat-04"}},
+		{"max cents equal to a price includes it, never an NFT", catalog.Filter{MaxPriceMinor: n(3500)}, []string{"tee-black-m", "tee-cream-m", "cap-red"}},
+		{"one cent less excludes it", catalog.Filter{MaxPriceMinor: n(3499)}, []string{"tee-cream-m", "cap-red"}},
+		{"max base equal to a price includes it, never goods", catalog.Filter{MaxPriceBase: n(2_000_000)}, []string{"cat-02", "cat-04"}},
+		{"one base unit less excludes it", catalog.Filter{MaxPriceBase: n(1_999_999)}, []string{"cat-02"}},
+		{"query is case-insensitive", catalog.Filter{Query: "TEE"}, []string{"tee-black-m", "tee-cream-m"}},
 		{"two terms must both match", catalog.Filter{Query: "black tee"}, []string{"tee-black-m"}},
 		{"a term with no match finds nothing", catalog.Filter{Query: "black zzz"}, []string{}},
 		{"term matching only the category", catalog.Filter{Query: "caps"}, []string{"cap-red"}},
 		{"percent is literal", catalog.Filter{Query: "%"}, []string{"cap-red"}},
 		{"underscore is literal", catalog.Filter{Query: "_"}, []string{"cap-red"}},
-		{"blank query is no filter", catalog.Filter{Query: "   "}, append(append([]string{}, allGoods...), "stamp-01", "stamp-02")},
-		{"query, kind and price together", catalog.Filter{Query: "tee", Kind: catalog.KindGoods, MaxPriceMinor: n(3200)}, []string{"tee-white-m"}},
+		{"blank query is no filter", catalog.Filter{Query: "   "}, append(append([]string{}, allGoods...), "cat-02", "cat-04")},
+		{"query, kind and price together", catalog.Filter{Query: "tee", Kind: catalog.KindGoods, MaxPriceMinor: n(3200)}, []string{"tee-cream-m"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -298,7 +298,7 @@ func TestGet_Integration_ReturnsActiveProductOnly(t *testing.T) {
 	if err := store.Seed(ctx, fixture()); err != nil {
 		t.Fatal(err)
 	}
-	got, err := store.Get(ctx, "stamp-01")
+	got, err := store.Get(ctx, "cat-02")
 	if err != nil {
 		t.Fatal(err)
 	}

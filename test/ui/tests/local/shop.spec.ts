@@ -18,8 +18,11 @@ test.describe('ui: shop switches between goods and NFTs and shows more', () => {
     await expect(footer).toHaveText(`${all} items. Showing 16.`);
     await expect(page).toHaveURL(/show=16/);
 
-    await page.getByRole('link', { name: 'Show more' }).click();
-    await expect(tiles).toHaveCount(all);
+    for (let shown = 16; shown < all;) {
+      await page.getByRole('link', { name: 'Show more' }).click();
+      shown = Math.min(shown + 8, all);
+      await expect(tiles).toHaveCount(shown);
+    }
     await expect(footer).toHaveText(`${all} items.`);
     await expect(page.getByRole('link', { name: 'Show more' })).toHaveCount(0);
   });

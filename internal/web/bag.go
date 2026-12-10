@@ -52,10 +52,11 @@ var notices = map[string]string{ //nolint:gosec // plain sentences keyed by outc
 // the request minted, so a replay sets the same cookie; Notice is a code of notices; Message is an input error's own
 // sentence, in a 400 that is never stored.
 type outcome struct {
-	To      string `json:"to,omitempty"`
-	Page    string `json:"page,omitempty"`
-	Notice  string `json:"notice,omitempty"`
-	Message string `json:"message,omitempty"`
+	To      string            `json:"to,omitempty"`
+	Page    string            `json:"page,omitempty"`
+	Notice  string            `json:"notice,omitempty"`
+	Message string            `json:"message,omitempty"`
+	typed   *checkout.Address // the address form's values to show again; never stored
 }
 
 func outcomeReply(status int, o outcome) (idempotency.Reply, error) {
@@ -75,28 +76,30 @@ type bagPage struct {
 	AcquirerBase string
 	Notices      []string
 	PayKey       string
+	Ship         checkout.Address // the address form's values: the saved address, or what was typed
+	ShipKey      string
 	Bag          int
 }
 
 type bagLine struct {
-	ProductID, Label, Name, Price string
+	ProductID, Name, Image, Price string
 	Quantity                      int
 	RemoveKey                     string
 }
 
-// newBagPage shows s, an open session or the zero Session for an empty bag. products give the lines their labels.
-func newBagPage(s checkout.Session, products []catalog.Product, acquirerBase string) bagPage {
-	labels := map[string]string{}
-	for _, r := range productRows(products) {
-		labels[r.ID] = r.Label()
-	}
+// newBagPage shows s, an open session or the zero Session for an empty bag. Each line shows the picture copied into
+// it when it was added (P5).
+func newBagPage(s checkout.Session, acquirerBase string) bagPage {
 	b := bagPage{
 		Total: usd(s.TotalMinor), Ready: s.Status == checkout.ReadyForPayment, SessionID: s.ID, Merchant: s.MerchantID,
-		Currency: strings.ToUpper(s.Currency), AmountMinor: s.TotalMinor, AcquirerBase: acquirerBase, PayKey: formKey(),
+		Currency: strings.ToUpper(s.Currency), AmountMinor: s.TotalMinor, AcquirerBase: acquirerBase, PayKey: formKey(), ShipKey: formKey(),
+	}
+	if s.ShipTo != nil {
+		b.Ship = *s.ShipTo
 	}
 	for _, it := range s.Items {
 		b.Lines = append(b.Lines, bagLine{
-			ProductID: it.ProductID, Label: labels[it.ProductID], Name: it.Name, Price: usd(it.UnitAmount), Quantity: it.Quantity, RemoveKey: formKey(),
+			ProductID: it.ProductID, Name: it.Name, Image: it.Image, Price: usd(it.UnitAmount), Quantity: it.Quantity, RemoveKey: formKey(),
 		})
 	}
 	b.Bag = itemCount(s)
@@ -190,15 +193,7 @@ func (d Deps) renderBag(w http.ResponseWriter, r *http.Request, status int, o ou
 			return
 		}
 	}
-	var products []catalog.Product // only the lines' labels need the catalog, so an empty bag reads nothing
-	if len(s.Items) > 0 {
-		var err error
-		if products, err = d.Catalog.Search(r.Context(), catalog.Filter{Kind: catalog.KindGoods}); err != nil {
-			d.failCode(w, r, "bag_catalog")
-			return
-		}
-	}
-	b := newBagPage(s, products, d.AcquirerBase)
+	b := newBagPage(s, d.AcquirerBase)
 	var lead []string
 	for _, m := range []string{o.Message, notices[o.Notice]} {
 		if m != "" {
@@ -209,6 +204,9 @@ func (d Deps) renderBag(w http.ResponseWriter, r *http.Request, status int, o ou
 		lead = append(lead, notices["expired"])
 	}
 	b.Notices = append(lead, b.Notices...)
+	if o.typed != nil {
+		b.Ship = *o.typed
+	}
 	w.Header().Set("Content-Security-Policy", d.bagPolicy())
 	w.Header().Set("Content-Type", "text/html; charset=utf-8")
 	w.WriteHeader(status)
@@ -245,11 +243,11 @@ func (d Deps) bagQuote(w http.ResponseWriter, r *http.Request) {
 
 // readForm caps and parses a page POST. Any field outside allowed and key, a repeated field or a key that is not
 // valid text is a 400 that echoes nothing back: a card field can never reach the shop's handlers (P3).
-func readForm(w http.ResponseWriter, r *http.Request, allowed string) (url.Values, string, bool) {
+func readForm(w http.ResponseWriter, r *http.Request, allowed ...string) (url.Values, string, bool) {
 	r.Body = http.MaxBytesReader(w, r.Body, maxFormBytes)
 	err := r.ParseForm()
 	for name, vs := range r.PostForm {
-		if len(vs) != 1 || (name != "key" && name != allowed) {
+		if len(vs) != 1 || (name != "key" && !slices.Contains(allowed, name)) {
 			err = errors.New("unexpected field")
 		}
 	}
@@ -380,6 +378,47 @@ func (d Deps) bagRemove(w http.ResponseWriter, r *http.Request) {
 		return outcomeReply(http.StatusOK, outcome{To: "/bag"})
 	})
 	d.answer(w, r, "bag_remove", "sent_twice", reply, err)
+}
+
+// bagAddress is POST /bag/address: where the bag's goods go. A field the shop cannot take shows the bag again with a
+// 400, the field's sentence and the typed values, and stores nothing. With no open bag there is nothing to address.
+func (d Deps) bagAddress(w http.ResponseWriter, r *http.Request) {
+	form, key, ok := readForm(w, r, "name", "line_one", "line_two", "city", "state", "postal_code", "country")
+	if !ok {
+		return
+	}
+	typed := checkout.Address{Name: form.Get("name"), LineOne: form.Get("line_one"), LineTwo: form.Get("line_two"), City: form.Get("city"),
+		State: form.Get("state"), PostalCode: form.Get("postal_code"), Country: form.Get("country")}
+	addr, err := typed.Clean()
+	if err != nil {
+		var input *checkout.InputError
+		if !errors.As(err, &input) {
+			d.failCode(w, r, "bag_address")
+			return
+		}
+		d.renderBag(w, r, http.StatusBadRequest, outcome{Message: sentence(input.Message) + ".", typed: &typed})
+		return
+	}
+	pageID, ok := d.pageID(r)
+	if !ok {
+		http.Redirect(w, r, "/bag", http.StatusSeeOther)
+		return
+	}
+	ctx := r.Context()
+	fields, _ := json.Marshal(addr) // a struct of strings cannot fail to encode
+	reply, _, err := d.Keys.Run(ctx, pageCaller, "POST /bag/address", key, bagFingerprint(pageID, string(fields)), func(tx pgx.Tx) (idempotency.Reply, error) {
+		cur, isOpen, err := d.claimBag(ctx, tx, pageID)
+		if err != nil {
+			return idempotency.Reply{}, err
+		}
+		if isOpen {
+			if _, err := d.Sessions.SetShipTo(ctx, tx, cur.ID, nil, &addr); err != nil {
+				return idempotency.Reply{}, err
+			}
+		}
+		return outcomeReply(http.StatusOK, outcome{To: "/bag"})
+	})
+	d.answer(w, r, "bag_address", "sent_twice", reply, err)
 }
 
 // bagPay is POST /bag/pay: the shared payment step (orders.Service.Pay) with the token the card script got. An

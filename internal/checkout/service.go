@@ -1,11 +1,13 @@
 package checkout
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"regexp"
+	"slices"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -42,6 +44,8 @@ type Session struct {
 	PaymentAttempt  int
 	ExpiresAt       time.Time
 	OrderID         *string
+	Buyer           *Buyer   // nil until the payer sends one
+	ShipTo          *Address // nil until the payer sends one; a session with goods is not ready without it
 	Version         int
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
@@ -75,6 +79,7 @@ func (s *Service) Create(ctx context.Context, q db.DBTX, in []ItemInput) (Sessio
 	if err != nil {
 		return Session{}, err
 	}
+	msgs = append(msgs, addressMessages(items, nil)...)
 	status, err := Next(New, readiness(msgs))
 	if err != nil {
 		return Session{}, err
@@ -97,8 +102,8 @@ func (s *Service) Create(ctx context.Context, q db.DBTX, in []ItemInput) (Sessio
 	return s.Get(ctx, q, id)
 }
 
-// Update replaces the session's items and restarts its 15 minutes. A session that is completed, canceled or
-// expired is ErrNotOpen.
+// Update replaces the session's items and restarts its 15 minutes. The buyer and address stay. A session that is
+// completed, canceled or expired is ErrNotOpen.
 func (s *Service) Update(ctx context.Context, tx pgx.Tx, id string, in []ItemInput) (Session, error) {
 	cur, err := s.Lock(ctx, tx, id)
 	if err != nil {
@@ -108,6 +113,7 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, id string, in []ItemInp
 	if err != nil {
 		return Session{}, err
 	}
+	msgs = append(msgs, addressMessages(items, cur.ShipTo)...)
 	status, err := Next(cur.Status, readiness(msgs))
 	if err != nil {
 		return Session{}, err
@@ -122,6 +128,51 @@ func (s *Service) Update(ctx context.Context, tx pgx.Tx, id string, in []ItemInp
 		ExpiresAt: now.Add(SessionTTL), Now: now,
 	}); err != nil {
 		return Session{}, fmt.Errorf("update checkout session: %w", err)
+	}
+	return s.Get(ctx, tx, id)
+}
+
+// SetShipTo stores a buyer, an address or both (nil leaves the stored one) and restarts the session's 15 minutes. The
+// items and total are not re-priced (P5). A bad field is an InputError; a closed session is ErrNotOpen.
+func (s *Service) SetShipTo(ctx context.Context, tx pgx.Tx, id string, buyer *Buyer, addr *Address) (Session, error) {
+	var buyerJSON, addrJSON []byte
+	if buyer != nil {
+		b, err := buyer.clean()
+		if err != nil {
+			return Session{}, err
+		}
+		if buyerJSON, err = json.Marshal(b); err != nil {
+			return Session{}, err
+		}
+	}
+	if addr != nil {
+		a, err := addr.Clean()
+		if err != nil {
+			return Session{}, err
+		}
+		if addrJSON, err = json.Marshal(a); err != nil {
+			return Session{}, err
+		}
+	}
+	cur, err := s.Lock(ctx, tx, id)
+	if err != nil {
+		return Session{}, err
+	}
+	msgs := slices.DeleteFunc(cur.Messages, func(m Message) bool { return m.Param == addressParam })
+	msgs = append(msgs, addressMessages(cur.Items, cmp.Or(addr, cur.ShipTo))...)
+	status, err := Next(cur.Status, readiness(msgs))
+	if err != nil {
+		return Session{}, err
+	}
+	msgsJSON, err := json.Marshal(msgs)
+	if err != nil {
+		return Session{}, err
+	}
+	now := s.clock.Now()
+	if err := db.New(tx).SetCheckoutSessionShipTo(ctx, db.SetCheckoutSessionShipToParams{
+		ID: id, Status: string(status), Messages: msgsJSON, Buyer: buyerJSON, ShipTo: addrJSON, ExpiresAt: now.Add(SessionTTL), Now: now,
+	}); err != nil {
+		return Session{}, fmt.Errorf("set checkout session ship-to: %w", err)
 	}
 	return s.Get(ctx, tx, id)
 }
@@ -224,6 +275,16 @@ func (s *Service) fromRow(row db.CheckoutSession, err error) (Session, error) {
 	}
 	if err := json.Unmarshal(row.Messages, &out.Messages); err != nil {
 		return Session{}, fmt.Errorf("decode messages: %w", err)
+	}
+	if row.Buyer != nil {
+		if err := json.Unmarshal(row.Buyer, &out.Buyer); err != nil {
+			return Session{}, fmt.Errorf("decode buyer: %w", err)
+		}
+	}
+	if row.ShipTo != nil {
+		if err := json.Unmarshal(row.ShipTo, &out.ShipTo); err != nil {
+			return Session{}, fmt.Errorf("decode ship-to: %w", err)
+		}
 	}
 	return out, nil
 }

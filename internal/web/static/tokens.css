@@ -84,12 +84,13 @@
 }
 
 :root[data-theme="shop"] {
+  /* Values follow ADR 0052, edited here rather than regenerated: no tokens.json is in this repo. */
   --bg: #ffffff;
-  --surface: #f0efec;
+  --surface: #efeeea;
   --surface-raised: #ffffff;
-  --line: #dad9d4;
+  --line: #dcdbd6;
   --ink: #0b0b0b;
-  --ink-muted: #5f5f5b;
+  --ink-muted: #5d5d58;
   --accent: #0b0b0b;
   --accent-ink: #ffffff;
   --accent-soft: #edece8;
@@ -106,6 +107,8 @@
   --glass-edge: rgba(255,255,255,0.8);
   --shadow-card: none;
   --shadow-pop: 0 8px 24px rgba(0,0,0,0.12);
+  --control-height: 44px;
+  --control-radius: 0px;
 }
 
 /* Type styles. Use as classes, or copy the values. */

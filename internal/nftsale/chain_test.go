@@ -93,11 +93,11 @@ func TestChainPaymentID_IsTheUUIDLeftPadded(t *testing.T) {
 	}
 }
 
-func TestProductNumber_OnlyStampNN(t *testing.T) {
-	if n, err := productNumber("stamp-07"); err != nil || n != 7 {
+func TestProductNumber_OnlyCatNN(t *testing.T) {
+	if n, err := productNumber("cat-07"); err != nil || n != 7 {
 		t.Fatalf("got %d, %v", n, err)
 	}
-	for _, bad := range []string{"stamp-7", "stamp-007", "tee-black-m", "stamp-0a", ""} {
+	for _, bad := range []string{"cat-7", "cat-007", "tee-black-m", "cat-0a", "stamp-07", ""} {
 		if _, err := productNumber(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}

@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"os"
 	"reflect"
+	"strings"
 	"testing"
 	"time"
 
@@ -53,15 +54,30 @@ func TestB1_MCPClientSearchesAndCreatesACheckoutThatReadsBackOverREST(t *testing
 		return out
 	}
 
-	if found := structured("search_products", map[string]any{"query": "tee", "kind": "goods", "max_price_minor": 3500}); len(found["products"].([]any)) == 0 {
+	found := structured("search_products", map[string]any{"query": "tee", "kind": "goods", "max_price_minor": 3500})
+	products, _ := found["products"].([]any)
+	if len(products) == 0 {
 		t.Fatalf("search found nothing: %v", found)
+	}
+	for _, p := range products {
+		if url, _ := p.(map[string]any)["image_url"].(string); !strings.HasPrefix(url, "http") || !strings.Contains(url, "/static/products/") {
+			t.Errorf("product without an absolute image_url: %v", p)
+		}
 	}
 	created := structured("create_checkout_session", map[string]any{
 		"items": []map[string]any{{"product_id": "tee-black-m", "quantity": 2}}, "idempotency_key": uuid.NewString(),
 	})
 	id, _ := created["id"].(string)
-	if created["status"] != "ready_for_payment" || id == "" {
-		t.Fatalf("session: %v", created)
+	if created["status"] != "not_ready_for_payment" || id == "" {
+		t.Fatalf("a goods session without an address: %v", created)
+	}
+	created = structured("update_checkout_session", map[string]any{
+		"checkout_session_id": id, "idempotency_key": uuid.NewString(), "fulfillment_details": map[string]any{"address": map[string]any{
+			"name": "Ada Lovelace", "line_one": "1 Main St", "city": "Springfield", "state": "IL", "postal_code": "62701", "country": "US",
+		}},
+	})
+	if created["status"] != "ready_for_payment" {
+		t.Fatalf("after the address: %v", created)
 	}
 
 	var overREST map[string]any

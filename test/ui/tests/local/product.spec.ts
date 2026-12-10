@@ -9,6 +9,9 @@ test.describe('ui: product page shows the sizes from the catalog', () => {
     await expect(page.locator('.sizes a[aria-current="page"]')).toHaveText('M');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Black Tee');
     await expect(page.locator('.buy code')).toHaveText('tee-black-m');
+    const picture = page.locator('.product-art img');
+    await expect(picture).toHaveAttribute('alt', 'Black Tee (M)');
+    expect(await picture.evaluate((img: HTMLImageElement) => img.complete && img.naturalWidth > 0), 'the picture loads under the page policy').toBe(true);
 
     await page.evaluate(() => { (window as any).stayedOnPage = true; });
     await sizes.filter({ hasText: 'L' }).click();
@@ -27,7 +30,10 @@ test.describe('ui: product page shows the sizes from the catalog', () => {
   });
 
   test('an NFT names how it is sold and has no size', async ({ page }) => {
-    await page.goto('/products/stamp-01');
+    await page.goto('/products/cat-02');
+    const picture = page.locator('.product-art img.pixel');
+    await expect(picture).toHaveAttribute('alt', 'Neon Visor Cat');
+    await expect(picture).toHaveCSS('image-rendering', 'pixelated');
     await expect(page.locator('.buy')).toContainText('USDC');
     await expect(page.locator('.sizes')).toHaveCount(0);
     await expect(page.locator('.back')).toHaveAttribute('href', /kind=nfts/);

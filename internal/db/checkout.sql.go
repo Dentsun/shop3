@@ -85,7 +85,7 @@ func (q *Queries) CompleteCheckoutSession(ctx context.Context, arg CompleteCheck
 }
 
 const getCheckoutSession = `-- name: GetCheckoutSession :one
-select id, status, currency, line_items, messages, total_minor, merchant_id, payment_provider, payment_attempt, expires_at, order_id, version, created_at, updated_at, price_bumped from checkout_sessions where id = $1
+select id, status, currency, line_items, messages, total_minor, merchant_id, payment_provider, payment_attempt, expires_at, order_id, version, created_at, updated_at, price_bumped, buyer, ship_to from checkout_sessions where id = $1
 `
 
 func (q *Queries) GetCheckoutSession(ctx context.Context, id string) (CheckoutSession, error) {
@@ -107,6 +107,8 @@ func (q *Queries) GetCheckoutSession(ctx context.Context, id string) (CheckoutSe
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PriceBumped,
+		&i.Buyer,
+		&i.ShipTo,
 	)
 	return i, err
 }
@@ -146,7 +148,7 @@ func (q *Queries) InsertCheckoutSession(ctx context.Context, arg InsertCheckoutS
 }
 
 const lockCheckoutSession = `-- name: LockCheckoutSession :one
-select id, status, currency, line_items, messages, total_minor, merchant_id, payment_provider, payment_attempt, expires_at, order_id, version, created_at, updated_at, price_bumped from checkout_sessions where id = $1 for update
+select id, status, currency, line_items, messages, total_minor, merchant_id, payment_provider, payment_attempt, expires_at, order_id, version, created_at, updated_at, price_bumped, buyer, ship_to from checkout_sessions where id = $1 for update
 `
 
 func (q *Queries) LockCheckoutSession(ctx context.Context, id string) (CheckoutSession, error) {
@@ -168,6 +170,8 @@ func (q *Queries) LockCheckoutSession(ctx context.Context, id string) (CheckoutS
 		&i.CreatedAt,
 		&i.UpdatedAt,
 		&i.PriceBumped,
+		&i.Buyer,
+		&i.ShipTo,
 	)
 	return i, err
 }
@@ -195,6 +199,37 @@ func (q *Queries) ReplaceCheckoutSessionItems(ctx context.Context, arg ReplaceCh
 		arg.LineItems,
 		arg.Messages,
 		arg.TotalMinor,
+		arg.ExpiresAt,
+		arg.Now,
+		arg.ID,
+	)
+	return err
+}
+
+const setCheckoutSessionShipTo = `-- name: SetCheckoutSessionShipTo :exec
+update checkout_sessions
+set status = $1, messages = $2, buyer = coalesce($3, buyer),
+    ship_to = coalesce($4, ship_to), expires_at = $5, version = version + 1, updated_at = $6
+where id = $7
+`
+
+type SetCheckoutSessionShipToParams struct {
+	Status    string
+	Messages  []byte
+	Buyer     []byte
+	ShipTo    []byte
+	ExpiresAt time.Time
+	Now       time.Time
+	ID        string
+}
+
+// Leaves the items and total alone: giving an address never re-prices the session.
+func (q *Queries) SetCheckoutSessionShipTo(ctx context.Context, arg SetCheckoutSessionShipToParams) error {
+	_, err := q.db.Exec(ctx, setCheckoutSessionShipTo,
+		arg.Status,
+		arg.Messages,
+		arg.Buyer,
+		arg.ShipTo,
 		arg.ExpiresAt,
 		arg.Now,
 		arg.ID,

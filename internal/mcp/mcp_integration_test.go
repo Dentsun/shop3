@@ -37,6 +37,7 @@ const (
 	keyDefaultQty  = "0198f2c4-7b1e-4000-8000-000000000004"
 	keyUpdate      = "0198f2c4-7b1e-4000-8000-000000000005"
 	keyRetry       = "0198f2c4-7b1e-4000-8000-000000000006"
+	keyShipTo      = "0198f2c4-7b1e-4000-8000-000000000007"
 	testMerchant   = "SHOP30000000001"
 	testAcqKey     = "mcp-test-acquirer-key-not-a-secret-0000" //nolint:gosec // throwaway test value
 )
@@ -145,6 +146,10 @@ func (r *rig) count(query string, args ...any) (n int) {
 	return n
 }
 
+var shipTo = map[string]any{"address": map[string]any{
+	"name": "Ada Lovelace", "line_one": "1 Main St", "city": "Springfield", "state": "IL", "postal_code": "62701", "country": "US",
+}}
+
 func items(productID string, quantity int) []map[string]any {
 	return []map[string]any{{"product_id": productID, "quantity": quantity}}
 }
@@ -166,8 +171,8 @@ func TestB1_MCPClientSearchesAndCreatesACheckoutThatReadsBackOverREST(t *testing
 		t.Fatalf("search found nothing: %v", found)
 	}
 
-	created := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 2)})
-	id := created["id"].(string)
+	id := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 2)})["id"].(string)
+	created := r.tool("update_checkout_session", map[string]any{"checkout_session_id": id, "fulfillment_details": shipTo})
 	if created["status"] != "ready_for_payment" || total(created) != 7000 {
 		t.Fatalf("session: %v", created)
 	}
@@ -192,8 +197,8 @@ func TestB1_MCPClientSearchesAndCreatesACheckoutThatReadsBackOverREST(t *testing
 
 func TestMCPSession_CompletesOverRESTAndTheOrderReadsBackOverMCP(t *testing.T) {
 	r := newRig(t, dbtest.New(t))
-	created := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1)})
-	id := created["id"].(string)
+	id := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1)})["id"].(string)
+	r.tool("update_checkout_session", map[string]any{"checkout_session_id": id, "fulfillment_details": shipTo})
 
 	tokenBody := fmt.Sprintf(`{"card":{"number":%q,"expiry":"3012"},"allowance":{"merchant_id":%q,"checkout_session_id":%q,"max_amount_minor":3500,"currency":"USD","expires_at":%q}}`,
 		mock.CardApproved, testMerchant, id, time.Now().Add(4*time.Minute).UTC().Format(time.RFC3339))
@@ -246,7 +251,7 @@ func TestUpdateOverMCP_ReplacesItemsAndRESTSeesThem(t *testing.T) {
 
 func TestCreate_AnNFTOrAnEmptyListIsNotReadyForPayment(t *testing.T) {
 	r := newRig(t, dbtest.New(t))
-	for name, in := range map[string][]map[string]any{"nft": items("stamp-01", 1), "empty": nil, "unknown": items("no-such-product", 1)} {
+	for name, in := range map[string][]map[string]any{"nft": items("cat-02", 1), "empty": nil, "unknown": items("no-such-product", 1)} {
 		s := r.tool("create_checkout_session", map[string]any{"items": in})
 		if s["status"] != "not_ready_for_payment" || len(s["messages"].([]any)) == 0 {
 			t.Errorf("%s: %v", name, s)
@@ -424,5 +429,60 @@ func TestFault_MCPToolsShowTheHazards(t *testing.T) {
 	}
 	if injected != 1 {
 		t.Fatalf("the injection product appeared %d times in the search", injected)
+	}
+}
+
+func TestUpdate_AnAddressMakesAGoodsSessionReadyAndKeepsItsPrices(t *testing.T) {
+	r := newRig(t, dbtest.New(t))
+	created := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 2)})
+	id := created["id"].(string)
+	if created["status"] != "not_ready_for_payment" {
+		t.Fatalf("a goods session without an address: %v", created)
+	}
+	buyer := map[string]any{"full_name": "Ada Lovelace", "email": "ada@example.com", "phone_number": "+15551234567"}
+	got := r.tool("update_checkout_session", map[string]any{"checkout_session_id": id, "buyer": buyer, "fulfillment_details": shipTo})
+	if got["status"] != "ready_for_payment" || total(got) != 7000 || len(got["messages"].([]any)) != 0 {
+		t.Fatalf("after the address: %v", got)
+	}
+	if raw, _ := json.Marshal(got); strings.Contains(string(raw), "Springfield") || strings.Contains(string(raw), "ada@example.com") {
+		t.Fatalf("the session echoes the address or email to the model: %s", raw)
+	}
+	if _, overREST := r.rest(http.MethodGet, "/checkout_sessions/"+id, "", nil); !reflect.DeepEqual(overREST, got) {
+		t.Fatalf("REST differs:\n%v\n%v", overREST, got)
+	}
+	bad := map[string]any{"address": map[string]any{"name": "Ada", "line_one": "1 Main St", "city": "Springfield", "state": "IL", "postal_code": "62701", "country": "USA"}}
+	if msg := r.toolErr("update_checkout_session", map[string]any{"checkout_session_id": id, "fulfillment_details": bad}); !strings.Contains(msg, "$.fulfillment_details.address.country") {
+		t.Fatalf("bad country: %q", msg)
+	}
+	if msg := r.toolErr("update_checkout_session", map[string]any{"checkout_session_id": id}); !strings.Contains(msg, "items") {
+		t.Fatalf("an update with nothing in it: %q", msg)
+	}
+}
+
+func TestUpdate_AnAddressWithOneKeyAppliesOnceAndAnotherAddressIsRefused(t *testing.T) {
+	r := newRig(t, dbtest.NewWithMaxConns(t, 2))
+	id := r.tool("create_checkout_session", map[string]any{"items": items("tee-black-m", 1)})["id"].(string)
+	args := map[string]any{"checkout_session_id": id, "fulfillment_details": shipTo, "idempotency_key": keyShipTo}
+	replies := make([]string, 20)
+	dbtest.Concurrently(20, func(i int) {
+		res := call(t, r.cs, "update_checkout_session", args)
+		if res.IsError {
+			t.Errorf("call %d: %s", i, text(res))
+			return
+		}
+		got, _ := json.Marshal(res.StructuredContent)
+		replies[i] = string(got)
+	})
+	for i, got := range replies {
+		if got == "" || got != replies[0] {
+			t.Fatalf("reply %d differs from reply 0: %s vs %s", i, got, replies[0])
+		}
+	}
+	if n := r.count("select version from checkout_sessions where id = $1", id); n != 2 {
+		t.Fatalf("version %d after 20 identical address updates, want 2", n)
+	}
+	other := map[string]any{"address": map[string]any{"name": "Bob", "line_one": "2 Elm St", "city": "Shelbyville", "state": "IL", "postal_code": "62565", "country": "US"}}
+	if msg := r.toolErr("update_checkout_session", map[string]any{"checkout_session_id": id, "fulfillment_details": other, "idempotency_key": keyShipTo}); !strings.Contains(msg, "idempotency_key") {
+		t.Fatalf("same key, another address: %q", msg)
 	}
 }

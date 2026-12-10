@@ -27,6 +27,7 @@ Cross-repo ID `S.S7.9`, two halves for Drizzle's deploy script: (1) it treats `S
 | `SHOP3_TOKEN_ADDRESS`, `SHOP3_WALLET_ADDRESS`, `SHOP3_NFT_ADDRESS` | The Base Sepolia USDC, the shop wallet and the ShopNFT deployed by the [runbook](#hosted-nft-runbook) (ConfigMap patch). Required even with the NFT route off, because of the placeholder rule above |
 | Ingress and TLS | Traefik routes the public host to Service `shop3`, port 8082. The shop trusts the rightmost `X-Forwarded-For` entry (`SHOP3_TRUST_PROXY=1` is in the base), so the proxy must append it and nothing else may reach the pod |
 | network-sim allow-list | The origin of `SHOP3_PUBLIC_URL` for merchant `SHOP30000000001`, in `DRIZZLE_NETWORK_SIM_MERCHANT_ORIGINS` (for example `SHOP30000000001=https://shop.<host>`), or the browser's payment-token call is refused. The merchant key there must be the value of `SHOP3_ACQUIRER_API_KEY` |
+| network-sim payouts | Shipped card orders become `settled` when network-sim pays the shop (ADR 0051). Its `DRIZZLE_NETWORK_SIM_MERCHANT_PAYOUTS` must name the shop's wallet for merchant `SHOP30000000001` (`SHOP30000000001=<SHOP3_WALLET_ADDRESS>`; the default is the development wallet, so a hosted shop with its own wallet sets it), and a settlement key must be set on network-sim, or the hosted Compose and the cluster leave payouts off and orders stay `shipped`. Nothing is set on the shop |
 
 The overlay sets the URLs with a strategic-merge patch on ConfigMap `shop3-config`. Changing the ConfigMap does not restart the pod: run `kubectl -n drizzle rollout restart deployment/shop3` after it.
 
@@ -98,7 +99,7 @@ select id, product_id, deliver_to from payments where status = 'mint_failed';
 update payments set status = 'settled', mint_attempts = 0, updated_at = now() where id = '<payment id>' and status = 'mint_failed';
 ```
 
-The update hands the payment back to the reconciler, which mints it and delivers the order. To mint by hand instead, do it before the update, from the owner key, with the payment's own ID so it can never mint twice: the contract's `paymentId` is the 32 hex digits after `pay_`, left-padded with 32 zeros, and the product is the `NN` of `stamp-NN`.
+The update hands the payment back to the reconciler, which mints it and delivers the order. To mint by hand instead, do it before the update, from the owner key, with the payment's own ID so it can never mint twice: the contract's `paymentId` is the 32 hex digits after `pay_`, left-padded with 32 zeros, and the product is the `NN` of `cat-NN`.
 
 ```sh
 foundry 'cast send --private-key "$SHOP3_WALLET_KEY" <ShopNFT address> "mint(address,uint256,bytes32)" <deliver_to> <NN> 0x<32 zeros><the 32 hex digits>'
