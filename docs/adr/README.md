@@ -62,6 +62,7 @@ Some ADRs name working files that are not in this repository: the design spec, `
 - 0049 The catalog and its product pictures come from one product sheet (replaces the catalog of 0019 and the `stamp-NN` slug of 0016 and 0024)
 - 0052 The design refresh: flat shop theme, one control height, solid and outlined buttons; the front page keeps its art (amends 0036)
 - 0053 The front page lists recent orders anonymously: no order ID, no link
+- 0055 The product pictures are re-cut from a sharper sheet (amends the resolution consequence of 0049)
 
 ## Bag and browser payment
 
