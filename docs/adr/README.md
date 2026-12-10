@@ -59,6 +59,7 @@ Some ADRs name working files that are not in this repository: the design spec, `
 - 0029 The page: templ and htmx, bare bones, polling every 2 seconds (partly superseded by 0036 and 0037)
 - 0036 The shared design system and the new front end (supersedes the front-page parts of 0029)
 - 0049 The catalog and its product pictures come from one product sheet (replaces the catalog of 0019 and the `stamp-NN` slug of 0016 and 0024)
+- 0052 The design refresh: flat shop theme, one control height, solid and outlined buttons; the front page keeps its art (amends 0036)
 
 ## Bag and browser payment
 
