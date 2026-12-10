@@ -127,6 +127,55 @@ func TestTools_SearchTakesTheTwoPriceCeilingsAndNoUnitlessOne(t *testing.T) {
 	}
 }
 
+func TestTools_UpdateTakesACPBuyerAndFulfillmentDetailsAndItemsAreOptional(t *testing.T) {
+	cs := connect(t, sampleCatalog())
+	for tool, err := range cs.Tools(context.Background(), nil) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		if tool.Name != "update_checkout_session" {
+			continue
+		}
+		raw, _ := json.Marshal(tool.InputSchema)
+		var schema struct {
+			Required   []string `json:"required"`
+			Properties map[string]struct {
+				Required   []string `json:"required"`
+				Properties map[string]struct {
+					Required   []string                   `json:"required"`
+					Properties map[string]json.RawMessage `json:"properties"`
+				} `json:"properties"`
+			} `json:"properties"`
+		}
+		if err := json.Unmarshal(raw, &schema); err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Equal(schema.Required, []string{"checkout_session_id"}) {
+			t.Errorf("required %v, want only checkout_session_id: %s", schema.Required, raw)
+		}
+		buyer := schema.Properties["buyer"]
+		for _, f := range []string{"full_name", "email", "phone_number"} {
+			if _, ok := buyer.Properties[f]; !ok {
+				t.Errorf("buyer lacks %s: %s", f, raw)
+			}
+		}
+		if !slices.Equal(buyer.Required, []string{"email"}) {
+			t.Errorf("buyer requires %v, want email: %s", buyer.Required, raw)
+		}
+		addr := schema.Properties["fulfillment_details"].Properties["address"]
+		for _, f := range []string{"name", "line_one", "line_two", "city", "state", "postal_code", "country"} {
+			if _, ok := addr.Properties[f]; !ok {
+				t.Errorf("address lacks %s: %s", f, raw)
+			}
+		}
+		if want := []string{"city", "country", "line_one", "name", "postal_code", "state"}; !slices.Equal(slices.Sorted(slices.Values(addr.Required)), want) {
+			t.Errorf("address requires %v, want %v", addr.Required, want)
+		}
+		return
+	}
+	t.Fatal("no update_checkout_session tool")
+}
+
 func TestInstructions_SayHowToPayAndNeverToSendSecrets(t *testing.T) {
 	got := connect(t, sampleCatalog()).InitializeResult().Instructions
 	for _, want := range []string{"checkout session ID", "purchase_url", "x402", publicURL + "/v1/merchant", "never send"} {
