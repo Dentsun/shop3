@@ -96,7 +96,7 @@ demo: up
 test-ui:
 	cd test/ui && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci && $(if $(CI),npx playwright install --with-deps chromium && ,)npx playwright test --project=local --project=unit
 
-# By hand (ADR 0039, README.md "Tests and tools"): the cross-app purchase journey against a running Drizzle stack and a shop on
+# By hand (ADR 0039, docs/development.md "Tests and tools"): the cross-app purchase journey against a running Drizzle stack and a shop on
 # network-sim. The issued card goes to an owner-only file that the P4 scan reads once the journey is over and that is
 # removed afterwards. The scan reads the shop's Compose logs of project SHOP3_E2E_COMPOSE_PROJECT (default shop3, the
 # `make up` stack). Needs DRIZZLE_CTL and the other variables in that README section.

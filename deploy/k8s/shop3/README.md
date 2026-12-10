@@ -47,7 +47,7 @@ The Secret is named `shop3-app`, not `drizzle-app`: Drizzle's `make k8s-secrets`
 
 ## What the base sets
 
-`shop3-config` holds `SHOP3_ENV=hosted`, `SHOP3_HTTP_PORT=8082`, `SHOP3_MERCHANT_ID=SHOP30000000001`, `SHOP3_MERCHANT_NAME`, `SHOP3_MCC`, `SHOP3_ACQUIRER=network-sim` and `SHOP3_TRUST_PROXY=1`, plus the six placeholders, the mint limits `SHOP3_NFT_LIMIT_PER_ADDRESS=3` and `SHOP3_NFT_LIMIT_PER_DAY=50` (per UTC day) and the gas cap `SHOP3_MAX_GAS_GWEI=5`. Tuning variables (`SHOP3_RATE_LIMIT_PER_MINUTE`, `SHOP3_PURGE_EVERY_MINUTES`) keep the defaults of [hosted mode](../../../README.md#hosted-mode). The base holds no RPC URL or wallet key, so the NFT purchase route (x402) stays off until the Secret carries the RPC URL.
+`shop3-config` holds `SHOP3_ENV=hosted`, `SHOP3_HTTP_PORT=8082`, `SHOP3_MERCHANT_ID=SHOP30000000001`, `SHOP3_MERCHANT_NAME`, `SHOP3_MCC`, `SHOP3_ACQUIRER=network-sim` and `SHOP3_TRUST_PROXY=1`, plus the six placeholders, the mint limits `SHOP3_NFT_LIMIT_PER_ADDRESS=3` and `SHOP3_NFT_LIMIT_PER_DAY=50` (per UTC day) and the gas cap `SHOP3_MAX_GAS_GWEI=5`. Tuning variables (`SHOP3_RATE_LIMIT_PER_MINUTE`, `SHOP3_PURGE_EVERY_MINUTES`) keep the defaults of [hosted mode](../../../docs/development.md#hosted-mode). The base holds no RPC URL or wallet key, so the NFT purchase route (x402) stays off until the Secret carries the RPC URL.
 
 ## Run it as the pod expects
 
