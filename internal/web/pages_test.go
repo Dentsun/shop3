@@ -121,6 +121,10 @@ func TestHomeView_DoorsReceiptMotionAndOrders(t *testing.T) {
 		"<span>Black Tee (S)</span><span>$35.00</span>", "<span>Total</span><span>$70.00</span>", "<span>and</span><span>0.50 USDC</span>",
 		"BEANIES / BUCKET HATS / CAPS / HOODIES / TEES / CATS / PAID BY CARD / PAID IN USDC / ",
 		`class="hero-text mv"`, `class="ticker" aria-hidden="true"`,
+		// the front page keeps its receipt, stamp, discs and doors through the design refresh (ADR 0052)
+		`class="receipt mv"`, `<span class="receipt-head">SHOP3</span>`,
+		`class="ring mv"`, `class="paid mv">PAID`, `class="fly fly-6 mv"`,
+		`class="door door-light mv"`, `class="door door-dark mv"`,
 		// the live order list keeps its 2-second poll on `/`
 		`id="orders" class="wrap panel" hx-get="/" hx-select="#orders" hx-swap="outerHTML" hx-trigger="every 2s"`,
 		`<div class="band"><span class="chip">`, "<h2>Recent orders</h2>",

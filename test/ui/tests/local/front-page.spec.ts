@@ -15,6 +15,8 @@ test.describe('ui: front page lists the catalog and the recent orders', () => {
     await page.goto('/');
     await expect(page).toHaveTitle('Shop3');
     await expect(page.getByRole('heading', { level: 1 })).toHaveText('Things you can hold. Things you can prove.');
+    await expect(page.locator('.art .receipt')).toBeVisible();
+    await expect(page.locator('.receipt-head')).toHaveText('SHOP3');
     await expect(page.locator('a.door-light')).toContainText(`${goods} items`);
     await expect(page.locator('a.door-dark')).toContainText(`${nfts} items`);
 
