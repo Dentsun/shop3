@@ -120,6 +120,21 @@ func (g *bagRig) remove(c *http.Cookie, productID, key string) *httptest.Respons
 	return g.post("/bag/remove", url.Values{"product_id": {productID}, "key": {key}}, c)
 }
 
+// shipTo posts the test address, with edit applied, to the bag's address form.
+func (g *bagRig) shipTo(c *http.Cookie, key string, edit func(url.Values)) *httptest.ResponseRecorder {
+	form := url.Values{"name": {"Ada Lovelace"}, "line_one": {"1 Main St"}, "line_two": {""}, "city": {"Springfield"}, "state": {"IL"},
+		"postal_code": {"62701"}, "country": {"us"}, "key": {key}}
+	if edit != nil {
+		edit(form)
+	}
+	return g.post("/bag/address", form, c)
+}
+
+func (g *bagRig) version(s checkout.Session) int {
+	g.t.Helper()
+	return g.count(`select version from checkout_sessions where id = $1`, s.ID)
+}
+
 func (g *bagRig) pay(c *http.Cookie, token, key string) *httptest.ResponseRecorder {
 	return g.post("/bag/pay", url.Values{"token": {token}, "key": {key}}, c)
 }
@@ -365,6 +380,7 @@ func (g *bagRig) paidBag() (*http.Cookie, quote) {
 	g.t.Helper()
 	c := g.newCookie()
 	expectSeeOther(g.t, g.add(c, "tee-black-m", g.key()), "/bag")
+	expectSeeOther(g.t, g.shipTo(c, g.key(), nil), "/bag")
 	return c, g.quote(c)
 }
 
@@ -556,7 +572,8 @@ func TestBagAdd_RefusedItems(t *testing.T) {
 	if got := lineQuantities(g.bag(c)); got["cap-black"] != checkout.MaxQuantity {
 		t.Errorf("bag %v", got)
 	}
-	// With a bag, the page and the top bar show it.
+	// With a bag and an address, the page and the top bar show it.
+	expectSeeOther(t, g.shipTo(c, g.key(), nil), "/bag")
 	body := g.get("/bag", c).Body.String()
 	assertContains(t, body, `<a href="/bag">Bag (100)</a>`, "Black Cap", "Quantity 100", "Pay $1800.00", `data-acquirer-base="/mock-acquirer"`)
 	if shop := g.get("/products/cap-black", c).Body.String(); !strings.Contains(shop, `<a href="/bag">Bag (100)</a>`) {
@@ -610,5 +627,109 @@ func TestRateLimit_RefusedRequestCreatesNoSession(t *testing.T) {
 	}
 	if g.count(`select count(*) from page_sessions`) != rows || g.count(`select count(*) from idempotency`) != 1 {
 		t.Fatal("a refused request left a session or a key behind")
+	}
+}
+
+func TestBagAddress_HappyPath_MakesTheBagPayable(t *testing.T) {
+	g := newBagRig(t, "/mock-acquirer")
+	c := g.newCookie()
+	expectSeeOther(t, g.add(c, "tee-black-m", g.key()), "/bag")
+	before := g.get("/bag", c).Body.String()
+	assertContains(t, before, `<form class="stack-12" method="post" action="/bag/address">`)
+	if strings.Contains(before, `id="card"`) {
+		t.Fatal("the card form shows before the bag has an address")
+	}
+	if rec := g.get("/bag/quote", c); rec.Code != http.StatusConflict {
+		t.Fatalf("a bag without an address gets a quote: %d", rec.Code)
+	}
+
+	expectSeeOther(t, g.shipTo(c, g.key(), nil), "/bag")
+	s := g.bag(c)
+	if s.Status != checkout.ReadyForPayment || s.ShipTo == nil || s.ShipTo.Country != "US" || s.ShipTo.City != "Springfield" {
+		t.Fatalf("after the address: %q %+v", s.Status, s.ShipTo)
+	}
+	after := g.get("/bag", c).Body.String()
+	assertContains(t, after, `id="card"`, `name="line_one" value="1 Main St"`, `name="country" value="US"`)
+
+	order := expectSeeOther(t, g.pay(c, g.token(mock.CardApproved, g.quote(c)), g.key()), "/orders/ord_")
+	assertContains(t, g.get(order, nil).Body.String(), "SHIP TO", "Ada Lovelace<br>1 Main St<br>Springfield, IL 62701<br>US")
+}
+
+func TestBagAddress_Errors_KeepTheTypedValuesAndStoreNothing(t *testing.T) {
+	g := newBagRig(t, "/mock-acquirer")
+	c := g.newCookie()
+	expectSeeOther(t, g.add(c, "tee-black-m", g.key()), "/bag")
+	s := g.bag(c)
+	stored := g.count(`select count(*) from idempotency`)
+	for name, tc := range map[string]struct {
+		edit func(url.Values)
+		say  string
+	}{
+		"no city":      {func(f url.Values) { f.Set("city", " ") }, "City is required."},
+		"long country": {func(f url.Values) { f.Set("country", "USA") }, "Country must be at most 2 characters."},
+		"digit code":   {func(f url.Values) { f.Set("country", "U1") }, "Country must be a two-letter code, for example US."},
+		"long line":    {func(f url.Values) { f.Set("line_two", strings.Repeat("x", 101)) }, "Line two must be at most 100 characters."},
+	} {
+		rec := g.shipTo(c, g.key(), tc.edit)
+		body := rec.Body.String()
+		if rec.Code != http.StatusBadRequest || !strings.Contains(body, html.EscapeString(tc.say)) {
+			t.Errorf("%s: %d, want 400 saying %q", name, rec.Code, tc.say)
+		}
+		if !strings.Contains(body, `name="line_one" value="1 Main St"`) || !strings.Contains(body, `name="name" value="Ada Lovelace"`) {
+			t.Errorf("%s: the form lost the typed values", name)
+		}
+	}
+	if got := g.bag(c); got.ShipTo != nil || g.version(got) != g.version(s) || g.count(`select count(*) from idempotency`) != stored {
+		t.Fatalf("a refused address changed something: %+v", got.ShipTo)
+	}
+	if rec := g.shipTo(c, g.key(), func(f url.Values) { f.Set("email", "ada@example.com") }); rec.Code != http.StatusBadRequest {
+		t.Fatalf("a field outside the form: %d, want 400", rec.Code)
+	}
+}
+
+func TestBagAddress_Duplicate_OneEffect(t *testing.T) {
+	g := newBagRig(t, "/mock-acquirer")
+	c := g.newCookie()
+	expectSeeOther(t, g.add(c, "tee-black-m", g.key()), "/bag")
+	v := g.version(g.bag(c))
+	key := g.key()
+	expectSeeOther(t, g.shipTo(c, key, nil), "/bag")
+	expectSeeOther(t, g.shipTo(c, key, nil), "/bag")
+	if got := g.version(g.bag(c)); got != v+1 {
+		t.Fatalf("version %d after a repeated address, want %d", got, v+1)
+	}
+	other := g.shipTo(c, key, func(f url.Values) { f.Set("city", "Shelbyville") })
+	if other.Code != http.StatusUnprocessableEntity || !strings.Contains(other.Body.String(), notices["sent_twice"]) {
+		t.Fatalf("same key, another address: %d", other.Code)
+	}
+	if got := g.bag(c); got.ShipTo.City != "Springfield" {
+		t.Fatalf("the conflicting address was saved: %+v", got.ShipTo)
+	}
+}
+
+func TestBagAddress_Concurrent_OneEffect(t *testing.T) {
+	g := newBagRig(t, "/mock-acquirer")
+	c := g.newCookie()
+	expectSeeOther(t, g.add(c, "tee-black-m", g.key()), "/bag")
+	v := g.version(g.bag(c))
+	key := g.key()
+	codes := make([]int, 20)
+	dbtest.Concurrently(20, func(i int) { codes[i] = g.shipTo(c, key, nil).Code })
+	for i, code := range codes {
+		if code != http.StatusSeeOther {
+			t.Errorf("request %d: %d", i, code)
+		}
+	}
+	if got := g.version(g.bag(c)); got != v+1 {
+		t.Fatalf("version %d after twenty concurrent posts of one key, want %d", got, v+1)
+	}
+}
+
+func TestBagAddress_NoBag_GoesBackToTheBag(t *testing.T) {
+	g := newBagRig(t, "/mock-acquirer")
+	expectSeeOther(t, g.shipTo(nil, g.key(), nil), "/bag")
+	expectSeeOther(t, g.shipTo(g.newCookie(), g.key(), nil), "/bag")
+	if n := g.count(`select count(*) from checkout_sessions`); n != 0 {
+		t.Fatalf("an address with no bag made %d sessions", n)
 	}
 }

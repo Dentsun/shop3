@@ -64,14 +64,14 @@ type Deps struct {
 	// AcquirerBase is where the card script tokenizes: "/mock-acquirer" on the shop's own origin, or network-sim's
 	// browser URL.
 	AcquirerBase string
-	// SessionLimit and AddressLimit throttle GET /bag/quote and POST /bag, /bag/remove and /bag/pay per page session
+	// SessionLimit and AddressLimit throttle GET /bag/quote and POST /bag, /bag/remove, /bag/address and /bag/pay per page session
 	// and per client address (ADR 0040). Nil leaves that limit off. TrustProxy says where the address comes from.
 	SessionLimit, AddressLimit *ratelimit.Limiter
 	TrustProxy                 bool
 }
 
 // New returns the pages in front of d.API: `GET /`, `/shop`, `/products/{id}`, `/orders/{id}`, `/bag`, `/bag/quote`
-// and `/static/...`, and `POST /bag`, `/bag/remove` and `/bag/pay` are the pages', and every other request goes to
+// and `/static/...`, and `POST /bag`, `/bag/remove`, `/bag/address` and `/bag/pay` are the pages', and every other request goes to
 // d.API unchanged. A plain switch, not a ServeMux, so the API never sees a path cleaned or redirected (ADR 0033).
 func New(d Deps) http.Handler {
 	// Go's own type table has no .woff2, and the pages send nosniff, so a font served without its type would not load.
@@ -90,6 +90,8 @@ func New(d Deps) http.Handler {
 			d.bagAdd(w, r)
 		case "/bag/remove":
 			d.bagRemove(w, r)
+		case "/bag/address":
+			d.bagAddress(w, r)
 		default:
 			d.bagPay(w, r)
 		}
@@ -101,7 +103,7 @@ func New(d Deps) http.Handler {
 			bag.ServeHTTP(w, r)
 		case read && r.URL.Path == "/bag/quote":
 			quote.ServeHTTP(w, r)
-		case r.Method == http.MethodPost && (r.URL.Path == "/bag" || r.URL.Path == "/bag/remove" || r.URL.Path == "/bag/pay"):
+		case r.Method == http.MethodPost && (r.URL.Path == "/bag" || r.URL.Path == "/bag/remove" || r.URL.Path == "/bag/address" || r.URL.Path == "/bag/pay"):
 			posts.ServeHTTP(w, r)
 		case read && r.URL.Path == "/":
 			home.ServeHTTP(w, r)

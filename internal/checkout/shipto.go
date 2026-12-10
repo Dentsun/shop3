@@ -64,7 +64,9 @@ func cleanFields(param string, fields []field) error {
 	return nil
 }
 
-func (a Address) clean() (Address, error) {
+// Clean trims every field and upper-cases the country, or returns an InputError for the first field the shop cannot
+// ship to: missing, too long, not plain text, or a country that is not two letters.
+func (a Address) Clean() (Address, error) {
 	err := cleanFields(addressParam, []field{
 		{&a.Name, "name", maxText, true}, {&a.LineOne, "line_one", maxText, true}, {&a.LineTwo, "line_two", maxText, false},
 		{&a.City, "city", maxText, true}, {&a.State, "state", maxText, true},

@@ -146,7 +146,7 @@ func (s *Service) SetShipTo(ctx context.Context, tx pgx.Tx, id string, buyer *Bu
 		}
 	}
 	if addr != nil {
-		a, err := addr.clean()
+		a, err := addr.Clean()
 		if err != nil {
 			return Session{}, err
 		}

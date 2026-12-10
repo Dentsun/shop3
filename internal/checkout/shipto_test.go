@@ -13,7 +13,7 @@ func home() Address {
 func TestAddress_CleanTrimsAndUpperCasesTheCountry(t *testing.T) {
 	a := home()
 	a.Name, a.Country, a.LineTwo = "  Ada Lovelace ", "us", " "
-	got, err := a.clean()
+	got, err := a.Clean()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -42,7 +42,7 @@ func TestAddress_CleanRefusesWhatTheShopCannotShipTo(t *testing.T) {
 	} {
 		a := home()
 		tc.edit(&a)
-		_, err := a.clean()
+		_, err := a.Clean()
 		var input *InputError
 		if !errors.As(err, &input) || input.Param != tc.param {
 			t.Errorf("%s: err %v, want an InputError at %s", name, err, tc.param)

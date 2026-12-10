@@ -152,6 +152,30 @@ func TestBagPage_CardInputsHaveNoName(t *testing.T) {
 	}
 }
 
+func TestBagPage_AddressFormNamesOnlyTheAddressFields(t *testing.T) {
+	b := bagFixture()
+	b.Ship = checkout.Address{Name: "Ada <Lovelace>", LineOne: "1 Main St", City: "Springfield", State: "IL", PostalCode: "62701", Country: "US"}
+	body := renderString(t, bagView(b))
+	var ship string
+	for _, f := range formPattern.FindAllString(body, -1) {
+		if strings.Contains(f, `action="/bag/address"`) {
+			ship = f
+		}
+	}
+	var names []string
+	for _, m := range namePattern.FindAllStringSubmatch(ship, -1) {
+		names = append(names, m[1])
+	}
+	slices.Sort(names)
+	if want := []string{"city", "country", "key", "line_one", "line_two", "name", "postal_code", "state"}; !slices.Equal(names, want) {
+		t.Fatalf("the address form's named fields are %v, want %v", names, want)
+	}
+	assertContains(t, ship, `name="name" value="Ada &lt;Lovelace&gt;"`, `autocomplete="address-line1"`, `name="country" value="US"`)
+	if empty := renderString(t, bagView(newBagPage(checkout.Session{}, ""))); strings.Contains(empty, "/bag/address") {
+		t.Error("an empty bag shows the address form")
+	}
+}
+
 func TestBagPage_NoKeyOrSecretInMarkup(t *testing.T) {
 	h := pageHandler("")
 	d := Deps{PageKey: []byte(testPageKey)}
@@ -233,6 +257,7 @@ func TestBagRoutes_ExactPaths(t *testing.T) {
 		httptest.NewRequest(http.MethodPost, "/bagx", nil),
 		httptest.NewRequest(http.MethodGet, "/bag/other", nil),
 		httptest.NewRequest(http.MethodPost, "/bag/quote", nil),
+		httptest.NewRequest(http.MethodGet, "/bag/address", nil),
 		httptest.NewRequest(http.MethodGet, "/mock-acquirer/v1/acquirer/payment_tokens", nil),
 	} {
 		rec := httptest.NewRecorder()
