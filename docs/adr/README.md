@@ -1,6 +1,6 @@
 # Architecture decisions
 
-Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Five are partly superseded, and each says which parts: 0006 by 0046 (its trigger), 0029 by 0036 and 0037, and 0016, 0019 and 0024 by 0049 (the `stamp-NN` slug and the catalog's contents). Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo.
+Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Six are partly superseded, and each says which parts: 0006 by 0046 (its trigger), 0029 by 0036 and 0037, 0016, 0019 and 0024 by 0049 (the `stamp-NN` slug and the catalog's contents), and 0013 by 0050 (buyer and address are taken, not ignored). Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo.
 
 Some ADRs name working files that are not in this repository: the design spec, `docs/plan.md`, `docs/deps.md`, `docs/environment.md`, `docs/decisions-pending.md` and `CLAUDE.md`. They are local files (ADRs 0002 and 0003), and each ADR stands without them.
 
@@ -41,7 +41,7 @@ Some ADRs name working files that are not in this repository: the design spec, `
 - 0034 The `network-sim` adapter is the existing HTTP client, and the contract suite gets a live mode
 - 0043 The acquirer contract copy is re-synced with Drizzle and Pour's (amends 0014)
 - 0048 A busy pool answers 503 `busy`
-- 0050 A buyer and a shipping address on the checkout session; goods wait for an address
+- 0050 A buyer and a shipping address on the checkout session; goods wait for an address (amends 0013)
 
 ## Chain and contracts
 

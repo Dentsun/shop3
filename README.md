@@ -240,7 +240,7 @@ curl -X POST http://127.0.0.1:8082/checkout_sessions/cs_...   -H 'API-Version: 2
        "fulfillment_details":{"address":{"name":"Ada Lovelace","line_one":"1 Main St","city":"Springfield","state":"IL","postal_code":"62701","country":"US"}}}'
 ```
 
-The buyer keeps `full_name`, `email` (required in a buyer) and `phone_number`. The address needs `name`, `line_one`, `city`, `state`, `postal_code` and a two-letter `country`; `line_two` is optional. Fields are trimmed, hold no control character, and are at most 100 characters (postal code 20, phone 32, email 254). A bad field is 400 `invalid_request` with its `param`. The session never repeats the buyer or the address back, so a model reading it over MCP does not see them.
+The buyer keeps `full_name`, `email` (required in a buyer) and `phone_number`; REST ignores other buyer and fulfillment fields, and the MCP tool's schema lists only these. The address needs `name`, `line_one`, `city`, `state`, `postal_code` and a two-letter `country`; `line_two` is optional. Fields are trimmed, hold no control character, and are at most 100 characters (postal code 20, phone 32, email 254). A bad field is 400 `invalid_request` with its `param`. The session never repeats the buyer or the address back, so a model reading it over MCP does not see them.
 
 ```sh
 curl -X POST http://127.0.0.1:8082/checkout_sessions \
