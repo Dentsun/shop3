@@ -8,6 +8,7 @@ import (
 	"io"
 	"net/http"
 	"strings"
+	"time"
 
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/propagation"
@@ -85,19 +86,46 @@ func (c *HTTPClient) Refund(ctx context.Context, lifecycleID string, amountMinor
 	return RefundResult(out), err
 }
 
-// call POSTs body and decodes a 2xx reply into out (nil: any 2xx will do).
-func (c *HTTPClient) call(ctx context.Context, operation, key string, body, out any) error {
-	payload, err := json.Marshal(body)
-	if err != nil {
-		return fmt.Errorf("acquirer: encode %s: %w", operation, err)
+// Payouts implements Acquirer.
+func (c *HTTPClient) Payouts(ctx context.Context, from, to time.Time) ([]Payout, error) {
+	var out struct {
+		Payouts []struct {
+			BusinessDate        string   `json:"business_date"`
+			Status              string   `json:"status"`
+			Currency            string   `json:"currency"`
+			PayoutMinor         int64    `json:"payout_minor"`
+			TxHash              string   `json:"tx_hash"`
+			CaptureLifecycleIDs []string `json:"capture_lifecycle_ids"`
+		} `json:"payouts"`
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/v1/acquirer/"+operation, bytes.NewReader(payload))
+	err := c.call(ctx, "payouts?from="+from.Format(time.DateOnly)+"&to="+to.Format(time.DateOnly), "", nil, &out)
+	payouts := make([]Payout, len(out.Payouts))
+	for i, p := range out.Payouts {
+		payouts[i] = Payout(p)
+	}
+	return payouts, err
+}
+
+// call POSTs body and decodes a 2xx reply into out (nil: any 2xx will do). A nil body is a GET: it takes no
+// Idempotency-Key, and a 404 means the acquirer has no such route (ErrNoPayouts, the only GET).
+func (c *HTTPClient) call(ctx context.Context, operation, key string, body, out any) error {
+	method, payload := http.MethodGet, []byte(nil)
+	if body != nil {
+		method = http.MethodPost
+		var err error
+		if payload, err = json.Marshal(body); err != nil {
+			return fmt.Errorf("acquirer: encode %s: %w", operation, err)
+		}
+	}
+	req, err := http.NewRequestWithContext(ctx, method, c.baseURL+"/v1/acquirer/"+operation, bytes.NewReader(payload))
 	if err != nil {
 		return unavailable()
 	}
-	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("Authorization", "Bearer "+c.apiKey)
-	req.Header.Set("Idempotency-Key", key)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Idempotency-Key", key)
+	}
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
 
 	resp, err := c.hc.Do(req)
@@ -115,10 +143,13 @@ func (c *HTTPClient) call(ctx context.Context, operation, key string, body, out 
 		}
 		return nil
 	}
+	if body == nil && resp.StatusCode == http.StatusNotFound {
+		return ErrNoPayouts
+	}
 	var refusal struct {
 		Error string `json:"error"`
 	}
-	if resp.StatusCode >= http.StatusInternalServerError || json.Unmarshal(raw, &refusal) != nil || refusal.Error == "" ||
+	if resp.StatusCode >=http.StatusInternalServerError || json.Unmarshal(raw, &refusal) != nil || refusal.Error == "" ||
 		refusal.Error == CodeUnavailable || refusal.Error == CodeRateLimited {
 		return unavailable()
 	}
