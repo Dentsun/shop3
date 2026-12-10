@@ -71,8 +71,8 @@ Acceptance scenario B4 in a browser. About five minutes, with Docker, Go, Make a
 1. `make up`, then open `http://localhost:8082`. The front page lists the newest orders, none yet, and refreshes every two seconds.
 2. Open the shop and sort the goods low to high, then open a product, such as a Black Tee. Each size is its own product.
 3. Add it to the bag, add a second product such as the Black Cap, then remove one. The bag shows its lines and a total set by the catalog.
-4. On the Bag page, type the test card `4000000000000002` with any future expiry and press Pay. The card goes from the browser to the shop's mock acquirer; the shop gets only the token.
-5. The order page shows it paid, and about 10 seconds later shipped (`SHOP3_SHIP_DELAY`).
+4. Fill in the Bag page's "Ship to" address and save it; the card form shows once the bag has one. Then type the test card `4000000000000002` with any future expiry and press Pay. The card goes from the browser to the shop's mock acquirer; the shop gets only the token.
+5. The order page shows it paid and where it ships, and about 10 seconds later shipped (`SHOP3_SHIP_DELAY`).
 6. Fill the bag again and pay with `4000000000000010`. The bag stays, with a sentence about the decline, and another card can be tried from the same page.
 7. `make test-ui` replays this in a real browser, including a check that no request from the Bag page to the shop carries the card. `make down` ends the stack.
 
@@ -104,7 +104,9 @@ sequenceDiagram
     participant Acq as Acquirer
 
     Agent->>Shop: POST /checkout_sessions with Idempotency-Key
-    Shop-->>Agent: 201 session, prices copied from the catalog
+    Shop-->>Agent: 201 session, prices copied from the catalog, not_ready_for_payment
+    Agent->>Shop: POST /checkout_sessions/ID with buyer and fulfillment_details
+    Shop-->>Agent: 200 session, ready_for_payment
     Agent->>Acq: payment_tokens, card and session total
     Acq-->>Agent: one-time token
     Agent->>Shop: POST /checkout_sessions/ID/complete with token
@@ -125,6 +127,7 @@ sequenceDiagram
 ```
 
 - A session copies each product's name and price from the catalog when it is written. A later catalog change never alters an open session or a past order (P5).
+- A session with goods stays `not_ready_for_payment` until it has a fulfillment address (ADR 0050). The order copies the buyer and the address, and the order page shows "Ship to".
 - The acquirer issues the payment token to the payer, for one session and one merchant, up to a maximum amount, for a short time. The shop's own API never accepts a card number.
 - Completing a session takes the session's row lock, writes the payment intent first, then authorizes under the key `<session ID>:<attempt>` (ADR 0007). A decline raises the attempt, so the next token gets a new key. An acquirer that does not answer gets a 503 and nothing is stored; the same `Idempotency-Key` retries it.
 - A reconciler runs every 5 seconds. It finishes card payments left pending and ships paid orders once their delay has passed. Shipping captures the authorization, keyed by the order ID.
@@ -159,16 +162,15 @@ sequenceDiagram
 
 ```mermaid
 stateDiagram-v2
-    [*] --> ready_for_payment: items sellable
-    [*] --> not_ready_for_payment: items not sellable
-    not_ready_for_payment --> ready_for_payment: update makes items sellable
-    ready_for_payment --> not_ready_for_payment: update makes items not sellable
+    [*] --> not_ready_for_payment: create
+    not_ready_for_payment --> ready_for_payment: update leaves goods, all sellable, and an address
+    ready_for_payment --> not_ready_for_payment: update leaves an item not sellable, or no goods
     ready_for_payment --> completed: approved
     ready_for_payment --> canceled: cancel, or 15 minutes after the last change
     not_ready_for_payment --> canceled: cancel, or 15 minutes after the last change
 ```
 
-A session that is open and 15 minutes past its last change reads `canceled`. The row is not rewritten: the read decides it.
+A new session is never ready: a session of goods needs an address first, and one without goods (empty, NFTs, unknown products) can never be paid. An address is kept through later item changes. A session that is open and 15 minutes past its last change reads `canceled`. The row is not rewritten: the read decides it.
 
 ## Part of a three-repo project
 
@@ -227,11 +229,18 @@ Goods are bought through checkout sessions shaped after the [Agentic Commerce Pr
 | --- | --- |
 | `POST /checkout_sessions` | Creates a session from `line_items: [{id, quantity?}]`. 201 |
 | `GET /checkout_sessions/{id}` | Reads it |
-| `POST /checkout_sessions/{id}` | Replaces its items and restarts the 15 minutes. 409 once it is completed, canceled or expired |
+| `POST /checkout_sessions/{id}` | Replaces its items (`line_items`), or stores the buyer (`buyer`) and the address (`fulfillment_details.address`) without re-pricing, or both, and restarts the 15 minutes. 409 once it is completed, canceled or expired |
 | `POST /checkout_sessions/{id}/cancel` | Cancels it. Canceling a canceled session is 200; a completed one is 405 |
 | `POST /checkout_sessions/{id}/complete` | Pays it with a one-time payment token and makes the order. See [paying and orders](#paying-and-orders) |
 
-Every request needs `API-Version: 2026-04-17`. Every `POST` needs an `Idempotency-Key` of 1 to 255 characters (ADR 0021): the same key with the same body replays the first reply, marked `Idempotent-Replayed: true`, even when copies arrive together; the same key with another body is 422. `Authorization: Bearer <key>` is required only when `SHOP3_API_KEYS` is set. An unknown product, an NFT or an empty list makes a `not_ready_for_payment` session (still 201) with a message that says why.
+Every request needs `API-Version: 2026-04-17`. Every `POST` needs an `Idempotency-Key` of 1 to 255 characters (ADR 0021): the same key with the same body replays the first reply, marked `Idempotent-Replayed: true`, even when copies arrive together; the same key with another body is 422. `Authorization: Bearer <key>` is required only when `SHOP3_API_KEYS` is set. An unknown product, an NFT or an empty list makes a `not_ready_for_payment` session (still 201) with a message that says why, and so does a session of goods without an address (a `missing` message at `$.fulfillment_details.address`).
+
+```sh
+curl -X POST http://127.0.0.1:8082/checkout_sessions/cs_...   -H 'API-Version: 2026-04-17' -H 'Idempotency-Key: demo-2'   -d '{"buyer":{"full_name":"Ada Lovelace","email":"ada@example.com","phone_number":"+15551234567"},
+       "fulfillment_details":{"address":{"name":"Ada Lovelace","line_one":"1 Main St","city":"Springfield","state":"IL","postal_code":"62701","country":"US"}}}'
+```
+
+The buyer keeps `full_name`, `email` (required in a buyer) and `phone_number`. The address needs `name`, `line_one`, `city`, `state`, `postal_code` and a two-letter `country`; `line_two` is optional. Fields are trimmed, hold no control character, and are at most 100 characters (postal code 20, phone 32, email 254). A bad field is 400 `invalid_request` with its `param`. The session never repeats the buyer or the address back, so a model reading it over MCP does not see them.
 
 ```sh
 curl -X POST http://127.0.0.1:8082/checkout_sessions \
@@ -239,7 +248,7 @@ curl -X POST http://127.0.0.1:8082/checkout_sessions \
   -d '{"line_items":[{"id":"tee-black-m","quantity":2}]}'
 ```
 
-ACP parts the shop leaves out: buyer and fulfillment details, options and groups, discounts, affiliate attribution, interventions and authentication, marketing consent, quotes, `presentment_currency`, `continue_url`, webhooks and the product feed. `links` is always present and empty, as ACP requires; `continue_url` is left out. The shop adds one thing: an optional `quantity` on a request item. It answers 201 with a message for an unknown product where ACP's example answers 400, and 200 for a second cancel where ACP says 405.
+ACP parts the shop leaves out: the buyer's other fields, fulfillment options and groups, discounts, affiliate attribution, interventions and authentication, marketing consent, quotes, `presentment_currency`, `continue_url`, webhooks and the product feed. `links` is always present and empty, as ACP requires; `continue_url` is left out. The shop adds one thing: an optional `quantity` on a request item. It answers 201 with a message for an unknown product where ACP's example answers 400, and 200 for a second cancel where ACP says 405.
 
 Two error shapes:
 
@@ -283,11 +292,11 @@ Any MCP client can use the shop at `/mcp` (Streamable HTTP, no login; ADR 0015).
 | `search_products` | optional `query`, `kind` (`goods` or `nft`), `max_price_minor` (goods) or `max_price_base` (NFTs); never both prices | `{"products":[...]}` as `GET /v1/products` returns them, each with an absolute `image_url` built from `SHOP3_PUBLIC_URL`. An NFT carries `purchase_url` |
 | `get_product` | `product_id` | One product |
 | `create_checkout_session` | `items` (`product_id`, optional `quantity`), optional `idempotency_key` (a random UUID) | The session, in the same ACP body as REST |
-| `update_checkout_session` | `checkout_session_id`, `items`, optional `idempotency_key` | The updated session |
+| `update_checkout_session` | `checkout_session_id`, and one or more of `items`, `buyer` and `fulfillment_details.address` (as on REST), optional `idempotency_key` | The updated session |
 | `get_checkout_session` | `checkout_session_id` | The session |
 | `get_order` | `order_id` | The order, as `GET /v1/orders/{id}` returns it |
 
-Paying is not a tool, so a card number, a payment token or a signed payment never passes through a model. The server's instructions tell a client to hand the session ID to its payment tool, which completes the session over REST, and to buy an NFT by calling its `purchase_url` with an x402 client. A session made over MCP can be read and completed over REST, and the other way round. A call with the same `idempotency_key` and items runs once. Errors a caller can fix come back as tool errors in plain words.
+Paying is not a tool, so a card number, a payment token or a signed payment never passes through a model. The server's instructions tell a client to hand the session ID to its payment tool, which completes the session over REST, and to buy an NFT by calling its `purchase_url` with an x402 client. A session made over MCP can be read and completed over REST, and the other way round. A call with the same `idempotency_key` and arguments runs once. Errors a caller can fix come back as tool errors in plain words.
 
 `GET /v1/merchant` is public and says who the shop is, so a payer can check it before paying:
 
@@ -300,16 +309,17 @@ When the chain is configured (`SHOP3_CHAIN_RPC_URL`) it also has an `x402` block
 
 ### The pages and the bag
 
-The shop serves pages in a shared design system (ADR 0036): `GET /` is the front page; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from. The pages are built with `templ`, and their generated `internal/web/*_templ.go` files are committed (`make gen` rebuilds them). htmx 2.0.11, the design tokens, the product pictures and the Inter and JetBrains Mono fonts are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADRs 0029 and 0036). The pages show no token, key, payer or delivery data.
+The shop serves pages in a shared design system (ADR 0036): `GET /` is the front page; `/shop?kind=goods|nfts&sort=name|low|high` is the grid; `/products/{id}` is one product, with an "Add to bag" form for goods; `/orders/{id}` is one order, whose status line refreshes until it settles; `/bag` is the bag a person pays from. The pages are built with `templ`, and their generated `internal/web/*_templ.go` files are committed (`make gen` rebuilds them). htmx 2.0.11, the design tokens, the product pictures and the Inter and JetBrains Mono fonts are vendored under `internal/web/static` and embedded, so the pages load nothing from another origin (ADRs 0029 and 0036). The pages show no token, key, payer, wallet or buyer contact data; an order's page shows only where its goods ship.
 
 A visitor's bag is the open checkout session of their page session (ADR 0037), so the catalog sets every price and total, as for any checkout. The page session is a row of `page_sessions` and a cookie, `shop3_page`, holding the session's ID and an HMAC of it keyed with `SHOP3_PAGE_KEY`: `HttpOnly`, `SameSite=Strict`, `Path=/`, and `Secure` when `SHOP3_PUBLIC_URL` is https. There is no login.
 
 | Route | Does |
 | --- | --- |
-| `GET /bag` | The bag: its lines, total and the card form. A bag left 15 minutes without a change is cleared, and the page says so |
-| `GET /bag/quote` | JSON bounds for the card token: `merchant_id`, `checkout_session_id`, `amount_minor`, `currency` and `expires_at` (four minutes ahead). `409 not_ready` for an empty bag |
+| `GET /bag` | The bag: its lines, total, the "Ship to" address form and, once the bag has an address, the card form. A bag left 15 minutes without a change is cleared, and the page says so |
+| `GET /bag/quote` | JSON bounds for the card token: `merchant_id`, `checkout_session_id`, `amount_minor`, `currency` and `expires_at` (four minutes ahead). `409 not_ready` for an empty bag or one without an address |
 | `POST /bag` | Form `product_id`, `key`: one more of a goods product. 303 to `/bag` |
 | `POST /bag/remove` | Form `product_id`, `key`: drops that product's line. 303 to `/bag` |
+| `POST /bag/address` | Form `name`, `line_one`, `line_two`, `city`, `state`, `postal_code`, `country`, `key`: the bag's address, checked as on the API. 303 to `/bag`; a bad field shows the bag again with a 400, a sentence and the typed values |
 | `POST /bag/pay` | Form `token`, `key`: the same payment step as the complete API route. Approved: 303 to the order. Declined or refused: the bag again with a sentence, still open for another card |
 
 Every `POST` carries a hidden `key`, made at each render, and runs once per key (ADR 0021). A test checks that the Bag page's card inputs have no name and that its POST routes refuse card fields (acceptance P3). `http.CrossOriginProtection` refuses a cross-site `POST` with 403, and the cookie's `SameSite=Strict` keeps it off cross-site requests. Any form field outside the route's own is a 400, so no shop route takes a card field.

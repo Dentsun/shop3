@@ -52,10 +52,10 @@ var notices = map[string]string{ //nolint:gosec // plain sentences keyed by outc
 // the request minted, so a replay sets the same cookie; Notice is a code of notices; Message is an input error's own
 // sentence, in a 400 that is never stored.
 type outcome struct {
-	To      string `json:"to,omitempty"`
-	Page    string `json:"page,omitempty"`
-	Notice  string `json:"notice,omitempty"`
-	Message string `json:"message,omitempty"`
+	To      string            `json:"to,omitempty"`
+	Page    string            `json:"page,omitempty"`
+	Notice  string            `json:"notice,omitempty"`
+	Message string            `json:"message,omitempty"`
 	typed   *checkout.Address // the address form's values to show again; never stored
 }
 

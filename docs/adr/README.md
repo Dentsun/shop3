@@ -41,6 +41,7 @@ Some ADRs name working files that are not in this repository: the design spec, `
 - 0034 The `network-sim` adapter is the existing HTTP client, and the contract suite gets a live mode
 - 0043 The acquirer contract copy is re-synced with Drizzle and Pour's (amends 0014)
 - 0048 A busy pool answers 503 `busy`
+- 0050 A buyer and a shipping address on the checkout session; goods wait for an address
 
 ## Chain and contracts
 
