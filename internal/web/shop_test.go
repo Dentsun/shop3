@@ -17,6 +17,7 @@ func TestShopPage_GoodsGridSortAndCount(t *testing.T) {
 	assertFrame(t, body)
 	assertContains(t, body,
 		`<a aria-current="page" href="/shop?kind=goods&amp;sort=name" hx-get="/shop?kind=goods&amp;sort=name" hx-push-url="true" hx-select="#page" hx-swap="outerHTML" hx-target="#page">Goods</a>`,
+		`<h1 class="title">Goods</h1>`,
 		`<summary aria-label="Sort">`,
 		`hx-get="/shop?kind=goods&amp;sort=low" hx-push-url="true" hx-select="#shop" hx-swap="outerHTML" hx-target="#shop"`,
 		`hx-get="/shop?kind=goods&amp;sort=high"`,
@@ -44,7 +45,7 @@ func TestShopPage_GoodsGridSortAndCount(t *testing.T) {
 
 func TestShopPage_NFTsSquarePixelPicturesInUSDC(t *testing.T) {
 	_, body := get(t, newHandler(), "/shop?kind=nfts&show=10")
-	assertContains(t, body, `<a aria-current="page" href="/shop?kind=nfts&amp;sort=name"`, `<div class="art-nft"><img class="pixel" src="/static/products/cat-01.png" alt="Pixel Cat #1"></div>`, "0.50 USDC", "5.00 USDC", "<span>10 items.</span>")
+	assertContains(t, body, `<h1 class="title">NFTs</h1>`, `<a aria-current="page" href="/shop?kind=nfts&amp;sort=name"`, `<div class="art-nft"><img class="pixel" src="/static/products/cat-01.png" alt="Pixel Cat #1"></div>`, "0.50 USDC", "5.00 USDC", "<span>10 items.</span>")
 	if strings.Index(body, "Cat #9<") > strings.Index(body, "Cat #10<") {
 		t.Error("names with numbers sort as text: #10 before #9")
 	}

@@ -145,9 +145,12 @@ func leadingDigits(s string) string {
 	return s[:i]
 }
 
-func shopTitle(kind string) string {
+// kindHeading names the kind on show, as the grid's heading and in its title.
+func kindHeading(kind string) string {
 	if kind == kindNFTs {
-		return "NFTs · Shop3"
+		return "NFTs"
 	}
-	return "Goods · Shop3"
+	return "Goods"
 }
+
+func shopTitle(kind string) string { return kindHeading(kind) + " · Shop3" }
