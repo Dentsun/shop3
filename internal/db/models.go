@@ -6,6 +6,8 @@ package db
 
 import (
 	"time"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type CheckoutSession struct {
@@ -64,24 +66,28 @@ type MockToken struct {
 }
 
 type Order struct {
-	ID                string
-	Kind              string
-	CheckoutSessionID *string
-	Items             []byte
-	TotalMinor        *int64
-	Status            string
-	LifecycleID       *string
-	ApprovalCode      *string
-	CaptureID         *string
-	ShippedAt         *time.Time
-	CreatedAt         time.Time
-	UpdatedAt         time.Time
-	TotalBase         *int64
-	DeliverTo         *string
-	TokenID           *int64
-	AcquirerFailures  int32
-	Buyer             []byte
-	ShipTo            []byte
+	ID                  string
+	Kind                string
+	CheckoutSessionID   *string
+	Items               []byte
+	TotalMinor          *int64
+	Status              string
+	LifecycleID         *string
+	ApprovalCode        *string
+	CaptureID           *string
+	ShippedAt           *time.Time
+	CreatedAt           time.Time
+	UpdatedAt           time.Time
+	TotalBase           *int64
+	DeliverTo           *string
+	TokenID             *int64
+	AcquirerFailures    int32
+	Buyer               []byte
+	ShipTo              []byte
+	CaptureBusinessDate pgtype.Date
+	PayoutDate          pgtype.Date
+	PayoutMinor         *int64
+	PayoutTx            *string
 }
 
 type PageSession struct {

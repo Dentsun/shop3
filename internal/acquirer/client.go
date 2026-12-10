@@ -149,7 +149,7 @@ func (c *HTTPClient) call(ctx context.Context, operation, key string, body, out 
 	var refusal struct {
 		Error string `json:"error"`
 	}
-	if resp.StatusCode >=http.StatusInternalServerError || json.Unmarshal(raw, &refusal) != nil || refusal.Error == "" ||
+	if resp.StatusCode >= http.StatusInternalServerError || json.Unmarshal(raw, &refusal) != nil || refusal.Error == "" ||
 		refusal.Error == CodeUnavailable || refusal.Error == CodeRateLimited {
 		return unavailable()
 	}

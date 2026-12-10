@@ -178,3 +178,46 @@ func TestPageSessions_Integration_DownThenUpAgain(t *testing.T) {
 		t.Fatalf("an unknown checkout session: want SQLSTATE 23503, got %v", err)
 	}
 }
+
+// A settled order carries its payout; Down turns a settled order back into a shipped one, and Up widens the check again.
+func TestSettledOrders_Integration_NeedAPayoutAndSurviveDownThenUp(t *testing.T) {
+	ctx := context.Background()
+	pool := dbtest.New(t)
+	id := "ord_" + strings.Repeat("c", 32)
+	const insert = `insert into orders (id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, created_at, updated_at)
+		values ($1, 'goods', 'cs_1', '[]', 3500, $2, '202612050000042', now(), now())`
+	if _, err := pool.Exec(ctx, insert, id, "settled"); err == nil {
+		t.Fatal("a settled order without a payout was accepted")
+	} else {
+		var pgErr *pgconn.PgError
+		if !errors.As(err, &pgErr) || pgErr.Code != "23514" {
+			t.Fatalf("want SQLSTATE 23514, got %v", err)
+		}
+	}
+	if _, err := pool.Exec(ctx, insert, id, "shipped"); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(ctx, `update orders set status = 'settled', payout_date = '2026-12-05', payout_minor = 9770, payout_tx = '0x'||repeat('a', 64)`); err != nil {
+		t.Fatalf("settle: %v", err)
+	}
+	if _, err := pool.Exec(ctx, `update orders set payout_tx = 'not a hash'`); err == nil {
+		t.Fatal("a malformed transfer hash was accepted")
+	}
+
+	sqlDB := stdlib.OpenDBFromPool(pool)
+	t.Cleanup(func() { _ = sqlDB.Close() })
+	p, err := goose.NewProvider(goose.DialectPostgres, sqlDB, migrations.FS)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := p.DownTo(ctx, 12); err != nil {
+		t.Fatalf("down to 12 with a settled order: %v", err)
+	}
+	var status string
+	if err := pool.QueryRow(ctx, `select status from orders`).Scan(&status); err != nil || status != "shipped" {
+		t.Fatalf("after Down: status %q, err %v; want shipped", status, err)
+	}
+	if err := migrations.Up(ctx, pool); err != nil {
+		t.Fatalf("up again: %v", err)
+	}
+}
