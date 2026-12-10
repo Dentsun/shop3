@@ -5,7 +5,7 @@ A small online shop that sells goods for cards and NFTs for stablecoins, built s
 ## Language
 
 **Order**:
-The record of one completed purchase, created when a checkout session is paid. It moves through states such as paid, shipped and refunded.
+The record of one completed purchase, created when a checkout session is paid. It moves through states such as paid, shipped, settled and refunded.
 _Avoid_: Purchase, transaction
 
 **Checkout session**:
@@ -19,6 +19,10 @@ _Avoid_: Payment processor, gateway
 **Refund**:
 Giving a buyer their money back after the order has shipped.
 _Avoid_: Chargeback, return
+
+**Payout**:
+The acquirer's transfer of a day's card money to the shop's wallet. When a payout is confirmed, the orders it covers become settled, and the order page shows the payout's date, amount and transfer hash. The amount is the whole day's payout, not one order's share.
+_Avoid_: Settlement (that is the acquirer's step with the card issuer)
 
 **Reversal**:
 Cancelling a card approval before the money has been collected, so the buyer is never charged. Used instead of a refund when the order has not shipped.

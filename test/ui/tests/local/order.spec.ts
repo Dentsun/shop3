@@ -15,6 +15,7 @@ test.describe('ui: order page shows its status and keeps polling while it can mo
     await expect(page.locator('.steps')).toContainText('Shipping soon');
     await expect(page.locator('.lines')).toContainText('Black Tee (M) × 2');
     await expect(page.locator('.lines .sum')).toContainText('$70.00');
+    await expect(page.locator('.ship-to')).toContainText('1 Main St');
     await expect(page.locator('#live')).toHaveAttribute('hx-trigger', 'every 2s');
     await page.evaluate(() => { (window as any).stayedOnPage = true; });
 

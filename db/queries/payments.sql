@@ -58,7 +58,7 @@ set mint_attempts = mint_attempts + 1,
     status = case when mint_attempts + 1 >= @cap::integer then 'mint_failed' else status end,
     updated_at = @now
 where id = @id and status = 'settled'
-returning status;
+returning status, mint_attempts;
 
 -- name: DeliverX402Payment :execrows
 update payments set status = 'delivered', mint_tx = @mint_tx, updated_at = @now

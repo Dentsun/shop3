@@ -1,12 +1,12 @@
 import { test, expect, Page } from '@playwright/test';
 import { randomBytes } from 'node:crypto';
-import { addToBag, payWith, watchForCard } from '../support';
+import { addToBag, fillAddress, payWith, watchForCard } from '../support';
 import { ctl, expiryForForm, parseCloseDay, parseFields, recordsOf, writeSecretFile } from './drizzle';
 
 // The cross-app purchase journey: a person signs up at Drizzle, gets a card, buys from Shop3 with it, and the purchase
-// shows on Drizzle's dashboard as a hold and then, after close-day, as a cleared and settled posting. Neither repo's own
-// suite can show this: each one fakes the other side. Run it against a Drizzle stack (services, chain) and a Shop3 with
-// SHOP3_ACQUIRER=network-sim; see "Tests and tools" in the root README.md.
+// shows on Drizzle's dashboard as a hold and then, after close-day, as a cleared and settled posting, and the shop's order ends settled with the
+// acquirer's payout. Neither repo's own suite can show this: each one fakes the other side. Run it against a Drizzle stack (services, chain) and a Shop3 with
+// SHOP3_ACQUIRER=network-sim; see "Tests and tools" in docs/development.md.
 
 const dashboardURL = (process.env.DRIZZLE_DASHBOARD_URL ?? 'http://localhost:8092').replace(/\/$/, '');
 // The browser-facing base of network-sim, where the shop's Bag page posts its card to be tokenized and where the clearing
@@ -110,6 +110,7 @@ test.describe('cross-app: Drizzle card, Shop3 bag, Drizzle hold and settlement',
       await expect(page.locator('.bag-line')).toContainText('Black Tee (L)');
       total = (await page.locator('.bag-sum .sum span').last().innerText()).trim();
       expect(total).toMatch(/^\$\d+\.\d\d$/);
+      await fillAddress(page);
 
       // The issuer can answer 14 (unknown card) until it has seen the new card and its money, which takes a moment: the
       // bag survives a decline, so try again from the same page for a minute.
@@ -131,11 +132,12 @@ test.describe('cross-app: Drizzle card, Shop3 bag, Drizzle hold and settlement',
       shop.seen = true;
     });
 
-    await test.step('5. the order page shows the payment approved', async () => {
+    await test.step('5. the order page shows the payment approved and where it ships', async () => {
       await expect(page).toHaveURL(/\/orders\/ord_[0-9a-f]{32}$/);
       orderId = new URL(page.url()).pathname.split('/').pop()!;
       await expect(page.locator('.steps')).toContainText('Paid');
       await expect(page.locator('.lines .sum')).toContainText(total);
+      await expect(page.locator('.ship-to')).toContainText('Springfield, IL 62701');
     });
 
     await test.step('6. the dashboard shows the hold on the card account', async () => {
@@ -180,6 +182,20 @@ test.describe('cross-app: Drizzle card, Shop3 bag, Drizzle hold and settlement',
       await dash.waitForTimeout(5_000); // two dashboard polls: a late second posting would show by now
       await expect(purchases()).toHaveCount(1);
       expect(orderId, 'the order this run paid').toMatch(/^ord_/);
+    });
+
+    await test.step('9. the acquirer pays the shop out, and the order settles with the payout on its page', async () => {
+      // network-sim pays a closed day once its net is ten blocks deep, then the payout itself must be ten blocks deep
+      // (Anvil makes a block a second), and the shop's reconciler polls every 5 seconds. A settled page does not refresh
+      // itself, so it is reloaded until it shows the payout.
+      await expect(async () => {
+        await page.goto(`/orders/${orderId}`);
+        await expect(page.locator('.steps')).toContainText('Paid out', { timeout: 2_000 });
+      }, 'the order page reads "Paid out" after the day closes').toPass({ timeout: 180_000, intervals: [3_000] });
+      // The amount is the whole day's payout, which other runs on this stack share, so only its shape is checked; the date is the
+      // business date close-day closed and the order was captured on.
+      await expect(page.locator('.payout p')).toHaveText(new RegExp(`^Paid out \\$\\d+\\.\\d\\d on ${firstDay}$`));
+      await expect(page.locator('.payout code')).toHaveText(/^0x[0-9a-f]{64}$/);
     });
 
     await dashContext.close();

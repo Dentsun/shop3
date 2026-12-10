@@ -1,6 +1,6 @@
 # Architecture decisions
 
-Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Two are partly superseded, and each says which parts: 0006 by 0046 (its trigger) and 0029 by 0036 and 0037. Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo.
+Read this index first, then open only the ADRs your task depends on. Every ADR here is accepted. Six are partly superseded, and each says which parts: 0006 by 0046 (its trigger), 0029 by 0036 and 0037, 0016, 0019 and 0024 by 0049 (the `stamp-NN` slug and the catalog's contents), and 0013 by 0050 (buyer and address are taken, not ignored). Numbers are local to this repo: drizzle-and-pour and allowance have their own ADRs with the same numbers and different meanings, so cite as "shop3 ADR 0010" outside this repo.
 
 Some ADRs name working files that are not in this repository: the design spec, `docs/plan.md`, `docs/deps.md`, `docs/environment.md`, `docs/decisions-pending.md` and `CLAUDE.md`. They are local files (ADRs 0002 and 0003), and each ADR stands without them.
 
@@ -16,6 +16,7 @@ Some ADRs name working files that are not in this repository: the design spec, `
 - 0046 CI runs a fast job on pull requests into `dev` (supersedes the trigger of 0006)
 - 0027 Search before writing a helper, and mark generated code
 - 0035 Agent loop speed: Docker once per stream, no minor-only fix cycles, opt-in task briefs (drizzle ADR 0068)
+- 0054 The README is a product page; the reference material lives in `docs/reference.md` and `docs/development.md`
 
 ## Build, services and contracts
 
@@ -36,11 +37,13 @@ Some ADRs name working files that are not in this repository: the design spec, `
 - 0021 Idempotency keys
 - 0022 Checkout session storage and expiry
 - 0023 Complete, the payment intent and the reconciler
-- 0048 A busy pool answers 503 `busy`
 - 0030 The `network-sim` adapter's done-when, and capped reconciler retries
 - 0032 Refunds: the refunding intent, one money call, and how retries are counted
 - 0034 The `network-sim` adapter is the existing HTTP client, and the contract suite gets a live mode
 - 0043 The acquirer contract copy is re-synced with Drizzle and Pour's (amends 0014)
+- 0048 A busy pool answers 503 `busy`
+- 0050 A buyer and a shipping address on the checkout session; goods wait for an address (amends 0013)
+- 0051 Merchant payouts: a shipped order is settled once the acquirer's payout for its capture is confirmed
 
 ## Chain and contracts
 
@@ -56,6 +59,9 @@ Some ADRs name working files that are not in this repository: the design spec, `
 
 - 0029 The page: templ and htmx, bare bones, polling every 2 seconds (partly superseded by 0036 and 0037)
 - 0036 The shared design system and the new front end (supersedes the front-page parts of 0029)
+- 0049 The catalog and its product pictures come from one product sheet (replaces the catalog of 0019 and the `stamp-NN` slug of 0016 and 0024)
+- 0052 The design refresh: flat shop theme, one control height, solid and outlined buttons; the front page keeps its art (amends 0036)
+- 0053 The front page lists recent orders anonymously: no order ID, no link
 
 ## Bag and browser payment
 

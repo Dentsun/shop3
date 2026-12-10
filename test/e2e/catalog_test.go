@@ -57,13 +57,13 @@ func listProducts(t *testing.T, query string) []product {
 }
 
 func TestE2E_CatalogIsSeededAndSearchable(t *testing.T) {
-	if got := len(listProducts(t, "")); got != 30 {
-		t.Fatalf("%d products, want 30", got)
+	if got := len(listProducts(t, "")); got != 65 {
+		t.Fatalf("%d products, want 65", got)
 	}
 
 	nfts := listProducts(t, "?kind=nft")
-	if len(nfts) != 10 {
-		t.Fatalf("%d NFTs, want 10", len(nfts))
+	if len(nfts) != 32 {
+		t.Fatalf("%d NFTs, want 32", len(nfts))
 	}
 	for _, p := range nfts {
 		if p.PriceBase == nil || p.PriceMinor != nil || p.Currency != "usdc" {

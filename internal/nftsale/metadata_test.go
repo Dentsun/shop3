@@ -28,13 +28,27 @@ func (c catalogMap) Get(_ context.Context, id string) (catalog.Product, error) {
 }
 
 func metadataService(chain nftsale.Chain, products catalogMap) *nftsale.Service {
-	return nftsale.NewService(nil, clock.NewFake(time.Unix(1_800_000_000, 0)), chain, products, nftsale.Config{})
+	return nftsale.NewService(nil, clock.NewFake(time.Unix(1_800_000_000, 0)), chain, products, nftsale.Config{PublicURL: "https://shop.test"})
 }
 
-func TestMetadata_DrawsTheStampFromTheChainsProduct(t *testing.T) {
+func TestMetadata_ImageIsTheCatsPictureOnTheShop(t *testing.T) {
 	chain := chaintest.New()
 	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 7)
-	svc := metadataService(chain, catalogMap{"stamp-07": {ID: "stamp-07", Name: `Seven <b>"&"</b>`, Description: "Lucky."}})
+	svc := metadataService(chain, catalogMap{"cat-07": {ID: "cat-07", Name: "Plumed Knight Cat", Description: "Lucky.", Image: "/static/products/cat-07.png"}})
+	m, err := svc.Metadata(context.Background(), token.String())
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := nftsale.Metadata{Name: "Plumed Knight Cat", Description: "Lucky.", Image: "https://shop.test/static/products/cat-07.png"}
+	if m != want {
+		t.Fatalf("got %+v, want %+v", m, want)
+	}
+}
+
+func TestMetadata_ProductWithoutAPicture_DrawsOneWithTheEscapedName(t *testing.T) {
+	chain := chaintest.New()
+	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 7)
+	svc := metadataService(chain, catalogMap{"cat-07": {ID: "cat-07", Name: `Seven <b>"&"</b>`, Description: "Lucky."}})
 	m, err := svc.Metadata(context.Background(), token.String())
 	if err != nil {
 		t.Fatal(err)
@@ -56,7 +70,7 @@ func TestMetadata_FallsBackWhenTheCatalogNoLongerListsTheProduct(t *testing.T) {
 	chain := chaintest.New()
 	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 3)
 	m, err := metadataService(chain, catalogMap{}).Metadata(context.Background(), token.String())
-	if err != nil || m.Name != "Receipt stamp 03" {
+	if err != nil || m.Name != "Cat 03" {
 		t.Fatalf("got %+v, %v", m, err)
 	}
 }
@@ -73,7 +87,7 @@ func TestMetadata_UnknownOrMalformedTokensAreNoSuchToken(t *testing.T) {
 func TestMetadata_RepeatRequest_NoSecondRPCCall(t *testing.T) {
 	chain := chaintest.New()
 	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 7)
-	svc := metadataService(chain, catalogMap{"stamp-07": {ID: "stamp-07", Name: "Seven"}})
+	svc := metadataService(chain, catalogMap{"cat-07": {ID: "cat-07", Name: "Seven"}})
 	first, err := svc.Metadata(context.Background(), token.String())
 	if err != nil {
 		t.Fatal(err)
@@ -90,12 +104,12 @@ func TestMetadata_RepeatRequest_NoSecondRPCCall(t *testing.T) {
 func TestMetadata_CachesOnlyTheProduct_CatalogNameStaysLive(t *testing.T) {
 	chain := chaintest.New()
 	token := chain.MarkMinted([32]byte{1}, common.Address{1}, 7)
-	products := catalogMap{"stamp-07": {ID: "stamp-07", Name: "Seven"}}
+	products := catalogMap{"cat-07": {ID: "cat-07", Name: "Seven"}}
 	svc := metadataService(chain, products)
 	if _, err := svc.Metadata(context.Background(), token.String()); err != nil {
 		t.Fatal(err)
 	}
-	products["stamp-07"] = catalog.Product{ID: "stamp-07", Name: "Lucky Seven"}
+	products["cat-07"] = catalog.Product{ID: "cat-07", Name: "Lucky Seven"}
 	m, err := svc.Metadata(context.Background(), token.String())
 	if err != nil || m.Name != "Lucky Seven" {
 		t.Fatalf("got %+v, %v", m, err)
@@ -113,7 +127,7 @@ func TestMetadata_UnmintedToken_NotCached(t *testing.T) {
 		t.Fatalf("token %s", token)
 	}
 	m, err := svc.Metadata(context.Background(), "1")
-	if err != nil || m.Name != "Receipt stamp 03" {
+	if err != nil || m.Name != "Cat 03" {
 		t.Fatalf("minted after a miss: got %+v, %v", m, err)
 	}
 	if n := chain.ProductOfCalls(); n != 2 {
@@ -164,7 +178,7 @@ func TestMetadata_ConcurrentRequests(t *testing.T) {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
-			if m, err := svc.Metadata(context.Background(), token.String()); err != nil || m.Name != "Receipt stamp 07" {
+			if m, err := svc.Metadata(context.Background(), token.String()); err != nil || m.Name != "Cat 07" {
 				t.Errorf("got %+v, %v", m, err)
 			}
 		}()

@@ -50,8 +50,11 @@ func connectBuyer(t *testing.T) (*buyer.Client, context.Context) {
 func TestB2_TestCardPaysADecliningCardIsRefusedAndRepeatsMakeOneOrder(t *testing.T) {
 	c, ctx := connectBuyer(t)
 	s, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: "tee-black-m", Quantity: 1})
-	if err != nil || s.Status != "ready_for_payment" {
-		t.Fatalf("%+v %v", s, err)
+	if err != nil || s.Status != "not_ready_for_payment" {
+		t.Fatalf("a goods session without an address: %+v %v", s, err)
+	}
+	if s, err = c.ShipTo(ctx, s.ID, uuid.NewString(), buyer.SampleAddress); err != nil || s.Status != "ready_for_payment" {
+		t.Fatalf("after the address: %+v %v", s, err)
 	}
 
 	badToken, err := c.Tokenize(ctx, s, cardDeclined)
@@ -136,17 +139,17 @@ func TestB3_PlainX402WalletBuysAnNFTWithNoGateway(t *testing.T) {
 		t.Skip("an external token may not allow open mint")
 	}
 	c, ctx := connectBuyer(t)
-	stamps, err := c.Search(ctx, buyer.SearchArgs{Query: "stamp", Kind: "nft"})
-	if err != nil || len(stamps) < 2 {
-		t.Fatalf("%d stamps: %v", len(stamps), err)
+	cats, err := c.Search(ctx, buyer.SearchArgs{Query: "cat", Kind: "nft"})
+	if err != nil || len(cats) < 2 {
+		t.Fatalf("%d cats: %v", len(cats), err)
 	}
 	// The same payment for a differently priced NFT fails the value check (402), so the 409 needs an equal price.
-	wanted := stamps[0]
-	i := slices.IndexFunc(stamps[1:], func(p buyer.Product) bool { return *p.PriceBase == *wanted.PriceBase }) + 1
+	wanted := cats[0]
+	i := slices.IndexFunc(cats[1:], func(p buyer.Product) bool { return *p.PriceBase == *wanted.PriceBase }) + 1
 	if i == 0 {
 		t.Fatal("no second NFT at the first one's price")
 	}
-	other := stamps[i]
+	other := cats[i]
 
 	unpaid, err := c.Purchase(ctx, wanted.ID, "", "")
 	if err != nil || unpaid.Status != http.StatusPaymentRequired || unpaid.Header.Get("PAYMENT-REQUIRED") == "" {
@@ -220,6 +223,9 @@ func TestB1_SampleBuyerSearchesAndCreatesACheckoutThatReadsBackOverREST(t *testi
 		t.Fatalf("%d tees: %v", len(tees), err)
 	}
 	created, err := c.CreateCheckout(ctx, uuid.NewString(), buyer.Item{ProductID: "tee-black-m", Quantity: 2})
+	if err == nil {
+		created, err = c.ShipTo(ctx, created.ID, uuid.NewString(), buyer.SampleAddress)
+	}
 	if total, terr := created.Total(); err != nil || terr != nil || created.Status != "ready_for_payment" || total != 7000 {
 		t.Fatalf("%+v %v %v", created, err, terr)
 	}

@@ -2,7 +2,6 @@ package web
 
 import (
 	"slices"
-	"strconv"
 	"strings"
 	"unicode"
 
@@ -14,40 +13,28 @@ import (
 
 // productRow is one product as the pages show it.
 type productRow struct {
-	ID, Name, Category, Description, Price string
-	Sizes                                  []string
-	NFT                                    bool
-	Stamp                                  int // 1 to 10: the stamp colour of an NFT until real art exists
+	ID, Name, Category, Description, Price, Image string
+	Sizes                                         []string
+	NFT                                           bool
 }
 
-// Label is the text in a product's placeholder tile.
+// Label is the category as the product page's eyebrow prints it.
 func (p productRow) Label() string { return strings.ToUpper(strings.ReplaceAll(p.Category, "-", " ")) }
 
-// productRows turns catalog products into rows. NFT stamp colours follow ID order, so a product keeps its colour
-// whatever the page's sort.
+// productRows turns catalog products into rows.
 func productRows(ps []catalog.Product) []productRow {
-	var nftIDs []string
-	for _, p := range ps {
-		if p.Kind == catalog.KindNFT {
-			nftIDs = append(nftIDs, p.ID)
-		}
-	}
-	slices.Sort(nftIDs)
 	rows := make([]productRow, len(ps))
 	for i, p := range ps {
-		rows[i] = productRow{ID: p.ID, Name: p.Name, Category: p.Category, Description: p.Description, Price: total(p.PriceMinor, p.PriceBase), Sizes: p.Sizes, NFT: p.Kind == catalog.KindNFT}
-		if rows[i].NFT {
-			n, _ := slices.BinarySearch(nftIDs, p.ID)
-			rows[i].Stamp = n%10 + 1
-		}
+		rows[i] = productRow{ID: p.ID, Name: p.Name, Category: p.Category, Description: p.Description, Price: total(p.PriceMinor, p.PriceBase), Image: p.Image, Sizes: p.Sizes, NFT: p.Kind == catalog.KindNFT}
 	}
 	return rows
 }
 
-// orderRow is one line of the recent-orders table. It holds only what the page may show: no payer, delivery or card data.
+// orderRow is one line of the recent-orders table. It holds only what the page may show: no order ID (its page shows the address),
+// payer, delivery or card data.
 type orderRow struct {
-	ID, Kind, Total, Created string
-	Status                   status
+	Kind, Total, Created string
+	Status               status
 }
 
 // status is an order status as the pages print it: a plain word, toned only when it is an exception.
@@ -138,7 +125,7 @@ func newHomePage(ps []catalog.Product, orders []db.ListRecentOrdersRow) homePage
 	words = append(words, "PAID BY CARD", "PAID IN USDC")
 	h.Ticker = strings.Repeat(strings.Join(words, " / ")+" / ", 9)
 	for i, o := range orders {
-		h.Orders[i] = orderRow{ID: o.ID, Kind: o.Kind, Status: orderStatus(o.Status), Total: total(o.TotalMinor, o.TotalBase), Created: o.CreatedAt.UTC().Format("2006-01-02 15:04:05")}
+		h.Orders[i] = orderRow{Kind: o.Kind, Status: orderStatus(o.Status), Total: total(o.TotalMinor, o.TotalBase), Created: o.CreatedAt.UTC().Format("2006-01-02 15:04:05")}
 	}
 	return h
 }
@@ -154,7 +141,7 @@ func categories(ps []catalog.Product) []string {
 	return slices.Compact(out)
 }
 
-// categoryList writes categories as a sentence: "Caps, hoodies, socks and tees".
+// categoryList writes categories as a sentence: "Beanies, caps, hoodies and tees".
 func categoryList(ps []catalog.Product) string {
 	cs := categories(ps)
 	for i := range cs {
@@ -179,5 +166,3 @@ func swap(href, target string, current bool) templ.Attributes {
 	}
 	return a
 }
-
-func stampClass(n int) string { return "stamp-" + strconv.Itoa(n) }

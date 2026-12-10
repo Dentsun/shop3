@@ -12,6 +12,7 @@ import (
 	"fmt"
 	"log/slog"
 	"regexp"
+	"sync"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -33,6 +34,7 @@ const (
 
 	statusPaid          = "paid"
 	statusShipped       = "shipped"
+	statusSettled       = "settled"
 	statusRefunding     = "refunding"
 	statusRefunded      = "refunded"
 	statusCaptureFailed = "capture_failed"
@@ -40,6 +42,10 @@ const (
 
 	// maxAcquirerFailures is how many failed reconciler attempts a capture or refund step gets (ADR 0030).
 	maxAcquirerFailures = 10
+
+	// A payout poll looks at windows of the contract's 31 days, and at most this many of them (ADR 0051).
+	payoutWindowDays = 31
+	maxPayoutWindows = 4
 
 	paymentPending  = "pending"
 	paymentApproved = "approved"
@@ -60,6 +66,7 @@ var (
 	ErrBusy = errors.New("shop busy")
 
 	orderIDPattern = regexp.MustCompile(`^ord_[0-9a-f]{32}$`)
+	txHashPattern  = regexp.MustCompile(`^0x[0-9a-f]{64}$`) // the contract's tx_hash, and the orders table's payout_tx check
 )
 
 // ValidOrderID reports whether id has the shape of an order ID.
@@ -84,6 +91,8 @@ type Service struct {
 	gate     *Gate
 	cfg      Config
 	fpKey    []byte
+
+	noPayoutRoute sync.Once // logs once that the acquirer has no payout route
 }
 
 // NewService returns a Service. Its gate lets in half the pool's connections' worth of payment units.
@@ -135,6 +144,7 @@ type Order struct {
 type NFTItem struct {
 	ProductID      string `json:"product_id"`
 	Name           string `json:"name"`
+	Image          string `json:"image,omitempty"` // the picture path on the shop, empty on lines written before pictures
 	Quantity       int    `json:"quantity"`
 	UnitAmountBase int64  `json:"unit_amount_base"` // USDC base units
 }
@@ -306,11 +316,19 @@ func (s *Service) approve(ctx context.Context, tx pgx.Tx, sess checkout.Session,
 	if err != nil {
 		return Result{}, err
 	}
+	buyer, err := jsonOrNull(sess.Buyer)
+	if err != nil {
+		return Result{}, err
+	}
+	shipTo, err := jsonOrNull(sess.ShipTo)
+	if err != nil {
+		return Result{}, err
+	}
 	now := s.clock.Now()
 	q := db.New(tx)
 	if err := q.InsertOrder(ctx, db.InsertOrderParams{
 		ID: orderID, Kind: kindGoods, CheckoutSessionID: sess.ID, Items: items, TotalMinor: sess.TotalMinor,
-		LifecycleID: &res.LifecycleID, ApprovalCode: &res.ApprovalCode, Now: now,
+		LifecycleID: &res.LifecycleID, ApprovalCode: &res.ApprovalCode, Buyer: buyer, ShipTo: shipTo, Now: now,
 	}); err != nil {
 		return Result{}, fmt.Errorf("insert order: %w", err)
 	}
@@ -388,7 +406,7 @@ func (s *Service) withChainTxs(ctx context.Context, q db.DBTX, o Order, err erro
 
 // Ship takes the money for a paid goods order and marks it shipped. tx is the caller's transaction and the caller
 // holds a slot at the gate. The order row is locked first, so two ships of one order run one after the other; the
-// capture is keyed by the order ID, so even a repeat after a crash captures once. A shipped order comes back
+// capture is keyed by the order ID, so even a repeat after a crash captures once. A shipped or settled order comes back
 // unchanged; an NFT order, or a goods order in any other state, is ErrWrongState.
 func (s *Service) Ship(ctx context.Context, tx pgx.Tx, id string) (Order, error) {
 	if !ValidOrderID(id) {
@@ -402,7 +420,7 @@ func (s *Service) Ship(ctx context.Context, tx pgx.Tx, id string) (Order, error)
 		return Order{}, err
 	case cur.Kind != kindGoods:
 		return Order{}, ErrWrongState
-	case cur.Status == statusShipped:
+	case cur.Status == statusShipped || cur.Status == statusSettled:
 		return cur, nil
 	case cur.Status != statusPaid:
 		return Order{}, ErrWrongState
@@ -414,14 +432,14 @@ func (s *Service) Ship(ctx context.Context, tx pgx.Tx, id string) (Order, error)
 		return Order{}, stepError("capture", cur.ID, err)
 	}
 	now := s.clock.Now()
-	if err := q.MarkOrderShipped(ctx, db.MarkOrderShippedParams{ID: cur.ID, CaptureID: &capture.CaptureID, Now: &now}); err != nil {
+	if err := q.MarkOrderShipped(ctx, db.MarkOrderShippedParams{ID: cur.ID, CaptureID: &capture.CaptureID, CaptureBusinessDate: dateOrNil(capture.BusinessDate), Now: &now}); err != nil {
 		return Order{}, fmt.Errorf("mark order %s shipped: %w", cur.ID, err)
 	}
 	cur.Status, cur.CaptureID, cur.ShippedAt = statusShipped, capture.CaptureID, &now
 	return cur, nil
 }
 
-// Refund gives the money back for a paid or shipped goods order. tx is the idempotency claim's transaction and the
+// Refund gives the money back for a paid, shipped or settled goods order. tx is the idempotency claim's transaction and the
 // caller holds a slot at the gate.
 //
 // The intent comes first: the order moves to refunding on its own connection, so the move survives a 503, an error
@@ -538,6 +556,14 @@ func fromRow(row db.Order, err error) (Order, error) {
 	return o, nil
 }
 
+// jsonOrNull encodes v, or gives nil (SQL null, not JSON null) when v is a nil pointer.
+func jsonOrNull[T any](v *T) ([]byte, error) {
+	if v == nil {
+		return nil, nil
+	}
+	return json.Marshal(v)
+}
+
 func deref(s *string) string {
 	if s == nil {
 		return ""
@@ -550,4 +576,13 @@ func derefInt(n *int64) int64 {
 		return 0
 	}
 	return *n
+}
+
+// dateOrNil is a business date the acquirer sent, or nil when it is not a YYYY-MM-DD date, so a stray value never fails
+// the step that has just taken the money.
+func dateOrNil(s string) *string {
+	if _, err := time.Parse(time.DateOnly, s); err != nil {
+		return nil
+	}
+	return &s
 }

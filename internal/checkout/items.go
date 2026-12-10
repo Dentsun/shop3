@@ -28,13 +28,14 @@ type InputError struct {
 
 func (e *InputError) Error() string { return e.Message }
 
-// Item is a priced line. Name and unit price are copied from the catalog when the session is written and never
-// read back from it, so a later catalog change does not alter the session (P5).
+// Item is a priced line. Name, picture and unit price are copied from the catalog when the session is written and
+// never read back from it, so a later catalog change does not alter the session (P5).
 type Item struct {
 	ID         string `json:"id"`
 	ProductID  string `json:"product_id"`
 	Name       string `json:"name"`
-	UnitAmount int64  `json:"unit_amount"` // USD cents
+	Image      string `json:"image,omitempty"` // the picture path on the shop, empty on lines written before pictures
+	UnitAmount int64  `json:"unit_amount"`     // USD cents
 	Quantity   int    `json:"quantity"`
 }
 
@@ -82,7 +83,7 @@ func price(ctx context.Context, lookup lookupFunc, in []ItemInput) (items []Item
 			continue
 		}
 		items = append(items, Item{
-			ID: fmt.Sprintf("li_%d", i+1), ProductID: p.ID, Name: p.Name, UnitAmount: *p.PriceMinor, Quantity: it.Quantity,
+			ID: fmt.Sprintf("li_%d", i+1), ProductID: p.ID, Name: p.Name, Image: p.Image, UnitAmount: *p.PriceMinor, Quantity: it.Quantity,
 		})
 		total += *p.PriceMinor * int64(it.Quantity)
 	}

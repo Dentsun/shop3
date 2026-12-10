@@ -7,6 +7,18 @@ export async function addToBag(page: Page, productId: string): Promise<void> {
   await expect(page).toHaveURL(/\/bag$/);
 }
 
+/** A made-up address, in the field names of the Bag form and of ACP's fulfillment address. */
+export const shipTo = { name: 'Ada Lovelace', line_one: '1 Main St', city: 'Springfield', state: 'IL', postal_code: '62701', country: 'US' };
+
+/** Fills the Bag page's address form and saves it; the card form shows once the bag has an address. */
+export async function fillAddress(page: Page): Promise<void> {
+  const form = page.locator('form[action="/bag/address"]');
+  for (const [name, value] of Object.entries(shipTo)) await form.locator(`input[name="${name}"]`).fill(value);
+  await form.getByRole('button', { name: 'Save address' }).click();
+  await expect(page).toHaveURL(/\/bag$/);
+  await expect(page.locator('#pay')).toBeVisible();
+}
+
 /** Types a card into the Bag page and clicks Pay. The caller waits for what comes next. */
 export async function payWith(page: Page, card: string, expiry = '12/30'): Promise<void> {
   await page.locator('#card-number').fill(card);
@@ -51,7 +63,14 @@ export async function buyGoods(request: APIRequestContext, productId = 'tee-blac
     data: { line_items: [{ id: productId, quantity }] },
   });
   expect(created.status(), 'create the checkout session').toBe(201);
-  const session = await created.json();
+  const { id } = await created.json();
+  const shipped = await request.post(`/checkout_sessions/${id}`, {
+    headers: { ...acpVersion, 'Idempotency-Key': key() },
+    data: { fulfillment_details: { address: shipTo } },
+  });
+  expect(shipped.status(), 'give the session its address').toBe(200);
+  const session = await shipped.json();
+  expect(session.status, 'a goods session with an address').toBe('ready_for_payment');
   const handler = session.capabilities.payment.handlers[0];
   const total = session.totals.at(-1).amount;
 

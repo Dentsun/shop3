@@ -59,7 +59,8 @@ templ homeView(h homePage) {
 	}
 }
 
-// ordersPanel is the live list of recent orders. It re-reads itself from `/` every 2 seconds (ADR 0029).
+// ordersPanel is the live, anonymous list of recent orders: no order ID or link, because an order page shows its buyer's address (ADR 0053).
+// It re-reads itself from `/` every 2 seconds (ADR 0029).
 templ ordersPanel(orders []orderRow) {
 	<section id="orders" class="wrap panel" hx-get="/" hx-select="#orders" hx-swap="outerHTML" hx-trigger="every 2s">
 		<div class="panel-box">
@@ -74,12 +75,11 @@ templ ordersPanel(orders []orderRow) {
 				<div class="scroll">
 					<table>
 						<thead>
-							<tr><th>Order</th><th>Kind</th><th>Status</th><th class="r">Total</th><th>Created (UTC)</th></tr>
+							<tr><th>Kind</th><th>Status</th><th class="r">Total</th><th>Created (UTC)</th></tr>
 						</thead>
 						<tbody>
 							for _, o := range orders {
 								<tr>
-									<td><a class="code" href={ templ.URL("/orders/" + o.ID) }>{ o.ID }</a></td>
 									<td>
 										if o.Kind == "nft" {
 											NFT

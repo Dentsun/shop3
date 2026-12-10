@@ -16,6 +16,13 @@ set status = @status, line_items = @line_items, messages = @messages, total_mino
     expires_at = @expires_at, version = version + 1, updated_at = @now
 where id = @id;
 
+-- name: SetCheckoutSessionShipTo :exec
+-- Leaves the items and total alone: giving an address never re-prices the session.
+update checkout_sessions
+set status = @status, messages = @messages, buyer = coalesce(sqlc.narg('buyer'), buyer),
+    ship_to = coalesce(sqlc.narg('ship_to'), ship_to), expires_at = @expires_at, version = version + 1, updated_at = @now
+where id = @id;
+
 -- name: CancelCheckoutSession :exec
 update checkout_sessions
 set status = 'canceled', version = version + 1, updated_at = @now

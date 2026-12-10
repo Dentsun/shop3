@@ -93,11 +93,11 @@ func TestChainPaymentID_IsTheUUIDLeftPadded(t *testing.T) {
 	}
 }
 
-func TestProductNumber_OnlyStampNN(t *testing.T) {
-	if n, err := productNumber("stamp-07"); err != nil || n != 7 {
+func TestProductNumber_OnlyCatNN(t *testing.T) {
+	if n, err := productNumber("cat-07"); err != nil || n != 7 {
 		t.Fatalf("got %d, %v", n, err)
 	}
-	for _, bad := range []string{"stamp-7", "stamp-007", "tee-black-m", "stamp-0a", ""} {
+	for _, bad := range []string{"cat-7", "cat-007", "tee-black-m", "cat-0a", "stamp-07", ""} {
 		if _, err := productNumber(bad); err == nil {
 			t.Errorf("%q accepted", bad)
 		}
@@ -146,7 +146,7 @@ func rpcNode(t *testing.T, maxGasGwei uint64, answer func(method string, params 
 	}))
 	t.Cleanup(srv.Close)
 	key, _ := crypto.GenerateKey()
-	chain, err := DialChain(context.Background(), srv.URL, key, 84532, common.Address{1}, common.Address{2}, 200, maxGasGwei)
+	chain, err := DialChain(context.Background(), srv.URL, key, 84532, common.Address{1}, common.Address{2}, ChainLimits{LogRange: 200, MaxGasGwei: maxGasGwei})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -188,10 +188,10 @@ func TestLogTx_FindsALogInAnOlderWindowWithBoundedRanges(t *testing.T) {
 
 func TestDialChain_RefusesAZeroLogRangeOrGasCap(t *testing.T) {
 	key, _ := crypto.GenerateKey()
-	if _, err := DialChain(context.Background(), "http://127.0.0.1:1", key, 84532, common.Address{1}, common.Address{2}, 0, 5); err == nil {
+	if _, err := DialChain(context.Background(), "http://127.0.0.1:1", key, 84532, common.Address{1}, common.Address{2}, ChainLimits{LogRange: 0, MaxGasGwei: 5}); err == nil {
 		t.Fatal("a zero log range was accepted")
 	}
-	if _, err := DialChain(context.Background(), "http://127.0.0.1:1", key, 84532, common.Address{1}, common.Address{2}, 100, 0); err == nil {
+	if _, err := DialChain(context.Background(), "http://127.0.0.1:1", key, 84532, common.Address{1}, common.Address{2}, ChainLimits{LogRange: 100, MaxGasGwei: 0}); err == nil {
 		t.Fatal("a zero gas cap was accepted")
 	}
 }
@@ -382,5 +382,33 @@ func TestSettle_NotYetValidAuthorizationWaits(t *testing.T) {
 	}
 	if node.sent != 0 {
 		t.Fatalf("sent %d transactions", node.sent)
+	}
+}
+
+func TestSend_LogsAGasSpikeOncePerSpike(t *testing.T) {
+	var logs bytes.Buffer
+	prev := slog.Default()
+	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
+	t.Cleanup(func() { slog.SetDefault(prev) })
+
+	node := &sendNode{gasPrice: 6 * gwei, pending: 1, mined: 1}
+	chain := rpcNode(t, 5, node.answer)
+	try := func() { _, _ = chain.send(context.Background(), "test", common.Address{2}, nil) }
+	warns := func() int { return strings.Count(logs.String(), `"level":"WARN"`) }
+
+	try()
+	try()
+	if warns() != 1 {
+		t.Fatalf("want one warning for a spike, got %d: %s", warns(), logs.String())
+	}
+	if !strings.Contains(logs.String(), `"gas_price_wei":"6000000000"`) || !strings.Contains(logs.String(), `"cap_wei":"5000000000"`) {
+		t.Fatalf("the warning must carry the price and the cap: %s", logs.String())
+	}
+	node.gasPrice = 5 * gwei
+	try()
+	node.gasPrice = 7 * gwei
+	try()
+	if warns() != 2 {
+		t.Fatalf("want a second warning for a second spike, got %d", warns())
 	}
 }

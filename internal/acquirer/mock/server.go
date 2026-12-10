@@ -14,6 +14,7 @@ import (
 	"net/http"
 	"regexp"
 	"strings"
+	"time"
 	"unicode/utf8"
 
 	"github.com/go-chi/chi/v5"
@@ -32,6 +33,9 @@ const (
 	pathReversals      = "/v1/acquirer/reversals"
 	pathCaptures       = "/v1/acquirer/captures"
 	pathRefunds        = "/v1/acquirer/refunds"
+	pathPayouts        = "/v1/acquirer/payouts"
+
+	maxPayoutDays = 30 // the contract: to is at most 30 days after from
 
 	callerPrefix = "mock:"
 	maxBodyBytes = 1 << 20
@@ -72,13 +76,33 @@ func New(pool *pgxpool.Pool, clk clock.Clock, cfg Config) http.Handler {
 	r.Post(pathReversals, operation(s, pathReversals, true, validateReversal, identity[reversalRequest], s.reverse))
 	r.Post(pathCaptures, operation(s, pathCaptures, true, validateCapture, identity[captureRequest], s.capture))
 	r.Post(pathRefunds, operation(s, pathRefunds, true, validateRefund, identity[refundRequest], s.refund))
+	r.Get(pathPayouts, s.payouts)
 	r.NotFound(func(w http.ResponseWriter, _ *http.Request) {
 		writeReply(w, refuse(http.StatusNotFound, acquirer.CodeNotFound, "no such operation"))
 	})
 	r.MethodNotAllowed(func(w http.ResponseWriter, _ *http.Request) {
-		writeReply(w, refuse(http.StatusMethodNotAllowed, acquirer.CodeInvalidRequest, "operations are POST"))
+		writeReply(w, refuse(http.StatusMethodNotAllowed, acquirer.CodeInvalidRequest, "operations are POST, except the payout list, a GET"))
 	})
 	return r
+}
+
+// payouts answers the payout list: the mock never pays a merchant, so the list is empty. It still checks the key and
+// the range, so a client that works against the mock sends what network-sim accepts.
+func (s *Server) payouts(w http.ResponseWriter, r *http.Request) {
+	if !s.authenticated(r) {
+		w.Header().Set("WWW-Authenticate", "Bearer")
+		writeReply(w, refuse(http.StatusUnauthorized, acquirer.CodeUnauthorized, "missing or unknown merchant API key"))
+		return
+	}
+	from, errFrom := time.Parse(time.DateOnly, r.URL.Query().Get("from"))
+	to, errTo := time.Parse(time.DateOnly, r.URL.Query().Get("to"))
+	if errFrom != nil || errTo != nil || to.Before(from) || to.Sub(from) > maxPayoutDays*24*time.Hour {
+		writeReply(w, badRequest("from and to are dates, to not before from and at most 30 days after it"))
+		return
+	}
+	writeReply(w, mustReply(http.StatusOK, struct {
+		Payouts []struct{} `json:"payouts"`
+	}{Payouts: []struct{}{}}))
 }
 
 func noStore(next http.Handler) http.Handler {

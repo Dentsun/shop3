@@ -23,7 +23,7 @@ var errRPCDown = errors.New("rpc down")
 
 func TestPurchase_DeliversAndRepeatsAnswerFromTheRows(t *testing.T) {
 	r := newRig(t, 5*time.Second)
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	first, err := r.svc.Purchase(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -50,12 +50,12 @@ func TestPurchase_DeliversAndRepeatsAnswerFromTheRows(t *testing.T) {
 
 func TestPurchase_SamePaymentOtherProductOrAddressIsRefused(t *testing.T) {
 	r := newRig(t, 5*time.Second)
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	if _, err := r.svc.Purchase(context.Background(), in); err != nil {
 		t.Fatal(err)
 	}
 	other := in
-	other.ProductID = "stamp-02"
+	other.ProductID = "cat-02"
 	if _, err := r.svc.Purchase(context.Background(), other); !errors.Is(err, nftsale.ErrPaymentUsed) {
 		t.Fatalf("other product: %v", err)
 	}
@@ -72,7 +72,7 @@ func TestPurchase_SamePaymentOtherProductOrAddressIsRefused(t *testing.T) {
 func TestPurchase_SettleRevertFailsPaymentAndCancelsOrder(t *testing.T) {
 	r := newRig(t, 5*time.Second)
 	r.chain.SettleRevert = &nftsale.Revert{Reason: x402.CodeInsufficientFunds}
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	res, err := r.svc.Purchase(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -95,7 +95,7 @@ func TestPurchase_SettleRevertFailsPaymentAndCancelsOrder(t *testing.T) {
 func TestPurchase_P6_CrashAfterSettleBeforeMint(t *testing.T) {
 	r := newRig(t, 400*time.Millisecond)
 	r.chain.OnMint = func(context.Context, int) error { return errRPCDown }
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -124,7 +124,7 @@ func TestPurchase_P6_CrashAfterSettleBeforeMint(t *testing.T) {
 func TestPurchase_P6_CrashBeforeSettle(t *testing.T) {
 	r := newRig(t, 400*time.Millisecond)
 	r.chain.ReadErr = errRPCDown
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,7 +145,7 @@ func TestPurchase_P6_CrashBeforeSettle(t *testing.T) {
 func TestPurchase_P6_MintedButNotRecorded(t *testing.T) {
 	r := newRig(t, 400*time.Millisecond)
 	r.chain.OnMint = func(context.Context, int) error { return errRPCDown }
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	res, err := r.svc.Purchase(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -165,7 +165,7 @@ func TestPurchase_P6_MintedButNotRecorded(t *testing.T) {
 // A second submission that reverts because the first one mined is a settled payment, not a failed one.
 func TestAdvance_SecondSubmissionRevertingAfterFirstMinedIsSettled(t *testing.T) {
 	r := newRig(t, 5*time.Second)
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	from := common.HexToAddress(in.Payment.Payer)
 	r.chain.OnSettle = func(_ context.Context, _ int, req nftsale.SettleRequest) error {
 		r.chain.MarkUsed(req.From, req.Nonce, req.To, req.Value.Int64()) // the first submission mines while this one is in flight
@@ -185,7 +185,7 @@ func TestAdvance_SecondSubmissionRevertingAfterFirstMinedIsSettled(t *testing.T)
 
 func TestAdvance_SecondMintRevertingAfterFirstMinedIsDelivered(t *testing.T) {
 	r := newRig(t, 5*time.Second)
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	var paymentID [32]byte
 	r.chain.OnMint = func(_ context.Context, _ int) error {
 		r.chain.MarkMinted(paymentID, common.HexToAddress(in.DeliverTo), 1)
@@ -210,7 +210,7 @@ func TestAdvance_SecondMintRevertingAfterFirstMinedIsDelivered(t *testing.T) {
 func TestReconcile_ExpiredPendingPaymentFails(t *testing.T) {
 	r := newRig(t, 400*time.Millisecond)
 	r.chain.ReadErr = errRPCDown
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -228,7 +228,7 @@ func TestReconcile_ExpiredPendingPaymentFails(t *testing.T) {
 // head past validBefore, with the authorization still unused, does.
 func TestReconcile_P6_SlowSettleIsNotExpiredWhileItCouldStillMine(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	r.chain.OnSettle = func(ctx context.Context, _ int, _ nftsale.SettleRequest) error { <-ctx.Done(); return ctx.Err() }
 	res, err := r.svc.Purchase(context.Background(), in)
 	if err != nil || res.State != nftsale.InProgress || res.Status != "pending" {
@@ -260,7 +260,7 @@ func TestAdvance_RevertWithATransactionInFlightStaysPending(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.SettleRevert = &nftsale.Revert{Reason: x402.CodeInsufficientFunds}
 	r.chain.WalletBusy = true
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil || res.State != nftsale.InProgress {
 		t.Fatalf("got %+v, %v", res, err)
 	}
@@ -280,7 +280,7 @@ func TestAdvance_RevertWithATransactionInFlightStaysPending(t *testing.T) {
 func TestAdvance_ChainClockBehindValidAfterWaits(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.SettleRevert = &nftsale.Revert{Reason: x402.CodeValidAfter}
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil || res.State != nftsale.InProgress {
 		t.Fatalf("got %+v, %v", res, err)
 	}
@@ -316,7 +316,7 @@ func TestSettle_ChainWaitsHoldThePaymentWithoutFailingIt(t *testing.T) {
 				}
 				return nil
 			}
-			res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+			res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 			if err != nil || res.State != nftsale.InProgress {
 				t.Fatalf("got %+v, %v", res, err)
 			}
@@ -350,7 +350,7 @@ func TestAdvance_FailingAPaymentAnotherProcessSettledCancelsNothing(t *testing.T
 		_, err := r.pool.Exec(ctx, `update payments set status = 'settled', settle_tx = '0xab', signature = null`)
 		return err
 	}
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -363,7 +363,7 @@ func TestAdvance_FailingAPaymentAnotherProcessSettledCancelsNothing(t *testing.T
 func TestReconcile_TwoProcessesDeliverOnce(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.ReadErr = errRPCDown
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -381,7 +381,7 @@ func TestReconcile_TwoProcessesDeliverOnce(t *testing.T) {
 // Migration 00006 failed the S2.2 rows that never had an order; repeating one is the stored refusal, not an error.
 func TestPurchase_RepeatOfAnInterimFailedPaymentIsTheStoredRefusal(t *testing.T) {
 	r := newRig(t, time.Second)
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	ctx := context.Background()
 	// The migration left these rows behind with its rail check not validated; recreate that shape.
 	if _, err := r.pool.Exec(ctx, `alter table payments drop constraint payments_rail_columns`); err != nil {
@@ -389,7 +389,7 @@ func TestPurchase_RepeatOfAnInterimFailedPaymentIsTheStoredRefusal(t *testing.T)
 	}
 	v := in.Payment
 	if _, err := r.pool.Exec(ctx, `insert into payments (id, rail, idempotency_key, status, response_code, payer, nonce, product_id, deliver_to, amount_base, created_at, updated_at)
-		values ('pay_`+strings.Repeat("a", 32)+`', 'x402', 'x402:'||$1::text||':'||$2::text, 'failed', 'interim_unsettled', $1, $2, 'stamp-01', $3, $4, now(), now())`,
+		values ('pay_`+strings.Repeat("a", 32)+`', 'x402', 'x402:'||$1::text||':'||$2::text, 'failed', 'interim_unsettled', $1, $2, 'cat-01', $3, $4, now(), now())`,
 		v.Payer, v.Nonce, in.DeliverTo, v.Value); err != nil {
 		t.Fatal(err)
 	}
@@ -402,7 +402,7 @@ func TestPurchase_RepeatOfAnInterimFailedPaymentIsTheStoredRefusal(t *testing.T)
 func TestReconcile_SkipsPaymentAnotherGoroutineOwns(t *testing.T) {
 	r := newRig(t, 400*time.Millisecond)
 	r.chain.ReadErr = errRPCDown
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	res, err := r.svc.Purchase(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -442,7 +442,7 @@ func TestReconcile_SkipsPaymentAnotherGoroutineOwns(t *testing.T) {
 func TestPurchase_SettleNotConfirmedIsInProgressWithNoSettlement(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.OnSettle = func(ctx context.Context, _ int, _ nftsale.SettleRequest) error { <-ctx.Done(); return ctx.Err() }
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil || res.State != nftsale.InProgress || res.Status != "pending" || res.SettleTx != "" {
 		t.Fatalf("got %+v, %v", res, err)
 	}
@@ -451,7 +451,7 @@ func TestPurchase_SettleNotConfirmedIsInProgressWithNoSettlement(t *testing.T) {
 func TestPurchase_MintTimeoutIsInProgressWithSettlement(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.OnMint = func(ctx context.Context, _ int) error { <-ctx.Done(); return ctx.Err() }
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil || res.State != nftsale.InProgress || res.Status != "settled" || res.SettleTx == "" {
 		t.Fatalf("got %+v, %v", res, err)
 	}
@@ -462,7 +462,7 @@ func TestPurchase_MintTimeoutIsInProgressWithSettlement(t *testing.T) {
 func TestReconcile_BacksOffAfterAFailedUnit(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.OnMint = func(context.Context, int) error { r.chain.ReadErr = errRPCDown; return errRPCDown }
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil || res.Status != "settled" {
 		t.Fatalf("got %+v, %v", res, err)
 	}
@@ -495,7 +495,7 @@ func TestReconcile_BacksOffAfterAFailedUnit(t *testing.T) {
 func TestRun_StopsOnCancel(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.OnMint = func(context.Context, int) error { r.chain.ReadErr = errRPCDown; return errRPCDown }
-	for _, product := range []string{"stamp-01", "stamp-02"} {
+	for _, product := range []string{"cat-01", "cat-02"} {
 		r.chain.ReadErr = nil
 		if res, err := r.svc.Purchase(context.Background(), r.input(product, nil)); err != nil || res.Status != "settled" {
 			t.Fatalf("%s: got %+v, %v", product, res, err)
@@ -540,7 +540,7 @@ func TestRun_StopsOnCancel(t *testing.T) {
 func TestReconcile_FinishesAfter202(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.OnMint = func(ctx context.Context, _ int) error { <-ctx.Done(); return ctx.Err() }
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil || res.State != nftsale.InProgress {
 		t.Fatalf("got %+v, %v", res, err)
 	}
@@ -558,7 +558,7 @@ func TestPurchase_ACancelledRequestStillFinishesTheSale(t *testing.T) {
 	r := newRig(t, 5*time.Second)
 	ctx, cancel := context.WithCancel(context.Background())
 	r.chain.OnSettle = func(context.Context, int, nftsale.SettleRequest) error { cancel(); return nil }
-	res, err := r.svc.Purchase(ctx, r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(ctx, r.input("cat-01", nil))
 	if err != nil || res.State != nftsale.Delivered {
 		t.Fatalf("got %+v, %v", res, err)
 	}
@@ -566,7 +566,7 @@ func TestPurchase_ACancelledRequestStillFinishesTheSale(t *testing.T) {
 
 func TestPurchase_ARepeatAfterTheWindowClosedStillFindsTheSale(t *testing.T) {
 	r := newRig(t, 5*time.Second)
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	first, err := r.svc.Purchase(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -576,7 +576,7 @@ func TestPurchase_ARepeatAfterTheWindowClosedStillFindsTheSale(t *testing.T) {
 	if err != nil || got != first {
 		t.Fatalf("got %+v, %v", got, err)
 	}
-	unknown := r.input("stamp-01", func(p *x402test.Payment) { p.Nonce = [32]byte{99} })
+	unknown := r.input("cat-01", func(p *x402test.Payment) { p.Nonce = [32]byte{99} })
 	if _, err := r.svc.Repeat(context.Background(), unknown); !errors.Is(err, nftsale.ErrNotFound) {
 		t.Fatalf("an unrecorded payment: %v", err)
 	}
@@ -584,8 +584,8 @@ func TestPurchase_ARepeatAfterTheWindowClosedStillFindsTheSale(t *testing.T) {
 
 func TestRecord_CopiesTheProductIntoTheOrder(t *testing.T) {
 	r := newRig(t, 5*time.Second)
-	in := r.input("stamp-01", nil)
-	in.Name = "Stamp, as sold"
+	in := r.input("cat-01", nil)
+	in.Name, in.Image = "Cat, as sold", "/static/products/cat-01.png"
 	res, err := r.svc.Purchase(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -595,7 +595,7 @@ func TestRecord_CopiesTheProductIntoTheOrder(t *testing.T) {
 	var session, minor *string
 	err = r.pool.QueryRow(context.Background(), `select items::text, total_base, checkout_session_id, total_minor::text from orders where id = $1`, res.OrderID).Scan(&items, &base, &session, &minor)
 	if err != nil || base != price || session != nil || minor != nil ||
-		items != `[{"name": "Stamp, as sold", "quantity": 1, "product_id": "stamp-01", "unit_amount_base": 1000000}]` {
+		items != `[{"name": "Cat, as sold", "image": "/static/products/cat-01.png", "quantity": 1, "product_id": "cat-01", "unit_amount_base": 1000000}]` {
 		t.Fatalf("items %s, base %d, session %v, minor %v, err %v", items, base, session, minor, err)
 	}
 }
@@ -611,7 +611,7 @@ func TestSchema_RefusesInconsistentNFTRows(t *testing.T) {
 	}
 	payment := func(status string, signature string) string {
 		return `insert into payments (id, rail, idempotency_key, status, order_id, payer, nonce, product_id, deliver_to, amount_base, valid_after, valid_before, signature, created_at, updated_at)
-			values ('pay_` + strings.Repeat("b", 32) + `', 'x402', 'k', '` + status + `', '` + orderID + `', '` + wallet + `', '0x` + strings.Repeat("1", 64) + `', 'stamp-01', '` + wallet + `', 1, '0', '1', ` + signature + `, now(), now())`
+			values ('pay_` + strings.Repeat("b", 32) + `', 'x402', 'k', '` + status + `', '` + orderID + `', '` + wallet + `', '0x` + strings.Repeat("1", 64) + `', 'cat-01', '` + wallet + `', 1, '0', '1', ` + signature + `, now(), now())`
 	}
 	for name, stmt := range map[string]string{
 		"NFT order with a minor total":         `insert into orders (id, kind, items, total_base, total_minor, status, deliver_to, created_at, updated_at) values ('ord_` + strings.Repeat("c", 32) + `', 'nft', '[]', 1, 0, 'paid', '` + wallet + `', now(), now())`,
@@ -647,7 +647,7 @@ func TestPurchase_AuthorizationUsedByAnotherTransferIsNotPayment(t *testing.T) {
 	} {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, 300*time.Millisecond)
-			in := r.input("stamp-01", nil)
+			in := r.input("cat-01", nil)
 			r.chain.MarkUsed(common.HexToAddress(in.Payment.Payer), [32]byte{1}, c.to, c.value)
 			res, err := r.svc.Purchase(context.Background(), in)
 			if err != nil {
@@ -668,7 +668,7 @@ func TestPurchase_AuthorizationUsedByAnotherTransferIsNotPayment(t *testing.T) {
 func TestReconcile_AuthorizationUsedByAnotherTransferFails(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.ReadErr = errRPCDown
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	res, err := r.svc.Purchase(context.Background(), in)
 	if err != nil || res.State != nftsale.InProgress {
 		t.Fatalf("got %+v, %v", res, err)

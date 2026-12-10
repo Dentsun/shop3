@@ -33,7 +33,7 @@ func (r *rig) reconcileUntil(paymentID string, n int) paymentRow {
 func TestDeliver_CapsMintAttemptsAtTen(t *testing.T) {
 	r := newRig(t, 20*time.Second)
 	r.chain.OnMint = func(context.Context, int) error { return errRPCDown }
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	var logs bytes.Buffer
 	prev := slog.Default()
 	slog.SetDefault(slog.New(slog.NewJSONHandler(&logs, nil)))
@@ -104,7 +104,7 @@ func TestDeliver_WaitsDoNotCount(t *testing.T) {
 		t.Run(name, func(t *testing.T) {
 			r := newRig(t, 300*time.Millisecond)
 			setup(r)
-			res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+			res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -125,7 +125,7 @@ func TestDeliver_WaitsDoNotCount(t *testing.T) {
 // A mint whose answer was lost while it was still pending, and that mines before the wallet reads idle, is not counted.
 func TestDeliver_MintMinedAfterItsFailureDoesNotCount(t *testing.T) {
 	r := newRig(t, 5*time.Second)
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	var paymentID [32]byte
 	r.chain.OnSettle = func(context.Context, int, nftsale.SettleRequest) error {
 		var id string
@@ -134,7 +134,10 @@ func TestDeliver_MintMinedAfterItsFailureDoesNotCount(t *testing.T) {
 		return nil
 	}
 	r.chain.OnMint = func(context.Context, int) error {
-		r.chain.OnWalletIdle = func() { r.chain.MarkMinted(paymentID, common.HexToAddress(in.DeliverTo), 1) }
+		r.chain.OnWalletIdle = func() {
+			r.chain.OnWalletIdle = nil
+			r.chain.MarkMinted(paymentID, common.HexToAddress(in.DeliverTo), 1)
+		}
 		return errRPCDown
 	}
 	res, err := r.svc.Purchase(context.Background(), in)
@@ -150,7 +153,7 @@ func TestDeliver_MintMinedAfterItsFailureDoesNotCount(t *testing.T) {
 func TestDeliver_NeverFailsASettledPayment(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.OnMint = func(context.Context, int) error { return &nftsale.Revert{Reason: x402.CodeInsufficientFunds} }
-	in := r.input("stamp-01", nil)
+	in := r.input("cat-01", nil)
 	res, err := r.svc.Purchase(context.Background(), in)
 	if err != nil {
 		t.Fatal(err)
@@ -171,7 +174,7 @@ func TestDeliver_NeverFailsASettledPayment(t *testing.T) {
 func TestReconcile_SkipsMintFailed(t *testing.T) {
 	r := newRig(t, 300*time.Millisecond)
 	r.chain.OnMint = func(context.Context, int) error { return errRPCDown }
-	res, err := r.svc.Purchase(context.Background(), r.input("stamp-01", nil))
+	res, err := r.svc.Purchase(context.Background(), r.input("cat-01", nil))
 	if err != nil {
 		t.Fatal(err)
 	}

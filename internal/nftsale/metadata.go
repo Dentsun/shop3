@@ -29,8 +29,8 @@ type Metadata struct {
 }
 
 // Metadata describes tokenID. The product comes from the chain (productOf), so a token the database has not seen
-// yet still resolves; the catalog only supplies the name, and a product it no longer lists falls back to "Receipt
-// stamp NN". The image is a drawing inlined as a data URI: there is nothing to host.
+// yet still resolves; the catalog supplies the name and the picture, served by the shop under PublicURL. A product
+// the catalog no longer lists falls back to "Cat NN", and one without a picture gets a drawing inlined as a data URI.
 func (s *Service) Metadata(ctx context.Context, tokenID string) (Metadata, error) {
 	if !tokenIDPattern.MatchString(tokenID) {
 		return Metadata{}, ErrNoSuchToken
@@ -39,22 +39,28 @@ func (s *Service) Metadata(ctx context.Context, tokenID string) (Metadata, error
 	if err != nil {
 		return Metadata{}, err
 	}
-	name, description := fmt.Sprintf("Receipt stamp %02d", number), "A Shop3 receipt stamp."
-	if p, err := s.products.Get(ctx, fmt.Sprintf("stamp-%02d", number)); err == nil {
+	name, description, image := fmt.Sprintf("Cat %02d", number), "A Shop3 cat.", ""
+	if p, err := s.products.Get(ctx, fmt.Sprintf("cat-%02d", number)); err == nil {
 		name, description = p.Name, p.Description
+		if p.Image != "" {
+			image = s.cfg.PublicURL + p.Image
+		}
 	} else if !errors.Is(err, catalog.ErrNotFound) {
 		return Metadata{}, fmt.Errorf("read product: %w", err)
 	}
-	return Metadata{Name: name, Description: description, Image: "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(drawStamp(number, name))}, nil
+	if image == "" {
+		image = "data:image/svg+xml;base64," + base64.StdEncoding.EncodeToString(drawPlaceholder(number, name))
+	}
+	return Metadata{Name: name, Description: description, Image: image}, nil
 }
 
 // productNumber is the product a token was minted for. A token's product never changes once minted, so a valid
 // answer is kept and a repeat request makes no RPC call (the public route would otherwise spend the RPC key on every
 // hit). Misses and errors are not kept: the token may be minted a moment later. One replica, so in process is enough.
 func (s *Service) productNumber(ctx context.Context, tokenID string) (uint64, error) {
-	s.stampsMu.Lock()
-	number, ok := s.stamps[tokenID]
-	s.stampsMu.Unlock()
+	s.tokensMu.Lock()
+	number, ok := s.tokens[tokenID]
+	s.tokensMu.Unlock()
 	if ok {
 		return number, nil
 	}
@@ -67,19 +73,19 @@ func (s *Service) productNumber(ctx context.Context, tokenID string) (uint64, er
 		return 0, ErrNoSuchToken
 	}
 	number = product.Uint64()
-	s.stampsMu.Lock()
-	if len(s.stamps) >= MetadataCacheSize {
-		for k := range s.stamps { // shortcut: evicts an arbitrary entry, upgrade to LRU if hit rates ever matter
-			delete(s.stamps, k)
+	s.tokensMu.Lock()
+	if len(s.tokens) >= MetadataCacheSize {
+		for k := range s.tokens { // shortcut: evicts an arbitrary entry, upgrade to LRU if hit rates ever matter
+			delete(s.tokens, k)
 			break
 		}
 	}
-	s.stamps[tokenID] = number
-	s.stampsMu.Unlock()
+	s.tokens[tokenID] = number
+	s.tokensMu.Unlock()
 	return number, nil
 }
 
-func drawStamp(number uint64, name string) []byte {
+func drawPlaceholder(number uint64, name string) []byte {
 	var escaped bytes.Buffer
 	_ = xml.EscapeText(&escaped, []byte(name))
 	return []byte(fmt.Sprintf(`<svg xmlns="http://www.w3.org/2000/svg" width="400" height="400" viewBox="0 0 400 400">`+

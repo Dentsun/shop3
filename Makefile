@@ -20,7 +20,8 @@ COMPOSE_E2E := $(COMPOSE) -p shop3-e2e
 RACE ?=
 
 # Per test binary. Go's default is 10m, the same as the agent shell's cap, so a hang was cut off before Go could print where it hung.
-TEST_TIMEOUT ?= 5m
+# 8m, not 5m: internal/api's integration tests take about 4.5 minutes alone and passed 5m only on an idle machine.
+TEST_TIMEOUT ?= 8m
 
 .PHONY: help tools gen check-gen lint test test-contracts test-int test-ui test-cross-app up down demo test-e2e smoke-testnet image deploy-check
 
@@ -95,7 +96,7 @@ demo: up
 test-ui:
 	cd test/ui && PLAYWRIGHT_SKIP_BROWSER_DOWNLOAD=1 npm ci && $(if $(CI),npx playwright install --with-deps chromium && ,)npx playwright test --project=local --project=unit
 
-# By hand (ADR 0039, README.md "Tests and tools"): the cross-app purchase journey against a running Drizzle stack and a shop on
+# By hand (ADR 0039, docs/development.md "Tests and tools"): the cross-app purchase journey against a running Drizzle stack and a shop on
 # network-sim. The issued card goes to an owner-only file that the P4 scan reads once the journey is over and that is
 # removed afterwards. The scan reads the shop's Compose logs of project SHOP3_E2E_COMPOSE_PROJECT (default shop3, the
 # `make up` stack). Needs DRIZZLE_CTL and the other variables in that README section.

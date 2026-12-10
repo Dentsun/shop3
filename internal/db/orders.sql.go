@@ -76,7 +76,7 @@ func (q *Queries) DeliverNFTOrder(ctx context.Context, arg DeliverNFTOrderParams
 }
 
 const getOrder = `-- name: GetOrder :one
-select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures from orders where id = $1
+select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures, buyer, ship_to, capture_business_date, payout_date, payout_minor, payout_tx from orders where id = $1
 `
 
 func (q *Queries) GetOrder(ctx context.Context, id string) (Order, error) {
@@ -99,24 +99,35 @@ func (q *Queries) GetOrder(ctx context.Context, id string) (Order, error) {
 		&i.DeliverTo,
 		&i.TokenID,
 		&i.AcquirerFailures,
+		&i.Buyer,
+		&i.ShipTo,
+		&i.CaptureBusinessDate,
+		&i.PayoutDate,
+		&i.PayoutMinor,
+		&i.PayoutTx,
 	)
 	return i, err
 }
 
 const getOrderForPage = `-- name: GetOrderForPage :one
-select id, kind, status, items, total_minor, total_base from orders where id = $1
+select id, kind, status, items, total_minor, total_base, ship_to, coalesce(payout_date::text, '')::text as payout_date, payout_minor, payout_tx from orders where id = $1
 `
 
 type GetOrderForPageRow struct {
-	ID         string
-	Kind       string
-	Status     string
-	Items      []byte
-	TotalMinor *int64
-	TotalBase  *int64
+	ID          string
+	Kind        string
+	Status      string
+	Items       []byte
+	TotalMinor  *int64
+	TotalBase   *int64
+	ShipTo      []byte
+	PayoutDate  string
+	PayoutMinor *int64
+	PayoutTx    *string
 }
 
-// Explicit columns, as above: the order page must never be able to read deliver_to, the session or the card fields.
+// Explicit columns, as above: the order page must never be able to read deliver_to, the session, the card fields or the
+// buyer's contact details; it shows only where the parcel goes and, once settled, the payout.
 func (q *Queries) GetOrderForPage(ctx context.Context, id string) (GetOrderForPageRow, error) {
 	row := q.db.QueryRow(ctx, getOrderForPage, id)
 	var i GetOrderForPageRow
@@ -127,6 +138,10 @@ func (q *Queries) GetOrderForPage(ctx context.Context, id string) (GetOrderForPa
 		&i.Items,
 		&i.TotalMinor,
 		&i.TotalBase,
+		&i.ShipTo,
+		&i.PayoutDate,
+		&i.PayoutMinor,
+		&i.PayoutTx,
 	)
 	return i, err
 }
@@ -156,8 +171,8 @@ func (q *Queries) InsertNFTOrder(ctx context.Context, arg InsertNFTOrderParams) 
 }
 
 const insertOrder = `-- name: InsertOrder :exec
-insert into orders (id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, created_at, updated_at)
-values ($1, $2, $3::text, $4, $5::bigint, 'paid', $6, $7, $8, $8)
+insert into orders (id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, buyer, ship_to, created_at, updated_at)
+values ($1, $2, $3::text, $4, $5::bigint, 'paid', $6, $7, $8, $9, $10, $10)
 `
 
 type InsertOrderParams struct {
@@ -168,6 +183,8 @@ type InsertOrderParams struct {
 	TotalMinor        int64
 	LifecycleID       *string
 	ApprovalCode      *string
+	Buyer             []byte
+	ShipTo            []byte
 	Now               time.Time
 }
 
@@ -180,6 +197,8 @@ func (q *Queries) InsertOrder(ctx context.Context, arg InsertOrderParams) error 
 		arg.TotalMinor,
 		arg.LifecycleID,
 		arg.ApprovalCode,
+		arg.Buyer,
+		arg.ShipTo,
 		arg.Now,
 	)
 	return err
@@ -275,7 +294,7 @@ func (q *Queries) ListRefundingOrders(ctx context.Context) ([]string, error) {
 }
 
 const lockOrder = `-- name: LockOrder :one
-select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures from orders where id = $1 for update
+select id, kind, checkout_session_id, items, total_minor, status, lifecycle_id, approval_code, capture_id, shipped_at, created_at, updated_at, total_base, deliver_to, token_id, acquirer_failures, buyer, ship_to, capture_business_date, payout_date, payout_minor, payout_tx from orders where id = $1 for update
 `
 
 func (q *Queries) LockOrder(ctx context.Context, id string) (Order, error) {
@@ -298,6 +317,12 @@ func (q *Queries) LockOrder(ctx context.Context, id string) (Order, error) {
 		&i.DeliverTo,
 		&i.TokenID,
 		&i.AcquirerFailures,
+		&i.Buyer,
+		&i.ShipTo,
+		&i.CaptureBusinessDate,
+		&i.PayoutDate,
+		&i.PayoutMinor,
+		&i.PayoutTx,
 	)
 	return i, err
 }
@@ -323,7 +348,7 @@ func (q *Queries) MarkOrderRefunded(ctx context.Context, arg MarkOrderRefundedPa
 
 const markOrderRefunding = `-- name: MarkOrderRefunding :exec
 update orders set status = 'refunding', acquirer_failures = 0, updated_at = $1
-where id = $2 and kind = 'goods' and status in ('paid', 'shipped')
+where id = $2 and kind = 'goods' and status in ('paid', 'shipped', 'settled')
 `
 
 type MarkOrderRefundingParams struct {
@@ -337,16 +362,70 @@ func (q *Queries) MarkOrderRefunding(ctx context.Context, arg MarkOrderRefunding
 }
 
 const markOrderShipped = `-- name: MarkOrderShipped :exec
-update orders set status = 'shipped', capture_id = $1, shipped_at = $2, updated_at = $2 where id = $3
+update orders set status = 'shipped', capture_id = $1, capture_business_date = to_date($2::text, 'YYYY-MM-DD'), shipped_at = $3, updated_at = $3 where id = $4
 `
 
 type MarkOrderShippedParams struct {
-	CaptureID *string
-	Now       *time.Time
-	ID        string
+	CaptureID           *string
+	CaptureBusinessDate *string
+	Now                 *time.Time
+	ID                  string
 }
 
 func (q *Queries) MarkOrderShipped(ctx context.Context, arg MarkOrderShippedParams) error {
-	_, err := q.db.Exec(ctx, markOrderShipped, arg.CaptureID, arg.Now, arg.ID)
+	_, err := q.db.Exec(ctx, markOrderShipped,
+		arg.CaptureID,
+		arg.CaptureBusinessDate,
+		arg.Now,
+		arg.ID,
+	)
 	return err
+}
+
+const settleOrders = `-- name: SettleOrders :execrows
+update orders set status = 'settled', payout_date = to_date($1::text, 'YYYY-MM-DD'), payout_minor = $2::bigint, payout_tx = $3::text, updated_at = $4
+where kind = 'goods' and status = 'shipped' and lifecycle_id = any($5::text[])
+`
+
+type SettleOrdersParams struct {
+	PayoutDate   string
+	PayoutMinor  int64
+	PayoutTx     string
+	Now          time.Time
+	LifecycleIds []string
+}
+
+// The one place an order becomes settled: only a shipped goods order of this shop, once, whatever the poll repeats.
+func (q *Queries) SettleOrders(ctx context.Context, arg SettleOrdersParams) (int64, error) {
+	result, err := q.db.Exec(ctx, settleOrders,
+		arg.PayoutDate,
+		arg.PayoutMinor,
+		arg.PayoutTx,
+		arg.Now,
+		arg.LifecycleIds,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const shippedPayoutRange = `-- name: ShippedPayoutRange :one
+select coalesce(to_char(min(d), 'YYYY-MM-DD'), '')::text as first_date, coalesce(to_char(max(d), 'YYYY-MM-DD'), '')::text as last_date
+from (select coalesce(capture_business_date, (shipped_at at time zone 'UTC')::date) as d
+      from orders where kind = 'goods' and status = 'shipped') shipped
+`
+
+type ShippedPayoutRangeRow struct {
+	FirstDate string
+	LastDate  string
+}
+
+// The business dates the poll for payouts must cover: those of the shipped goods orders. An order shipped before the
+// capture date was kept falls back to the day it shipped. Both are empty when no order waits.
+func (q *Queries) ShippedPayoutRange(ctx context.Context) (ShippedPayoutRangeRow, error) {
+	row := q.db.QueryRow(ctx, shippedPayoutRange)
+	var i ShippedPayoutRangeRow
+	err := row.Scan(&i.FirstDate, &i.LastDate)
+	return i, err
 }

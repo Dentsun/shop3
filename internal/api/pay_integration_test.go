@@ -163,10 +163,15 @@ func (sh *shop) token(card, sessionID string, maxMinor int64) string {
 	return out.Token
 }
 
+// newSession creates a session from body and gives it testShipTo, so a goods session is ready for payment.
 func (sh *shop) newSession(body string) session {
 	sh.t.Helper()
-	return sh.decode(sh.do("POST", "/checkout_sessions", fmt.Sprintf("new-%d", tokenSeq.Add(1)), body), 201)
+	s := sh.decode(sh.do("POST", "/checkout_sessions", fmt.Sprintf("new-%d", tokenSeq.Add(1)), body), 201)
+	return sh.decode(sh.do("POST", "/checkout_sessions/"+s.ID, fmt.Sprintf("ship-%d", tokenSeq.Add(1)), testShipTo), 200)
 }
+
+const testShipTo = `{"buyer":{"full_name":"Ada Lovelace","email":"ada@example.com"},` +
+	`"fulfillment_details":{"address":{"name":"Ada Lovelace","line_one":"1 Main St","city":"Springfield","state":"IL","postal_code":"62701","country":"US"}}}`
 
 const oneTeeBody = `{"line_items":[{"id":"tee-black-m"}]}`
 

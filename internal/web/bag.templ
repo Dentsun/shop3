@@ -19,7 +19,9 @@ templ bagView(b bagPage) {
 					<section class="bag-lines">
 						for _, l := range b.Lines {
 							<div class="bag-line">
-								<div class="art-goods"><span class="eyebrow">{ l.Label }</span></div>
+								<div class="art-goods">
+									@picture(l.Image, l.Name, false)
+								</div>
 								<div class="stack-8">
 									<span>{ l.Name }</span>
 									<span class="muted">{ l.Price } · Quantity { strconv.Itoa(l.Quantity) }</span>
@@ -38,6 +40,18 @@ templ bagView(b bagPage) {
 							<div><span>Shipping</span><span>Free</span></div>
 							<div class="sum"><span>Total</span><span>{ b.Total }</span></div>
 						</section>
+						<form class="stack-12" method="post" action="/bag/address">
+							<span class="eyebrow">SHIP TO</span>
+							@addressField("Name", "name", b.Ship.Name, "name", 100, true)
+							@addressField("Line one", "line_one", b.Ship.LineOne, "address-line1", 100, true)
+							@addressField("Line two (optional)", "line_two", b.Ship.LineTwo, "address-line2", 100, false)
+							@addressField("City", "city", b.Ship.City, "address-level2", 100, true)
+							@addressField("State", "state", b.Ship.State, "address-level1", 100, true)
+							@addressField("Postal code", "postal_code", b.Ship.PostalCode, "postal-code", 20, true)
+							@addressField("Country (two letters)", "country", b.Ship.Country, "country", 2, true)
+							<input type="hidden" name="key" value={ b.ShipKey }/>
+							<button type="submit" class="btn-outline">Save address</button>
+						</form>
 						if b.Ready {
 							<div
 								id="card"
@@ -66,4 +80,12 @@ templ bagView(b bagPage) {
 			}
 		</main>
 	}
+}
+
+// addressField is one input of the Bag's address form. The limits repeat the server's, which checks them again.
+templ addressField(label, name, value, autocomplete string, maxLength int, required bool) {
+	<label class="field">
+		<span class="label">{ label }</span>
+		<input name={ name } value={ value } autocomplete={ autocomplete } maxlength={ strconv.Itoa(maxLength) } required?={ required }/>
+	</label>
 }

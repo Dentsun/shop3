@@ -1,5 +1,5 @@
 import { test, expect } from '@playwright/test';
-import { addToBag, payWith, watchForCard } from '../support';
+import { addToBag, fillAddress, payWith, watchForCard } from '../support';
 
 // Test cards of the shop's built-in mock acquirer. The browser sends them to /mock-acquirer only.
 const approved = '4000000000000002';
@@ -17,11 +17,15 @@ test.describe('ui: add to bag, remove, pay with the test card; the order page sh
     await expect(page).toHaveURL(/\/bag$/);
     await expect(page.locator('.bag-line')).toHaveCount(1);
     await expect(page.locator('.bag-line')).toContainText('Black Tee (M)');
+    await expect(page.locator('#pay')).toHaveCount(0); // no card form until the bag has an address
+    await fillAddress(page);
     await expect(page.locator('#pay')).toBeEnabled();
 
     await payWith(page, approved);
     await expect(page).toHaveURL(/\/orders\/ord_[0-9a-f]{32}$/);
     await expect(page.locator('.steps')).toContainText('Paid');
+    await expect(page.locator('.ship-to')).toContainText('Ada Lovelace');
+    await expect(page.locator('.ship-to')).toContainText('Springfield, IL 62701');
     await expect(page.locator('.bar-end a')).toHaveText('Bag (0)');
   });
 });
@@ -37,6 +41,7 @@ test.describe('ui: requests from the Bag page to the shop carry no card number',
     });
 
     await addToBag(page, 'tee-black-m');
+    await fillAddress(page);
     await payWith(page, approved);
     await expect(page).toHaveURL(/\/orders\/ord_/);
     expect(inputsAtTokenCall, 'the card inputs when the card left the page').toEqual(['', '']);
@@ -48,6 +53,7 @@ test.describe('ui: requests from the Bag page to the shop carry no card number',
 test.describe('ui: a declined test card keeps the bag and shows a plain sentence', () => {
   test('a decline, then another card from the same page', async ({ page }) => {
     await addToBag(page, 'tee-black-m');
+    await fillAddress(page);
     await payWith(page, declined);
     await expect(page).toHaveURL(/\/bag\/pay$/);
     await expect(page.locator('.notice')).toHaveText('Your card was declined. Your bag is still here; try another card.');
@@ -55,5 +61,24 @@ test.describe('ui: a declined test card keeps the bag and shows a plain sentence
 
     await payWith(page, approved);
     await expect(page).toHaveURL(/\/orders\/ord_/);
+  });
+});
+
+test.describe('ui: the Bag address form keeps what was typed when a field is refused', () => {
+  test('a refused country, then a good one', async ({ page }) => {
+    await addToBag(page, 'tee-black-m');
+    const form = page.locator('form[action="/bag/address"]');
+    await form.locator('input[name="name"]').fill('Ada Lovelace');
+    await form.locator('input[name="line_one"]').fill('1 Main St');
+    await form.locator('input[name="city"]').fill('Springfield');
+    await form.locator('input[name="state"]').fill('IL');
+    await form.locator('input[name="postal_code"]').fill('62701');
+    await form.locator('input[name="country"]').fill('1A');
+    await form.getByRole('button', { name: 'Save address' }).click();
+    await expect(page.locator('.notice')).toHaveText('Country must be a two-letter code, for example US.');
+    await expect(form.locator('input[name="line_one"]')).toHaveValue('1 Main St');
+    await expect(page.locator('#pay')).toHaveCount(0);
+
+    await fillAddress(page);
   });
 });

@@ -26,7 +26,7 @@ func seed(t *testing.T, pool *pgxpool.Pool, tee int64) {
 	err := catalog.NewStore(pool).Seed(context.Background(), []catalog.Product{
 		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "tee", Category: "tees", PriceMinor: price(tee)},
 		{ID: "cap-red", Kind: catalog.KindGoods, Name: "Red Cap", Description: "cap", Category: "caps", PriceMinor: price(1500)},
-		{ID: "stamp-01", Kind: catalog.KindNFT, Name: "Stamp", Description: "stamp", Category: "stamps", PriceBase: price(1_000_000)},
+		{ID: "cat-02", Kind: catalog.KindNFT, Name: "Neon Visor Cat", Description: "A cat.", Category: "cats", PriceBase: price(1_000_000)},
 	})
 	if err != nil {
 		t.Fatal(err)
@@ -49,12 +49,12 @@ func TestSessionLifecycle(t *testing.T) {
 	svc := checkout.NewService(clk, "SHOP30000000001", "mock")
 	seed(t, pool, 3500)
 
-	t.Run("create prices from the catalog and is ready", func(t *testing.T) {
+	t.Run("create prices from the catalog and waits for an address", func(t *testing.T) {
 		s, err := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "tee-black-m", Quantity: 2}, {ProductID: "cap-red", Quantity: 1}})
 		if err != nil {
 			t.Fatal(err)
 		}
-		if s.Status != checkout.ReadyForPayment || s.TotalMinor != 8500 || len(s.Items) != 2 || s.Version != 1 || s.PaymentAttempt != 1 {
+		if s.Status != checkout.NotReadyForPayment || s.TotalMinor != 8500 || len(s.Items) != 2 || s.Version != 1 || s.PaymentAttempt != 1 {
 			t.Fatalf("%+v", s)
 		}
 		if s.MerchantID != "SHOP30000000001" || s.PaymentProvider != "mock" || !s.ExpiresAt.Equal(clk.Now().Add(checkout.SessionTTL)) {
@@ -78,7 +78,7 @@ func TestSessionLifecycle(t *testing.T) {
 	t.Run("an unknown product, an NFT and an empty list make a not-ready session", func(t *testing.T) {
 		for name, in := range map[string][]checkout.ItemInput{
 			"unknown": {{ProductID: "nope", Quantity: 1}},
-			"nft":     {{ProductID: "stamp-01", Quantity: 1}},
+			"nft":     {{ProductID: "cat-02", Quantity: 1}},
 			"empty":   nil,
 		} {
 			s, err := svc.Create(ctx, pool, in)
@@ -90,16 +90,19 @@ func TestSessionLifecycle(t *testing.T) {
 
 	t.Run("update moves between ready and not ready and restarts the 15 minutes", func(t *testing.T) {
 		s, _ := svc.Create(ctx, pool, nil)
+		if _, err := shipTo(ctx, pool, svc, s.ID, nil, &home); err != nil {
+			t.Fatal(err)
+		}
 		clk.Advance(10 * time.Minute)
 		s, err := update(ctx, pool, svc, s.ID, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 3}})
-		if err != nil || s.Status != checkout.ReadyForPayment || s.TotalMinor != 4500 || s.Version != 2 || len(s.Messages) != 0 {
+		if err != nil || s.Status != checkout.ReadyForPayment || s.TotalMinor != 4500 || s.Version != 3 || len(s.Messages) != 0 {
 			t.Fatalf("%+v err %v", s, err)
 		}
 		if !s.ExpiresAt.Equal(clk.Now().Add(checkout.SessionTTL)) {
 			t.Fatalf("expiry not restarted: %v", s.ExpiresAt)
 		}
 		s, err = update(ctx, pool, svc, s.ID, []checkout.ItemInput{{ProductID: "nope", Quantity: 1}})
-		if err != nil || s.Status != checkout.NotReadyForPayment || s.Version != 3 {
+		if err != nil || s.Status != checkout.NotReadyForPayment || s.Version != 4 {
 			t.Fatalf("%+v err %v", s, err)
 		}
 	})
@@ -107,7 +110,7 @@ func TestSessionLifecycle(t *testing.T) {
 	t.Run("an expired session reads canceled, the row is untouched, and it cannot be updated", func(t *testing.T) {
 		s, _ := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 1}})
 		clk.Advance(checkout.SessionTTL - time.Microsecond)
-		if got, _ := svc.Get(ctx, pool, s.ID); got.Status != checkout.ReadyForPayment {
+		if got, _ := svc.Get(ctx, pool, s.ID); got.Status != checkout.NotReadyForPayment {
 			t.Fatalf("one microsecond early: %q", got.Status)
 		}
 		clk.Advance(time.Microsecond)
@@ -115,7 +118,7 @@ func TestSessionLifecycle(t *testing.T) {
 		if err != nil || got.Status != checkout.Canceled {
 			t.Fatalf("at expiry: %+v err %v", got, err)
 		}
-		if st, v := rowStatus(t, pool, s.ID); st != "ready_for_payment" || v != 1 {
+		if st, v := rowStatus(t, pool, s.ID); st != "not_ready_for_payment" || v != 1 {
 			t.Fatalf("read rewrote the row: %s v%d", st, v)
 		}
 		if _, err := update(ctx, pool, svc, s.ID, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 2}}); !errors.Is(err, checkout.ErrNotOpen) {
@@ -233,6 +236,90 @@ func updateInTx(ctx context.Context, pool *pgxpool.Pool, svc *checkout.Service, 
 		return err
 	}
 	return tx.Commit(ctx)
+}
+
+// shipTo gives a session a buyer, an address or both, in its own transaction.
+func shipTo(ctx context.Context, pool *pgxpool.Pool, svc *checkout.Service, id string, b *checkout.Buyer, a *checkout.Address) (checkout.Session, error) {
+	return inTx(ctx, pool, func(tx pgx.Tx) (checkout.Session, error) { return svc.SetShipTo(ctx, tx, id, b, a) })
+}
+
+var home = checkout.Address{Name: "Ada Lovelace", LineOne: "1 Main St", City: "Springfield", State: "IL", PostalCode: "62701", Country: "US"}
+
+func TestShipTo_GoodsWaitForAnAddressAndNFTsNeedNone(t *testing.T) {
+	pool := dbtest.New(t)
+	ctx := context.Background()
+	clk := clock.NewFake(time.Date(2026, 12, 9, 12, 0, 0, 0, time.UTC))
+	svc := checkout.NewService(clk, "SHOP30000000001", "mock")
+	seed(t, pool, 3500)
+
+	t.Run("a goods session is not ready until it has an address, and items keep it", func(t *testing.T) {
+		s, err := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "tee-black-m", Quantity: 1}})
+		if err != nil || s.Status != checkout.NotReadyForPayment || len(s.Messages) != 1 || s.Messages[0].Param != "$.fulfillment_details.address" {
+			t.Fatalf("before the address: %+v err %v", s, err)
+		}
+		buyer := checkout.Buyer{FullName: "Ada Lovelace", Email: "ada@example.com"}
+		if s, err = shipTo(ctx, pool, svc, s.ID, &buyer, nil); err != nil || s.Status != checkout.NotReadyForPayment || s.Buyer == nil || *s.Buyer != buyer {
+			t.Fatalf("a buyer alone is not an address: %+v err %v", s, err)
+		}
+		clk.Advance(5 * time.Minute)
+		s, err = shipTo(ctx, pool, svc, s.ID, nil, &home)
+		if err != nil || s.Status != checkout.ReadyForPayment || len(s.Messages) != 0 || s.ShipTo == nil || *s.ShipTo != home || *s.Buyer != buyer {
+			t.Fatalf("after the address: %+v err %v", s, err)
+		}
+		if s.Version != 3 || !s.ExpiresAt.Equal(clk.Now().Add(checkout.SessionTTL)) {
+			t.Fatalf("an address is a change: version %d, expires %v", s.Version, s.ExpiresAt)
+		}
+		if s, err = update(ctx, pool, svc, s.ID, []checkout.ItemInput{{ProductID: "cap-red", Quantity: 2}}); err != nil || s.Status != checkout.ReadyForPayment || s.ShipTo == nil {
+			t.Fatalf("an item change lost the address: %+v err %v", s, err)
+		}
+		if s, err = update(ctx, pool, svc, s.ID, nil); err != nil || s.Status != checkout.NotReadyForPayment || len(s.Messages) != 1 || s.Messages[0].Param != "$.line_items" {
+			t.Fatalf("an emptied bag: %+v err %v", s, err)
+		}
+	})
+
+	t.Run("an NFT-only session gets no address message and an address does not change it", func(t *testing.T) {
+		s, _ := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "cat-02", Quantity: 1}})
+		if len(s.Messages) != 1 || s.Messages[0].Code != "unsupported" {
+			t.Fatalf("%+v", s.Messages)
+		}
+		got, err := shipTo(ctx, pool, svc, s.ID, nil, &home)
+		if err != nil || got.Status != checkout.NotReadyForPayment || !reflect.DeepEqual(got.Messages, s.Messages) {
+			t.Fatalf("%+v err %v", got, err)
+		}
+	})
+
+	t.Run("P5: giving an address never re-prices the session", func(t *testing.T) {
+		s, _ := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "tee-black-m", Quantity: 1}})
+		seed(t, pool, 9900)
+		defer seed(t, pool, 3500)
+		got, err := shipTo(ctx, pool, svc, s.ID, nil, &home)
+		if err != nil || got.TotalMinor != 3500 || got.Items[0].UnitAmount != 3500 {
+			t.Fatalf("%+v err %v", got, err)
+		}
+	})
+
+	t.Run("a bad address is an input error and writes nothing", func(t *testing.T) {
+		s, _ := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "tee-black-m", Quantity: 1}})
+		bad := home
+		bad.Country = "USA"
+		var input *checkout.InputError
+		if _, err := shipTo(ctx, pool, svc, s.ID, nil, &bad); !errors.As(err, &input) || input.Param != "$.fulfillment_details.address.country" {
+			t.Fatalf("%v", err)
+		}
+		if st, v := rowStatus(t, pool, s.ID); st != "not_ready_for_payment" || v != 1 {
+			t.Fatalf("%s v%d", st, v)
+		}
+	})
+
+	t.Run("a closed session takes no address", func(t *testing.T) {
+		s, _ := svc.Create(ctx, pool, []checkout.ItemInput{{ProductID: "tee-black-m", Quantity: 1}})
+		if _, err := cancel(ctx, pool, svc, s.ID); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := shipTo(ctx, pool, svc, s.ID, nil, &home); !errors.Is(err, checkout.ErrNotOpen) {
+			t.Fatalf("%v", err)
+		}
+	})
 }
 
 // update and cancel need a transaction (the row lock is held until it ends), so the tests give them one.

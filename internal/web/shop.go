@@ -117,7 +117,7 @@ func (s shopQuery) With(kind, sort string) shopQuery {
 	return shopQuery{Kind: cmp.Or(kind, s.Kind), Sort: cmp.Or(sort, s.Sort), Show: shopPageSize}
 }
 
-// naturalCompare orders names with numbers by value, so "Stamp #10" comes after "Stamp #9".
+// naturalCompare orders names with numbers by value, so "Cat #10" comes after "Cat #9".
 func naturalCompare(a, b string) int {
 	for a != "" && b != "" {
 		da, dn := leadingDigits(a), leadingDigits(b)
@@ -145,9 +145,12 @@ func leadingDigits(s string) string {
 	return s[:i]
 }
 
-func shopTitle(kind string) string {
+// kindHeading names the kind on show, as the grid's heading and in its title.
+func kindHeading(kind string) string {
 	if kind == kindNFTs {
-		return "NFTs · Shop3"
+		return "NFTs"
 	}
-	return "Goods · Shop3"
+	return "Goods"
 }
+
+func shopTitle(kind string) string { return kindHeading(kind) + " · Shop3" }

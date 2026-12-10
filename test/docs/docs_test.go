@@ -1,5 +1,6 @@
-// Package docs_test keeps the README and docs/acceptance.md honest without a stack: every make target the README names
-// is defined, the public docs cite no spec IDs (ADR 0002), and every Go test the acceptance table names is in the repo.
+// Package docs_test keeps the README, docs/reference.md, docs/development.md and docs/acceptance.md honest without a
+// stack: every make target they name is defined, the public docs cite no spec IDs (ADR 0002), and every Go test the
+// acceptance table names is in the repo.
 package docs_test
 
 import (
@@ -13,6 +14,9 @@ import (
 )
 
 const repoRoot = "../.."
+
+// productDocs are the README and the pages its reference material moved into (ADR 0054).
+var productDocs = []string{"README.md", "docs/reference.md", "docs/development.md"}
 
 var (
 	codeSpan  = regexp.MustCompile("(?s)```.*?```|`[^`\n]+`")
@@ -80,14 +84,16 @@ func TestReadme_MakeTargetsExist(t *testing.T) {
 	if _, err := exec.LookPath("make"); err != nil {
 		t.Skip("make is not on PATH")
 	}
-	named := makeTargets(readDoc(t, "README.md"))
-	if len(named) == 0 {
-		t.Fatal("the README names no make target")
-	}
 	real := makefileTargets(t)
-	for _, target := range named {
-		if !real[target] {
-			t.Errorf("README names `make %s`, which the Makefile does not define", target)
+	for _, name := range productDocs {
+		named := makeTargets(readDoc(t, name))
+		if len(named) == 0 {
+			t.Fatalf("%s names no make target", name)
+		}
+		for _, target := range named {
+			if !real[target] {
+				t.Errorf("%s names `make %s`, which the Makefile does not define", name, target)
+			}
 		}
 	}
 }
@@ -124,7 +130,7 @@ func TestReadme_NoSpecIDsPatternFindsThem(t *testing.T) {
 }
 
 func TestReadme_NoSpecIDs(t *testing.T) {
-	for _, name := range []string{"README.md", "docs/acceptance.md"} {
+	for _, name := range append([]string{"docs/acceptance.md"}, productDocs...) {
 		for i, line := range strings.Split(readDoc(t, name), "\n") {
 			if m := specIDs.FindString(line); m != "" {
 				t.Errorf("%s:%d cites %q; public docs cite no spec IDs", name, i+1, m)
@@ -134,7 +140,7 @@ func TestReadme_NoSpecIDs(t *testing.T) {
 }
 
 func TestReadme_DemoScript(t *testing.T) {
-	doc := readDoc(t, "README.md")
+	doc := readDoc(t, "docs/development.md")
 	for _, want := range []string{
 		"## Demo script",
 		"`make test-ui`",
@@ -142,7 +148,7 @@ func TestReadme_DemoScript(t *testing.T) {
 		"The hosted URL and the demo video are not in this repository",
 	} {
 		if !strings.Contains(doc, want) {
-			t.Errorf("README lacks %q", want)
+			t.Errorf("docs/development.md lacks %q", want)
 		}
 	}
 }
