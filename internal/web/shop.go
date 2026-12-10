@@ -117,7 +117,7 @@ func (s shopQuery) With(kind, sort string) shopQuery {
 	return shopQuery{Kind: cmp.Or(kind, s.Kind), Sort: cmp.Or(sort, s.Sort), Show: shopPageSize}
 }
 
-// naturalCompare orders names with numbers by value, so "Stamp #10" comes after "Stamp #9".
+// naturalCompare orders names with numbers by value, so "Cat #10" comes after "Cat #9".
 func naturalCompare(a, b string) int {
 	for a != "" && b != "" {
 		da, dn := leadingDigits(a), leadingDigits(b)

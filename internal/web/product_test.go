@@ -40,7 +40,7 @@ func TestProductPage_SizesAndAddToBag(t *testing.T) {
 	assertContains(t, body,
 		`<h1 class="title">Black Tee</h1>`, `<span class="price-lg">$35.00</span>`, "Plain black cotton tee, medium.",
 		`<a class="back" href="/shop?kind=goods&amp;sort=name">Back to shop</a>`,
-		`<div class="art-goods">`, "<code>tee-black-m</code>",
+		`<div class="art-goods"><img src="/static/products/tee-black.png" alt="Black Tee (M)"></div>`, "<code>tee-black-m</code>",
 		`hx-get="/products/tee-black-s" hx-push-url="true" hx-select="#page" hx-swap="outerHTML" hx-target="#page">S</a>`,
 		`<a aria-current="page" href="/products/tee-black-m"`,
 	)
@@ -55,8 +55,8 @@ func TestProductPage_SizesAndAddToBag(t *testing.T) {
 	if strings.Contains(cap, `class="sizes"`) {
 		t.Error("a product without sizes shows size tiles")
 	}
-	_, nft := get(t, newHandler(), "/products/stamp-03")
-	assertContains(t, nft, `<div class="art-nft"><span class="stamp stamp-3"></span></div>`, "1.50 USDC", `href="/shop?kind=nfts&amp;sort=name"`)
+	_, nft := get(t, newHandler(), "/products/cat-03")
+	assertContains(t, nft, `<div class="art-nft"><img class="pixel" src="/static/products/cat-03.png" alt="Pixel Cat #3"></div>`, "1.50 USDC", `href="/shop?kind=nfts&amp;sort=name"`)
 	if strings.Contains(nft, "Add to bag") {
 		t.Error("an NFT offers the bag; NFTs are sold over x402 only")
 	}

@@ -29,9 +29,9 @@ import (
 	"github.com/Dentsun/shop3/internal/ratelimit"
 )
 
-// pagePolicy is every page's Content-Security-Policy: only the shop's own script, styles and fonts load, and forms
-// post only to the shop. The Bag page adds the acquirer to connect-src in network-sim mode (bagPolicy).
-const pagePolicy = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
+// pagePolicy is every page's Content-Security-Policy: only the shop's own script, styles, fonts and pictures load,
+// and forms post only to the shop. The Bag page adds the acquirer to connect-src in network-sim mode (bagPolicy).
+const pagePolicy = "default-src 'none'; script-src 'self'; style-src 'self'; font-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"
 
 // recentOrders is how many orders the front page lists.
 const recentOrders = 20

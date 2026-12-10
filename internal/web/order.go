@@ -20,11 +20,13 @@ type orderPage struct {
 	Bag    int
 }
 
-type orderLine struct{ Name, Amount string }
+// orderLine is one line: Name carries the quantity, Product is the bare name the picture's alt text uses.
+type orderLine struct{ Name, Amount, Product, Image string }
 
 // pageItem reads either kind of stored order line: goods carry unit_amount in cents, NFTs unit_amount_base.
 type pageItem struct {
 	Name           string `json:"name"`
+	Image          string `json:"image"`
 	Quantity       int    `json:"quantity"`
 	UnitAmount     *int64 `json:"unit_amount"`
 	UnitAmountBase *int64 `json:"unit_amount_base"`
@@ -45,7 +47,7 @@ func newOrderPage(o db.GetOrderForPageRow) (orderPage, error) {
 		case it.UnitAmountBase != nil:
 			amount = usdc(*it.UnitAmountBase * q)
 		}
-		p.Lines = append(p.Lines, orderLine{Name: fmt.Sprintf("%s × %d", it.Name, it.Quantity), Amount: amount})
+		p.Lines = append(p.Lines, orderLine{Name: fmt.Sprintf("%s × %d", it.Name, it.Quantity), Amount: amount, Product: it.Name, Image: it.Image})
 	}
 	if o.Status == "refunded" {
 		p.Refund = minus(p.Total) // refunds are always of the whole total

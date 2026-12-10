@@ -8,7 +8,7 @@ import (
 )
 
 func TestOrderView_StatusLineMoneyOutAndPolling(t *testing.T) {
-	items := []byte(`[{"id":"li_1","product_id":"tee-black-m","name":"Black Tee (M)","unit_amount":3500,"quantity":2},{"id":"li_2","product_id":"socks-grey","name":"Grey Wool Socks","unit_amount":900,"quantity":1}]`)
+	items := []byte(`[{"id":"li_1","product_id":"tee-black-m","name":"Black Tee (M)","image":"/static/products/tee-black.png","unit_amount":3500,"quantity":2},{"id":"li_2","product_id":"beanie-mustard","name":"Mustard Beanie","unit_amount":900,"quantity":1}]`)
 	page := func(status string) string {
 		p, err := newOrderPage(db.GetOrderForPageRow{ID: "ord_9", Kind: "goods", Status: status, Items: items, TotalMinor: cents(7900)})
 		if err != nil {
@@ -23,7 +23,9 @@ func TestOrderView_StatusLineMoneyOutAndPolling(t *testing.T) {
 		`<h1 class="display">Thank you.</h1>`, `<code class="muted">ord_9</code>`,
 		`<div id="live" class="live" hx-get="/orders/ord_9" hx-select="#live" hx-swap="outerHTML" hx-trigger="every 2s"><div class="steps">`,
 		`<span class="done">Paid</span><span class="rule"></span> <span class="muted">Shipping soon</span>`,
-		"<span>Black Tee (M) × 2</span><span>$70.00</span>", "<span>Grey Wool Socks × 1</span><span>$9.00</span>",
+		`<div><img src="/static/products/tee-black.png" alt="Black Tee (M)"><span>Black Tee (M) × 2</span><span>$70.00</span></div>`,
+		// a line written before pictures shows none
+		"<div><span>Mustard Beanie × 1</span><span>$9.00</span></div>",
 		`<div class="sum"><span>Total</span><span>$79.00</span></div>`,
 		`<a class="back" href="/shop">Keep shopping</a>`,
 	)
@@ -46,9 +48,9 @@ func TestOrderView_StatusLineMoneyOutAndPolling(t *testing.T) {
 
 	base := int64(1_500_000)
 	nft, err := newOrderPage(db.GetOrderForPageRow{ID: "ord_8", Kind: "nft", Status: "paid", TotalBase: &base,
-		Items: []byte(`[{"product_id":"stamp-03","name":"Shop3 Receipt Stamp #3","quantity":1,"unit_amount_base":1500000}]`)})
+		Items: []byte(`[{"product_id":"cat-03","name":"Arcade Cat","image":"/static/products/cat-03.png","quantity":1,"unit_amount_base":1500000}]`)})
 	if err != nil {
 		t.Fatal(err)
 	}
-	assertContains(t, renderString(t, orderView(nft)), "Delivery soon", "<span>Shop3 Receipt Stamp #3 × 1</span><span>1.50 USDC</span>")
+	assertContains(t, renderString(t, orderView(nft)), "Delivery soon", `<img class="pixel" src="/static/products/cat-03.png" alt="Arcade Cat"><span>Arcade Cat × 1</span><span>1.50 USDC</span>`)
 }

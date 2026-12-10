@@ -22,10 +22,10 @@ func TestShopPage_GoodsGridSortAndCount(t *testing.T) {
 		`hx-get="/shop?kind=goods&amp;sort=high"`,
 		`<span>10 items. Showing 8.</span>`,
 		`hx-get="/shop?kind=goods&amp;show=16&amp;sort=name"`, // Show more
-		`<div class="art-goods"><span class="eyebrow">TEES</span></div>`,
+		`<div class="art-goods"><img src="/static/products/tee-black.png" alt="Black Tee (S)"></div>`,
 		`href="/products/cap-black"`,
 	)
-	if strings.Contains(body, "Receipt Stamp") {
+	if strings.Contains(body, "Pixel Cat") {
 		t.Error("goods grid lists an NFT")
 	}
 	if got := strings.Count(body, `class="tile"`); got != 8 {
@@ -37,15 +37,15 @@ func TestShopPage_GoodsGridSortAndCount(t *testing.T) {
 	if strings.Contains(all, "Show more") {
 		t.Error("Show more offered with every item shown")
 	}
-	if strings.Index(all, "White Socks") > strings.Index(all, "Grey Wool Socks") || strings.Index(all, "Grey Wool Socks") > strings.Index(all, "Grey Zip Hoodie") {
+	if strings.Index(all, "Forest Green Beanie") > strings.Index(all, "Black Cap") || strings.Index(all, "Black Cap") > strings.Index(all, "Black Zip Hoodie") {
 		t.Error("price, low to high is out of order")
 	}
 }
 
-func TestShopPage_NFTsSquareStampsInUSDC(t *testing.T) {
+func TestShopPage_NFTsSquarePixelPicturesInUSDC(t *testing.T) {
 	_, body := get(t, newHandler(), "/shop?kind=nfts&show=10")
-	assertContains(t, body, `<a aria-current="page" href="/shop?kind=nfts&amp;sort=name"`, `<div class="art-nft"><span class="stamp stamp-1"></span></div>`, "0.50 USDC", "5.00 USDC", "<span>10 items.</span>")
-	if strings.Index(body, "Stamp #9<") > strings.Index(body, "Stamp #10<") {
+	assertContains(t, body, `<a aria-current="page" href="/shop?kind=nfts&amp;sort=name"`, `<div class="art-nft"><img class="pixel" src="/static/products/cat-01.png" alt="Pixel Cat #1"></div>`, "0.50 USDC", "5.00 USDC", "<span>10 items.</span>")
+	if strings.Index(body, "Cat #9<") > strings.Index(body, "Cat #10<") {
 		t.Error("names with numbers sort as text: #10 before #9")
 	}
 	if strings.Contains(body, "art-goods") {
@@ -62,9 +62,9 @@ func TestShopPage_RejectsUnknownQuery(t *testing.T) {
 }
 
 func TestNaturalCompare(t *testing.T) {
-	names := []string{"Stamp #10", "Stamp #2", "Stamp #1", "Black Tee", "Stamp #02x"}
+	names := []string{"Cat #10", "Cat #2", "Cat #1", "Black Tee", "Cat #02x"}
 	slices.SortFunc(names, naturalCompare)
-	want := []string{"Black Tee", "Stamp #1", "Stamp #2", "Stamp #02x", "Stamp #10"}
+	want := []string{"Black Tee", "Cat #1", "Cat #2", "Cat #02x", "Cat #10"}
 	if !slices.Equal(names, want) {
 		t.Errorf("got %q, want %q", names, want)
 	}

@@ -79,24 +79,21 @@ type bagPage struct {
 }
 
 type bagLine struct {
-	ProductID, Label, Name, Price string
+	ProductID, Name, Image, Price string
 	Quantity                      int
 	RemoveKey                     string
 }
 
-// newBagPage shows s, an open session or the zero Session for an empty bag. products give the lines their labels.
-func newBagPage(s checkout.Session, products []catalog.Product, acquirerBase string) bagPage {
-	labels := map[string]string{}
-	for _, r := range productRows(products) {
-		labels[r.ID] = r.Label()
-	}
+// newBagPage shows s, an open session or the zero Session for an empty bag. Each line shows the picture copied into
+// it when it was added (P5).
+func newBagPage(s checkout.Session, acquirerBase string) bagPage {
 	b := bagPage{
 		Total: usd(s.TotalMinor), Ready: s.Status == checkout.ReadyForPayment, SessionID: s.ID, Merchant: s.MerchantID,
 		Currency: strings.ToUpper(s.Currency), AmountMinor: s.TotalMinor, AcquirerBase: acquirerBase, PayKey: formKey(),
 	}
 	for _, it := range s.Items {
 		b.Lines = append(b.Lines, bagLine{
-			ProductID: it.ProductID, Label: labels[it.ProductID], Name: it.Name, Price: usd(it.UnitAmount), Quantity: it.Quantity, RemoveKey: formKey(),
+			ProductID: it.ProductID, Name: it.Name, Image: it.Image, Price: usd(it.UnitAmount), Quantity: it.Quantity, RemoveKey: formKey(),
 		})
 	}
 	b.Bag = itemCount(s)
@@ -190,15 +187,7 @@ func (d Deps) renderBag(w http.ResponseWriter, r *http.Request, status int, o ou
 			return
 		}
 	}
-	var products []catalog.Product // only the lines' labels need the catalog, so an empty bag reads nothing
-	if len(s.Items) > 0 {
-		var err error
-		if products, err = d.Catalog.Search(r.Context(), catalog.Filter{Kind: catalog.KindGoods}); err != nil {
-			d.failCode(w, r, "bag_catalog")
-			return
-		}
-	}
-	b := newBagPage(s, products, d.AcquirerBase)
+	b := newBagPage(s, d.AcquirerBase)
 	var lead []string
 	for _, m := range []string{o.Message, notices[o.Notice]} {
 		if m != "" {

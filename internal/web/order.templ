@@ -29,7 +29,10 @@ templ orderView(o orderPage) {
 				</div>
 				<section class="lines">
 					for _, l := range o.Lines {
-						<div><span>{ l.Name }</span><span>{ l.Amount }</span></div>
+						<div>
+							@picture(l.Image, l.Product, o.NFT)
+							<span>{ l.Name }</span><span>{ l.Amount }</span>
+						</div>
 					}
 					<div class="sum"><span>Total</span><span>{ o.Total }</span></div>
 					if o.Refund != "" {

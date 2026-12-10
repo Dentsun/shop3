@@ -115,7 +115,7 @@ func TestMintFailed_Integration_WidenedChecksDownThenUpAgain(t *testing.T) {
 	pool := dbtest.New(t)
 	const wallet = "0x90f79bf6eb2c4f870365e785982e1f101e93b906"
 	x402Row := `insert into payments (id, rail, idempotency_key, status, payer, nonce, product_id, deliver_to, amount_base, valid_after, valid_before, settle_tx, mint_attempts, created_at, updated_at)
-		values ('pay_` + strings.Repeat("a", 32) + `', 'x402', 'k1', 'mint_failed', '` + wallet + `', '0x` + strings.Repeat("1", 64) + `', 'stamp-01', '` + wallet + `', 1, '0', '1', '0xab', 10, now(), now())`
+		values ('pay_` + strings.Repeat("a", 32) + `', 'x402', 'k1', 'mint_failed', '` + wallet + `', '0x` + strings.Repeat("1", 64) + `', 'cat-02', '` + wallet + `', 1, '0', '1', '0xab', 10, now(), now())`
 	if _, err := pool.Exec(ctx, x402Row); err != nil {
 		t.Fatalf("a mint_failed x402 payment was refused: %v", err)
 	}

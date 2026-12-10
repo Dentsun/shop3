@@ -19,7 +19,9 @@ templ bagView(b bagPage) {
 					<section class="bag-lines">
 						for _, l := range b.Lines {
 							<div class="bag-line">
-								<div class="art-goods"><span class="eyebrow">{ l.Label }</span></div>
+								<div class="art-goods">
+									@picture(l.Image, l.Name, false)
+								</div>
 								<div class="stack-8">
 									<span>{ l.Name }</span>
 									<span class="muted">{ l.Price } · Quantity { strconv.Itoa(l.Quantity) }</span>

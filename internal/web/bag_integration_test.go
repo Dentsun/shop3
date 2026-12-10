@@ -55,12 +55,12 @@ func newBagRig(t *testing.T, acquirerBase string) *bagRig {
 func newBagRigOn(t *testing.T, pool *pgxpool.Pool, acquirerBase string) *bagRig {
 	t.Helper()
 	clk := clock.NewFake(time.Date(2026, 12, 7, 10, 0, 0, 0, time.UTC))
-	tee, capPrice, stamp := int64(3500), int64(1800), int64(1_000_000)
+	tee, capPrice, cat := int64(3500), int64(1800), int64(1_000_000)
 	store := catalog.NewStore(pool)
 	if err := store.Seed(context.Background(), []catalog.Product{
-		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "tee", Category: "tees", PriceMinor: &tee, Sizes: []string{"M"}},
+		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "tee", Category: "tees", Image: "/static/products/tee-black.png", PriceMinor: &tee, Sizes: []string{"M"}},
 		{ID: "cap-black", Kind: catalog.KindGoods, Name: "Black Cap", Description: "cap", Category: "caps", PriceMinor: &capPrice},
-		{ID: "stamp-01", Kind: catalog.KindNFT, Name: "Stamp", Description: "stamp", Category: "stamps", PriceBase: &stamp},
+		{ID: "cat-02", Kind: catalog.KindNFT, Name: "Neon Visor Cat", Description: "cat", Category: "cats", PriceBase: &cat},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -268,6 +268,17 @@ func TestBagAdd_Duplicate_OneLine(t *testing.T) {
 	if other := g.add(g.newCookie(), "tee-black-m", "fixed-"+key); other.Code != http.StatusUnprocessableEntity {
 		t.Fatalf("a key reused by another page session: %d, want 422", other.Code)
 	}
+}
+
+// The line keeps the picture the catalog had when it was added (P5); the Bag page shows it with the product's name.
+func TestBagAdd_LineCarriesThePicture(t *testing.T) {
+	g := newBagRig(t, "/mock-acquirer")
+	c := g.newCookie()
+	expectSeeOther(t, g.add(c, "tee-black-m", g.key()), "/bag")
+	if s := g.bag(c); len(s.Items) != 1 || s.Items[0].Image != "/static/products/tee-black.png" {
+		t.Fatalf("line %+v, want the tee's picture", s.Items)
+	}
+	assertContains(t, g.get("/bag", c).Body.String(), `<div class="art-goods"><img src="/static/products/tee-black.png" alt="Black Tee (M)"></div>`)
 }
 
 func TestBagAdd_Concurrent_OneLine(t *testing.T) {
@@ -531,7 +542,7 @@ func TestBag_ExpiredSession_StartsNew(t *testing.T) {
 func TestBagAdd_RefusedItems(t *testing.T) {
 	g := newBagRig(t, "/mock-acquirer")
 	c := g.newCookie()
-	for _, id := range []string{"stamp-01", "nope", "Bad ID"} {
+	for _, id := range []string{"cat-02", "nope", "Bad ID"} {
 		if rec := g.add(c, id, g.key()); rec.Code != http.StatusBadRequest || !strings.Contains(rec.Body.String(), html.EscapeString(notices["cant_add"])) {
 			t.Errorf("%q: %d", id, rec.Code)
 		}

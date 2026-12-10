@@ -31,7 +31,7 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 	store := catalog.NewStore(pool)
 	if err := store.Seed(ctx, []catalog.Product{
 		{ID: "tee-black-m", Kind: catalog.KindGoods, Name: "Black Tee (M)", Description: "tee", Category: "tees", PriceMinor: &cents},
-		{ID: "stamp-01", Kind: catalog.KindNFT, Name: "Stamp", Description: "stamp", Category: "stamps", PriceBase: &base},
+		{ID: "cat-03", Kind: catalog.KindNFT, Name: "Arcade Cat", Description: "cat", Category: "cats", Image: "/static/products/cat-03.png", PriceBase: &base},
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -51,7 +51,7 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 	}
 	deliverTo := "0x00000000000000000000000000000000deadbeef"
 	if err := q.InsertNFTOrder(ctx, db.InsertNFTOrderParams{
-		ID: orderID(100), Items: []byte(`[{"product_id":"stamp-01","name":"Stamp","quantity":1,"unit_amount_base":1500000}]`), TotalBase: &base, DeliverTo: &deliverTo, Now: start.Add(time.Hour),
+		ID: orderID(100), Items: []byte(`[{"product_id":"cat-03","name":"Arcade Cat","image":"/static/products/cat-03.png","quantity":1,"unit_amount_base":1500000}]`), TotalBase: &base, DeliverTo: &deliverTo, Now: start.Add(time.Hour),
 	}); err != nil {
 		t.Fatal(err)
 	}
@@ -84,7 +84,7 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 	// The order page reads its own explicit columns, so it can show no more than the list does.
 	orderPage := httptest.NewRecorder()
 	h.ServeHTTP(orderPage, httptest.NewRequest(http.MethodGet, "/orders/"+orderID(100), nil))
-	if orderPage.Code != http.StatusOK || !strings.Contains(orderPage.Body.String(), "<span>Stamp × 1</span><span>1.50 USDC</span>") {
+	if orderPage.Code != http.StatusOK || !strings.Contains(orderPage.Body.String(), `<img class="pixel" src="/static/products/cat-03.png" alt="Arcade Cat"><span>Arcade Cat × 1</span><span>1.50 USDC</span>`) {
 		t.Errorf("GET /orders/%s: %d %s", orderID(100), orderPage.Code, orderPage.Body)
 	}
 	goodsPage := httptest.NewRecorder()
@@ -112,7 +112,7 @@ func TestPage_ShowsCatalogAndRecentOrders(t *testing.T) {
 			t.Errorf("goods grid lacks %q", want)
 		}
 	}
-	for _, want := range []string{"Stamp", "1.50 USDC"} {
+	for _, want := range []string{"Arcade Cat", "1.50 USDC"} {
 		if !strings.Contains(nfts.Body.String(), want) {
 			t.Errorf("NFT grid lacks %q", want)
 		}
